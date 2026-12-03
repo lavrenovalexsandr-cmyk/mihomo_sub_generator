@@ -1,0 +1,217 @@
+# VPS installer and operational management
+
+This document is the source of truth for the installer, deployment, reverse-proxy integration, public Mihomo subscription endpoint, and post-install management CLI.
+
+## Goals
+
+Provide one repeatable installer for a clean or already-used Ubuntu VPS running 3x-ui and Nginx. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
+
+The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It must not install Caddy or Docker.
+
+Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
+
+## Fixed architecture
+
+### Application process
+
+- Install application code under `/opt/mihomo-sub-generator`.
+- Run under a dedicated unprivileged system account.
+- Bind Uvicorn only to `127.0.0.1:<random-free-port>`.
+- Select a random candidate port, verify it is available, then bind and verify again when starting the service. Persist the selected port; do not silently change it on updates.
+- Use systemd for startup, restart, status, and journal logs.
+- Store mutable state under `/var/lib/mihomo-sub-generator`; store root-owned deployment configuration/secrets under `/etc/mihomo-sub-generator` with restrictive permissions.
+- Keep generated output, SQLite, API token, encryption key, session/CSRF secrets, templates, and access settings out of the public web root.
+- Set `APP_COOKIE_SECURE=true` for HTTPS deployments.
+- Preserve all deployment state on application updates.
+
+### Public access
+
+The installer asks whether access will use a DNS domain or an IP address. Both modes use:
+
+- Nginx as the public reverse proxy.
+- HTTPS on public TCP port 443.
+- A random private application port on loopback.
+- A separately generated random web-interface path. The path is persisted and remains unchanged across updates.
+- No direct firewall exposure of the application port.
+
+The random web UI path is not a substitute for authentication. The administrative login remains mandatory.
+
+The generator UI path, public Mihomo subscription handling, 3x-ui standard `subPath`, and 3x-ui personal `subClashPath` are distinct concepts. Never rewrite or randomize the panel's existing subscription paths.
+
+### Important IP-mode TLS constraint
+
+Let's Encrypt issues short-lived IP-address certificates. Certbot 5.4+ supports obtaining them through the webroot plugin, using the `shortlived` profile and `--ip-address`. The certificates are valid for about 160 hours and require reliable automated renewal. Certbot's IP issuance is `certonly`; Nginx certificate paths and reload/deploy hooks must be configured by this project.
+
+An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` therefore receives the certificate configured by the Nginx default TLS server for that listening address. On a VPS already hosting HTTPS sites, adding a new named server block does not by itself guarantee the IP certificate will be selected. Nginx documents that the default server certificate is used when the TLS handshake has no usable SNI name.
+
+Consequently, IP mode is conditional:
+- inspect all active Nginx listeners and default TLS server blocks before changes;
+- identify which certificate will be served for a no-SNI connection to the chosen public IP;
+- only integrate the IP certificate when this can be done without silently changing existing services;
+- if the default TLS certificate must change, explain the exact impact and ask for explicit confirmation;
+- if safe integration is impossible (for example, another service requires the current no-SNI/default certificate), stop and explain that a dedicated public IP or a DNS-domain access mode is required.
+
+Do not claim that IP mode is universally possible on every shared-IP Nginx host. The installer is universal in its detection and safe-failure behavior, not by forcing incompatible configurations.
+
+References:
+- Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/ six-day-and-ip-address-certificates
+- Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
+- Certbot release notes: https://github.com/certbot/certbot/releases
+- Nginx HTTPS and default certificate selection: https://nginx.org/en/docs/http/configuring_https_servers.html
+- TLS service identity and IP addresses: https://www.rfc-editor.org/rfc/rfc9525.html
+
+## Installer questions
+
+The interactive installer must ask for:
+
+1. Administrative web username.
+2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
+3. Access mode: DNS domain or IP address.
+4. Domain name or public IP address, according to the selected mode.
+5. Confirmation before any potentially disruptive Nginx default-server certificate change.
+6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
+
+The installer generates independent random values for:
+- internal Uvicorn port;
+- administrative web URL path;
+- session signing secret;
+- CSRF secret;
+- Fernet encryption key.
+
+Do not reuse one secret for multiple purposes. Do not print secret values after setup.
+
+## Nginx integration requirements
+
+Nginx is an existing shared service. The installer must:
+
+1. Verify Nginx exists and is running; do not install Caddy or replace Nginx.
+2. Capture and inspect `nginx -T`, including included files and active server blocks.
+3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
+4. Back up every file before modifying it, preserving ownership and permissions.
+5. Use clearly marked managed snippets/includes for this application.
+6. Never create a second conflicting server block for an already configured hostname.
+7. For a domain, reuse the existing matching server block when safe; otherwise create a dedicated block only after proving that it does not conflict.
+8. For IP mode, account for the no-SNI/default-certificate behavior described above.
+9. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
+10. Run `nginx -t` before reload. Reload only after a successful test.
+11. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
+12. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
+
+The exact insertion method must be selected after inspecting the real configuration. Do not assume a particular Ubuntu Nginx layout or a particular include directory.
+
+## HTTPS and certificate lifecycle
+
+### Domain mode
+
+- Validate the domain syntax and resolve its DNS to the VPS public address.
+- Check inbound reachability prerequisites for ACME validation.
+- Obtain a publicly trusted certificate using an ACME client supported on the host.
+- Configure Nginx to use it.
+- Enable automatic renewal and a deploy hook that validates Nginx configuration and reloads Nginx only on success.
+
+### IP mode
+
+- Validate the public IP and confirm it is actually assigned/routed to the VPS.
+- Require Certbot 5.4+ or another verified ACME client supporting IP SAN issuance through HTTP-01 webroot.
+- Request the Let's Encrypt `shortlived` profile (about 160 hours).
+- Configure Nginx certificate paths explicitly; do not assume Certbot's Nginx installer plugin supports IP certificates.
+- Verify automated renewal well before expiry and install a deploy hook that runs `nginx -t` before reload.
+- If port 80 / HTTP-01 is unavailable and no supported challenge method is configured, stop instead of weakening TLS or opening unexpected ports.
+
+Certificate renewal must be monitored and visible from the management CLI.
+
+## 3x-ui and subscription integration
+
+### Read-only panel discovery
+
+Use the configured 3x-ui API URL/path and Bearer API token. Read clients and `setting/all`; do not log the token or raw response. The uploaded sanitized API sample only contains `clients` and `inbounds`; it does not establish current subscription paths or Auto-detect state. The live `setting/all` response is authoritative.
+
+Inspect at least:
+- `subEnable`
+- `subPath`
+- `subClashEnable`
+- `subClashPath`
+- `subClashAutoDetect`
+- `subClashUserAgentRegex`
+
+If Clash/Mihomo output or Auto-detect is disabled, show the current state and offer the user an explicit action. Do not silently mutate 3x-ui settings. Do not overwrite any panel setting or custom User-Agent regex without showing the exact proposed change and receiving confirmation.
+
+### One shared subscription URL
+
+The user copies the ordinary 3x-ui standard subscription URL (`subPath`) from the generator UI and imports it into ClashMi. The client's User-Agent is sent with the HTTP request; there is no separate negotiation between the generator and the panel.
+
+Nginx intercepts only verified ClashMi/Mihomo User-Agent requests to the standard subscription path and proxies those requests to the generator's public Mihomo handler. The User-Agent must be confirmed from a real ClashMi request; do not rely solely on a guessed regex or on a generic default.
+
+All non-matching requests continue to the original 3x-ui subscription handler unchanged: browser info pages, raw/Base64 clients, and other supported formats must retain their previous behavior.
+
+### Public Mihomo handler
+
+- This endpoint is intentionally unauthenticated because client applications refresh it without a browser login.
+- It receives the Sub ID from the standard subscription path.
+- It reads current panel clients and matches the Sub ID to exactly one enabled client.
+- Unknown, disabled, missing, or duplicate Sub IDs fail closed; never guess a client.
+- It renders the selected local YAML template using only the existing explicit marker whitelist. YAML is not parsed or restructured.
+- It uses the client's personal Clash/Mihomo URL built from the panel's explicit `subClashPath` for the template's Proxy Provider. This must not point back to the intercepted standard `subPath`, avoiding recursion.
+- The public handler returns YAML with an appropriate content type and `Cache-Control: no-store`.
+- Do not log Sub IDs, tokens, full subscription URLs, User-Agent values if they contain identifiers, or generated YAML.
+- The web login remains required for every administrative page and action.
+
+### Routing and Happ compatibility
+
+- `templates/by_Lavrenov.yaml` is the routing source of truth.
+- Do not parse, rewrite, optimize, or merge its routing rules.
+- Keep Happ Header Auto-Detection separate from 3x-ui's `subClashAutoDetect`.
+- Do not alter Happ routing, replace the user's Happ YAML, or enable RoscomVPN automatically.
+- The public Mihomo endpoint is separate from the random administrative UI path and from the panel's own Clash path.
+
+## Persistent configuration and updates
+
+Updates must preserve:
+- admin username/password;
+- session, CSRF, and encryption secrets;
+- encrypted 3x-ui API token and SQLite database;
+- selected templates and local template files;
+- internal port and random UI path;
+- access mode, domain/IP, and Nginx integration metadata;
+- ACME account and certificate material.
+
+An update must not re-run first-install prompts, rotate secrets, choose a new port/path, overwrite user templates, or reset the database.
+
+Use atomic file replacement, restrictive permissions, and a rollback path. Back up state before schema migrations or destructive operations.
+
+## Management CLI
+
+Install a command named `mihomo-sub-generator`. It must be runnable at any time and provide an interactive menu similar in usability to 3x-ui:
+
+1. Installation information: version, service state, internal port, public URL/path, access mode, certificate expiry/renewal status.
+2. Application management: start, stop, restart, status, recent logs, update.
+3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
+4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
+5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
+6. Uninstall: show exactly what will be removed; preserve user data by default and require explicit confirmation for deletion.
+7. Exit.
+
+The CLI must not expose secrets in normal status output. Logs must be redacted. Update and uninstall must not remove persistent data unless the user explicitly chooses to do so.
+
+## Safe execution and rollback
+
+- Require root for installation and system-level management actions.
+- Support a preflight/check mode that makes no changes.
+- Detect supported OS and architecture; initially target Ubuntu Server 24.04 LTS (amd64 and arm64). Unsupported systems must be rejected with a clear message rather than partially modified.
+- Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
+- Make changes in small stages and maintain a transaction log of files/services touched.
+- Back up Nginx configuration and application state before changes.
+- Validate generated environment, systemd unit, Nginx configuration, TLS certificate, and health endpoint before reporting success.
+- Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
+- Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
+
+## Development milestones
+
+1. **Specification and safe bootstrap** — this document, repository layout, preflight checks, installation state model, and tests.
+2. **Core installation** — dedicated user, Python venv, persistent directories, environment/secrets, systemd service, random loopback port and UI path.
+3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
+4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
+5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
+6. **Integration testing and deployment guide** — clean Ubuntu VM tests, pre-existing Nginx/3x-ui tests, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval.
+
+No production VPS changes are part of repository development.
