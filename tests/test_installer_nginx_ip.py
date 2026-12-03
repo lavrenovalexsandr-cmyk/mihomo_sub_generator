@@ -54,7 +54,7 @@ def test_topology_check_allows_only_stock_default_site(tmp_path):
     link = sites / "default"
     link.symlink_to(target)
     managed = conf_dir / "mihomo-sub-generator-ip.conf"
-    dump = f"include {conf_dir}/*.conf;\\n# listen 443 ssl default_server;\\nserver {{ listen 80 default_server; }}\\n"
+    dump = f"include {conf_dir}/*.conf;\n# listen 443 ssl default_server;\nserver {{ listen 80 default_server; }}\n"
     _check_fresh_nginx_topology(
         dump,
         conf_dir=conf_dir,
@@ -84,7 +84,7 @@ def test_topology_check_refuses_custom_sites_and_tls(tmp_path):
     (conf_dir / "custom.conf").unlink()
     with pytest.raises(RuntimeError, match="HTTPS listener"):
         _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;\\nserver {{ listen 443 ssl; }}",
+            f"include {conf_dir}/*.conf;\nserver {{ listen 443 ssl; }}",
             conf_dir=conf_dir,
             sites_enabled=sites,
             default_link=sites / "default",
