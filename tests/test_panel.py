@@ -138,3 +138,94 @@ def test_load_data_rejects_unexpected_clients_response():
             panel.load_data()
     finally:
         panel.close()
+
+
+def make_panel(handler):
+    panel = ThreeXUI(config())
+    panel.client.close()
+    panel.client = httpx.Client(transport=httpx.MockTransport(handler))
+    return panel
+
+
+def test_get_wraps_http_errors_as_panel_error():
+    panel = make_panel(lambda request: httpx.Response(503))
+    try:
+        with pytest.raises(PanelError, match="read request failed"):
+            panel._get("clients/list")
+    finally:
+        panel.close()
+
+
+def test_get_wraps_invalid_json_as_panel_error():
+    panel = make_panel(lambda request: httpx.Response(200, text="not-json"))
+    try:
+        with pytest.raises(PanelError, match="read request failed"):
+            panel._get("clients/list")
+    finally:
+        panel.close()
+
+
+def test_get_rejects_unsuccessful_api_response():
+    panel = make_panel(
+        lambda request: httpx.Response(200, json={"success": False, "msg": "failed"})
+    )
+    try:
+        with pytest.raises(PanelError, match="unsuccessful response"):
+            panel._get("clients/list")
+    finally:
+        panel.close()
+
+
+def test_post_read_rejects_unsuccessful_settings_response():
+    panel = make_panel(
+        lambda request: httpx.Response(200, json={"success": False, "msg": "failed"})
+    )
+    try:
+        with pytest.raises(PanelError, match="unsuccessful settings response"):
+            panel._post_read("setting/all")
+    finally:
+        panel.close()
+
+
+def test_post_read_rejects_non_object_settings():
+    panel = make_panel(lambda request: httpx.Response(200, json={"success": True, "obj": []}))
+    try:
+        with pytest.raises(PanelError, match="settings response format"):
+            panel.load_data()
+    finally:
+        panel.close()
+
+
+def test_load_data_accepts_clients_nested_in_clients_key():
+    def handler(request):
+        if request.url.path == "/admin/login":
+            return httpx.Response(200, json={"success": True})
+        if request.url.path.endswith("/clients/list"):
+            return httpx.Response(200, json={"success": True, "obj": {"clients": [
+                {"comment": "fallback-name", "subId": "id-1", "enable": True},
+                {"subId": "id-2"},
+            ]}})
+        return httpx.Response(200, json={"success": True, "obj": {}})
+
+    panel = make_panel(handler)
+    try:
+        clients, _ = panel.load_data()
+    finally:
+        panel.close()
+
+    assert clients == [
+        {"email": "fallback-name", "sub_id": "id-1", "enabled": True},
+        {"email": "unnamed", "sub_id": "id-2", "enabled": False},
+    ]
+
+
+@pytest.mark.parametrize("custom_uri", [
+    "ftp://assets.example.net/sub",
+    "https:///missing-host",
+    "/relative/subscription",
+])
+def test_subscription_url_rejects_invalid_custom_uri(custom_uri):
+    with pytest.raises(PanelError, match="invalid Clash/Mihomo subscription URL"):
+        ThreeXUI.subscription_url(
+            config(), {"subClashEnable": True, "subClashURI": custom_uri}, "sub-id"
+        )
