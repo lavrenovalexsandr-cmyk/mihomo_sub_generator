@@ -127,3 +127,160 @@ def test_csrf_token_accepts_valid_token_and_rejects_tampering(monkeypatch):
         assert getattr(exc, "status_code", None) == 403
     else:
         raise AssertionError("Tampered CSRF token was accepted")
+
+
+def test_missing_admin_configuration_returns_service_unavailable(monkeypatch):
+    monkeypatch.delenv("APP_ADMIN_USERNAME", raising=False)
+    monkeypatch.delenv("APP_ADMIN_PASSWORD", raising=False)
+    response = client().get("/")
+    assert response.status_code == 503
+
+
+def test_settings_saves_normalized_panel_url(monkeypatch):
+    auth_env(monkeypatch)
+    saved = {}
+    monkeypatch.setattr(main, "save_panel", lambda config: saved.update(config))
+    token = main.make_csrf_token()
+
+    response = client().post(
+        "/settings",
+        data={
+            "base_url": "https://panel.example.net/admin",
+            "api_path": "/panel/api",
+            "username": "panel-admin",
+            "password": "panel-secret",
+            "csrf_token": token,
+        },
+        auth=("tester", "admin-password"),
+    )
+
+    assert response.status_code == 200
+    assert saved == {
+        "base_url": "https://panel.example.net/admin/",
+        "api_path": "/panel/api",
+        "username": "panel-admin",
+        "password": "panel-secret",
+    }
+
+
+@pytest.mark.parametrize("base_url,api_path", [
+    ("not-a-url", "/panel/api"),
+    ("ftp://panel.example.net/", "/panel/api"),
+    ("https://panel.example.net/", "https://other.example.net/api"),
+    ("https://panel.example.net/", "/panel/../admin"),
+])
+def test_settings_rejects_invalid_panel_address_or_api_path(monkeypatch, base_url, api_path):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "save_panel", lambda config: pytest.fail("settings were saved"))
+    response = client().post(
+        "/settings",
+        data={
+            "base_url": base_url,
+            "api_path": api_path,
+            "username": "admin",
+            "password": "secret",
+            "csrf_token": main.make_csrf_token(),
+        },
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 400
+
+
+def test_settings_rejects_missing_or_invalid_csrf_token(monkeypatch):
+    auth_env(monkeypatch)
+    response = client().post(
+        "/settings",
+        data={
+            "base_url": "https://panel.example.net/",
+            "api_path": "/panel/api",
+            "username": "admin",
+            "password": "secret",
+            "csrf_token": "invalid",
+        },
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 403
+
+
+def test_csrf_token_expiration_and_future_skew_are_enforced(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main.time, "time", lambda: 10_000)
+
+    for token in ("1.invalid", "10061.invalid"):
+        try:
+            main.verify_csrf(token)
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 403
+            assert "expired" in exc.detail.lower()
+        else:
+            raise AssertionError(f"Expired/future CSRF token was accepted: {token}")
+
+
+def test_generate_rejects_duplicate_client_emails(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {}, [
+            {"email": "duplicate", "sub_id": "sub-1", "enabled": True},
+            {"email": "duplicate", "sub_id": "sub-2", "enabled": True},
+        ], {}
+    ))
+    response = client().post(
+        "/generate",
+        data={"client_email": "duplicate", "interval": "3600", "csrf_token": "test-token"},
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 400
+    assert "не уникален" in response.text
+
+
+def test_generate_rejects_interval_outside_supported_range(monkeypatch, tmp_path):
+    auth_env(monkeypatch)
+    template_path = tmp_path / "template.yaml"
+    template_path.write_text(
+        "  __DERIVED_PROVIDER_NAME__\n"
+        '  "__CLIENT_SUBSCRIPTION_URL__"\n'
+        "  __SUBSCRIPTION_UPDATE_INTERVAL__\n"
+        "  __DERIVED_PROVIDER_NAME__\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(main, "TEMPLATE_PATH", template_path)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}], {}
+    ))
+    monkeypatch.setattr(
+        main.ThreeXUI,
+        "subscription_url",
+        staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
+    )
+
+    response = client().post(
+        "/generate",
+        data={"client_email": "selected", "interval": "30", "csrf_token": "test-token"},
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 400
+    assert "interval" in response.text.lower()
+
+
+def test_generate_reports_missing_template(monkeypatch, tmp_path):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "TEMPLATE_PATH", tmp_path / "does-not-exist.yaml")
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}], {}
+    ))
+    response = client().post(
+        "/generate",
+        data={"client_email": "selected", "interval": "3600", "csrf_token": "test-token"},
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 500
+    assert "шаблон" in response.text.lower()
+
+
+def test_health_endpoint_is_public_and_returns_ok():
+    response = client().get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
