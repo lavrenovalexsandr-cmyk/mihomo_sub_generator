@@ -94,7 +94,8 @@ Nginx is an existing shared service. The installer must:
 5. Use clearly marked managed snippets/includes for this application.
 6. Never create a second conflicting server block for an already configured hostname.
 7. For a domain, reuse the existing matching server block when safe; otherwise create a dedicated block only after proving that it does not conflict.
-8. For IP mode, account for the no-SNI/default-certificate behavior described above.
+8. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
+9. For IP mode, account for the no-SNI/default-certificate behavior described above.
 10. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
 11. Run `nginx -t` before reload. Reload only after a successful test.
 12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
