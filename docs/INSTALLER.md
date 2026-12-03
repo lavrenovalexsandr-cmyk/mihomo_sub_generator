@@ -95,10 +95,10 @@ Nginx is an existing shared service. The installer must:
 6. Never create a second conflicting server block for an already configured hostname.
 7. For a domain, reuse the existing matching server block when safe; otherwise create a dedicated block only after proving that it does not conflict.
 8. For IP mode, account for the no-SNI/default-certificate behavior described above.
-9. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
-10. Run `nginx -t` before reload. Reload only after a successful test.
-11. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
-12. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
+10. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
+11. Run `nginx -t` before reload. Reload only after a successful test.
+12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
+13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
 The exact insertion method must be selected after inspecting the real configuration. Do not assume a particular Ubuntu Nginx layout or a particular include directory.
 
