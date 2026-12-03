@@ -132,7 +132,7 @@ To explicitly start the initial host deployment:
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply flow prompts securely for admin credentials and the public UI host. It creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It does not configure Nginx/HTTPS, touch the firewall, or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
+The apply flow prompts securely for admin credentials and the public UI host. It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It does not configure Nginx/HTTPS, touch the firewall, or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
 
 ## Development
 
