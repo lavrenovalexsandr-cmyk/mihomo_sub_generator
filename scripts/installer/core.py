@@ -156,14 +156,8 @@ def _preflight_for_apply() -> None:
 
 def _ask_access_target() -> tuple[str, str]:
     while True:
-        mode = input("Administrative UI access mode [1=domain, 2=IP]: ").strip()
-        if mode in {"1", "domain", "d"}:
-            host = input("Public DNS domain: ").strip()
-            result = check_target(host, None)
-            if result and result.ok:
-                return "domain", host.encode("idna").decode("ascii").lower()
-            print(f"Invalid domain: {result.detail if result else 'not provided'}")
-        elif mode in {"2", "ip"}:
+        mode = input("Administrative UI access mode [IP only; domain mode is not implemented]: ").strip()
+        if mode in {"2", "ip"}:
             host = input("Public IP address: ").strip()
             result = check_target(None, host)
             if result and result.ok:
@@ -199,6 +193,8 @@ def _create_account() -> tuple[int, int]:
 
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
     """Perform a first install. Existing product paths are never overwritten."""
+    if access_mode != "ip":
+        raise RuntimeError("Domain access mode is not implemented yet; no system changes were made")
     username = validate_admin_username(username)
     password = validate_admin_password(password)
     _preflight_for_apply()
