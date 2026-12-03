@@ -191,6 +191,16 @@ def _create_account() -> tuple[int, int]:
     return account.pw_uid, account.pw_gid
 
 
+def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
+    """Undo service activation caused by installing Nginx on a previously clean host."""
+    if nginx_existed_before or not Path("/usr/sbin/nginx").is_file():
+        return
+    # APT's nginx post-install scripts may enable and start the service before
+    # our topology checks run. Keep a failed first install from leaving it active.
+    subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, text=True, timeout=30)
+    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, text=True, timeout=30)
+
+
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
     """Perform a first install. Existing product paths are never overwritten."""
     if access_mode != "ip":
@@ -237,6 +247,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         created_at=datetime.now(timezone.utc).isoformat(),
     )
 
+    nginx_existed_before = Path("/usr/sbin/nginx").is_file()
     created_account = False
     created_paths: list[Path] = []
     unit_installed = False
@@ -306,6 +317,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         if access_mode == "ip":
             configure_ip_tls(access_host, port, ui_path)
     except Exception:
+        _restore_nginx_if_newly_installed(nginx_existed_before)
         if unit_installed:
             # Also remove an enable symlink if enable succeeded but start/health failed.
             subprocess.run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"],
