@@ -17,6 +17,22 @@ from scripts.installer.core import (
 )
 
 
+
+def test_access_mode_prompt_accepts_ip_literal(monkeypatch):
+    answers = iter(["IP", "89.125.129.24"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    mode, host = core._ask_access_target()
+    assert mode == "ip"
+    assert host == "89.125.129.24"
+
+
+def test_access_mode_prompt_accepts_ip_only(monkeypatch):
+    answers = iter(["IP only", "89.125.129.24"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    mode, host = core._ask_access_target()
+    assert mode == "ip"
+    assert host == "89.125.129.24"
+
 def test_admin_username_validation():
     assert validate_admin_username("admin.user-1") == "admin.user-1"
     for value in ("ab", "bad name", "admin;id", "user/name"):
