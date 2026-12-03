@@ -13,7 +13,7 @@ from scripts.installer.nginx_domain import (
 
 def test_validate_domain_normalizes_and_rejects_invalid_values():
     assert validate_domain("Panel.Example.COM.") == "panel.example.com"
-    assert validate_domain("панель.example") == "xn--80a1acny.example"
+    assert validate_domain("панель.example") == "xn--80aksgi6f.example"
     for value in ("", "-bad.example.com", "bad..example.com", "localhost", "example.com/path"):
         with pytest.raises(ValueError):
             validate_domain(value)
@@ -65,6 +65,9 @@ def test_domain_topology_allows_unrelated_vhosts_and_rejects_conflicts(tmp_path,
 
     with pytest.raises(RuntimeError, match="wildcard"):
         _check_domain_available(dump + "server { server_name *.example.com; }", "panel.example.com")
+
+    with pytest.raises(RuntimeError, match="already has a virtual host"):
+        _check_domain_available(dump + "server { server_name .example.com; }", "panel.example.com")
 
 
 def test_domain_topology_requires_expected_include_and_managed_path(tmp_path, monkeypatch):
