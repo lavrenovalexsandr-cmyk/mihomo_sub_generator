@@ -40,10 +40,10 @@ class InstallState:
     standard_subscription_path: str | None = None
 
     def validate(self) -> None:
-        if self.schema_version != 1:
+        if not isinstance(self.schema_version, int) or isinstance(self.schema_version, bool) or self.schema_version != 1:
             raise ValueError("Unsupported installer state schema")
 
-        if self.access_mode not in {"domain", "ip"}:
+        if not isinstance(self.access_mode, str) or self.access_mode not in {"domain", "ip"}:
             raise ValueError("Access mode must be 'domain' or 'ip'")
 
         if not isinstance(self.access_host, str):
