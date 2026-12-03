@@ -18,6 +18,18 @@ from scripts.installer.core import (
 
 
 
+def test_access_mode_menu_shows_domain_unavailable_and_accepts_ip(monkeypatch, capsys):
+    answers = iter(["2", "1", "89.125.129.24"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    mode, host = core._ask_access_target()
+    output = capsys.readouterr().out
+    assert "1) IP address — available" in output
+    assert "2) Domain name — not implemented yet" in output
+    assert "Domain access mode is not implemented yet" in output
+    assert mode == "ip"
+    assert host == "89.125.129.24"
+
+
 def test_access_mode_prompt_accepts_ip_literal(monkeypatch):
     answers = iter(["IP", "89.125.129.24"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
