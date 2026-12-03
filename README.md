@@ -107,7 +107,7 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
-The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The current installer supports public IPv4 access only, on a demonstrably fresh Nginx topology; domain mode and integration with existing custom Nginx sites are not implemented. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access. IP mode requires a demonstrably fresh Nginx topology. Domain mode adds a dedicated vhost only when the hostname does not conflict with an existing exact or wildcard Nginx vhost; unrelated sites are left intact. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
@@ -127,7 +127,7 @@ sudo python3 scripts/installer/preflight.py --check --domain panel.example.com
 sudo python3 scripts/installer/preflight.py --check --ip 203.0.113.10
 ```
 
-This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain mode currently verifies syntax and DNS resolution; matching DNS records to the VPS public address remains a later installer step. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
+This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain validation checks syntax and DNS resolution; the ACME HTTP-01 request is the final external reachability check. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
 
 
 ### Core installer (development stage)
@@ -144,7 +144,7 @@ To explicitly start the initial host deployment:
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply flow prompts securely for admin credentials and the public UI host. It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It does not configure Nginx/HTTPS, touch the firewall, or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
+The apply flow prompts securely for admin credentials and the public UI host (IPv4 or DNS domain). It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It configures HTTPS with Nginx and Let's Encrypt for the selected access mode, but does not touch the firewall or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
 
 ## Development
 
