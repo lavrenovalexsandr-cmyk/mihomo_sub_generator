@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
+from .nginx_ip import configure_ip_tls
 from .state import InstallState, save_state
 
 
@@ -301,6 +302,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 time.sleep(1)
         else:
             raise RuntimeError("Local application health check failed")
+
+        if access_mode == "ip":
+            configure_ip_tls(access_host, port, ui_path)
     except Exception:
         if unit_installed:
             # Also remove an enable symlink if enable succeeded but start/health failed.
@@ -323,7 +327,11 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print(f"Internal listener: 127.0.0.1:{port}")
     print(f"Administrative URL path: {ui_path}")
     print("Credentials and generated secrets were written to a root-managed environment file.")
-    print("Nginx and HTTPS are not configured in this milestone.")
+    if access_mode == "ip":
+        print(f"HTTPS URL: https://{access_host}{ui_path}")
+        print("IP certificate renewal is managed by a daily systemd timer.")
+    else:
+        print("Nginx and HTTPS are not configured for domain mode yet.")
 
 
 def main() -> int:
