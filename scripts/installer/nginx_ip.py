@@ -266,7 +266,10 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     ip = validate_ipv4(ip)
     nginx_was_installed = Path(NGINX).is_file()
     if not nginx_was_installed:
-        answer = input("Nginx is not installed. Install the Ubuntu/Debian nginx package? [y/N]: ").strip().lower()
+        answer = input(
+            "Nginx is not installed. Install the Ubuntu/Debian nginx package? "
+            "[y/N] (enter y or n; Enter = n): "
+        ).strip().lower()
         if answer not in {"y", "yes"}:
             raise RuntimeError("Nginx installation was declined; aborting the initial installation")
         _run([APT_GET, "update"], timeout=900)
@@ -303,7 +306,8 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             answer = input(
                 "The enabled Nginx default-site file will be disabled so the IP certificate "
                 "can be served as the no-SNI default. Any local edits in that file "
-                "will stop being active until it is re-enabled. Continue? [y/N]: "
+                "will stop being active until it is re-enabled. Continue? "
+                "[y/N] (enter y or n; Enter = n): "
             ).strip().lower()
             if answer not in {"y", "yes"}:
                 raise RuntimeError("Disabling the stock Nginx default site was declined")
