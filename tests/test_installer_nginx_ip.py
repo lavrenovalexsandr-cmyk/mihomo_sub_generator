@@ -114,6 +114,7 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
         "RENEW_TIMER": tmp_path / "systemd" / "renew.timer",
     }
     for name, path in paths.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(nginx_ip, name, path)
     monkeypatch.setattr(nginx_ip, "LE_ARGS", [
         "--config-dir", str(paths["LE_CONFIG_DIR"]),
