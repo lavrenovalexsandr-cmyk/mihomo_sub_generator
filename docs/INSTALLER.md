@@ -138,9 +138,9 @@ If Clash/Mihomo output or Auto-detect is disabled, show the current state and of
 
 ### One shared subscription URL
 
-The user copies the ordinary 3x-ui standard subscription URL (`subPath`) from the generator UI and imports it into ClashMi. The client's User-Agent is sent with the HTTP request; there is no separate negotiation between the generator and the panel.
+The user copies the selected client's ordinary 3x-ui subscription URL from the generator UI and imports it into ClashMi. The panel's `subURI`, when non-empty, is the authoritative public base URL; otherwise the URL is assembled from `subDomain`, `subPort`, TLS settings, and `subPath`. The installer must inspect the actual resulting URL rather than assume that the public path is always the literal `subPath`. The client's User-Agent is sent with the HTTP request; there is no separate negotiation between the generator and the panel.
 
-Nginx intercepts only verified ClashMi/Mihomo User-Agent requests to the standard subscription path and proxies those requests to the generator's public Mihomo handler. The User-Agent must be confirmed from a real ClashMi request; do not rely solely on a guessed regex or on a generic default.
+Nginx intercepts only verified ClashMi/Mihomo User-Agent requests to the actual standard subscription URL path and proxies those requests to the generator's internal Mihomo handler. The matched path is derived from the effective `subURI` (or its `subPath` fallback), not guessed. The User-Agent must be confirmed from a real ClashMi request; do not rely solely on a guessed regex or on a generic default.
 
 All non-matching requests continue to the original 3x-ui subscription handler unchanged: browser info pages, raw/Base64 clients, and other supported formats must retain their previous behavior.
 
