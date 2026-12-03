@@ -72,7 +72,7 @@ def test_subscription_url_builds_http_and_ipv6_authority():
     assert ThreeXUI.subscription_url(config(), settings, "abc") == "http://[2001:db8::1]/sub/abc"
 
 
-def test_load_data_authenticates_and_reads_clients_and_settings(monkeypatch):
+def test_load_data_uses_bearer_token_and_reads_clients_and_settings(monkeypatch):
     calls = []
 
     def handler(request):
@@ -184,8 +184,7 @@ def test_post_read_rejects_non_object_settings():
 
 def test_load_data_accepts_clients_nested_in_clients_key():
     def handler(request):
-        if request.url.path == "/admin/login":
-            return httpx.Response(200, json={"success": True})
+        assert request.headers["Authorization"] == "Bearer test-api-token"
         if request.url.path.endswith("/clients/list"):
             return httpx.Response(200, json={"success": True, "obj": {"clients": [
                 {"comment": "fallback-name", "subId": "id-1", "enable": True},
