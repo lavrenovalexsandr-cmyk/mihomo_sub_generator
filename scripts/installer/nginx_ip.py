@@ -121,27 +121,36 @@ def _nginx_dump() -> str:
     return result.stdout + "\n" + result.stderr
 
 
-def _check_fresh_nginx_topology(dump: str) -> None:
+def _check_fresh_nginx_topology(
+    dump: str,
+    *,
+    conf_dir: Path = Path("/etc/nginx/conf.d"),
+    sites_enabled: Path = Path("/etc/nginx/sites-enabled"),
+    default_link: Path = DEFAULT_LINK,
+    default_target: Path = DEFAULT_TARGET,
+    managed_conf: Path = MANAGED_CONF,
+) -> None:
     """Allow only the distro stock default site; refuse all custom vhosts."""
-    if "include /etc/nginx/conf.d/*.conf;" not in dump:
-        raise RuntimeError("Nginx does not include /etc/nginx/conf.d/*.conf; refusing to guess an insertion point")
-    if MANAGED_CONF.exists():
-        raise RuntimeError(f"Managed Nginx file already exists: {MANAGED_CONF}")
-    if any(path.is_file() for path in Path("/etc/nginx/conf.d").glob("*.conf")):
+    include_line = f"include {conf_dir}/*.conf;"
+    if include_line not in dump:
+        raise RuntimeError("Nginx does not include the expected conf.d directory; refusing to guess an insertion point")
+    if managed_conf.exists():
+        raise RuntimeError(f"Managed Nginx file already exists: {managed_conf}")
+    if any(path.is_file() for path in conf_dir.glob("*.conf")):
         raise RuntimeError("Custom Nginx conf.d files exist; refusing to change the default TLS server")
-    enabled = list(Path("/etc/nginx/sites-enabled").iterdir()) if Path("/etc/nginx/sites-enabled").is_dir() else []
+    enabled = list(sites_enabled.iterdir()) if sites_enabled.is_dir() else []
     if enabled:
-        if enabled != [DEFAULT_LINK] or not DEFAULT_LINK.is_symlink():
+        if enabled != [default_link] or not default_link.is_symlink():
             raise RuntimeError("Non-default Nginx sites are enabled; refusing to take over the default server")
         try:
-            target = DEFAULT_LINK.resolve(strict=True)
+            target = default_link.resolve(strict=True)
         except OSError as exc:
             raise RuntimeError("Cannot resolve the stock Nginx default-site symlink") from exc
-        if target != DEFAULT_TARGET:
+        if target != default_target:
             raise RuntimeError("The enabled Nginx default site is not the distro stock site")
     # Any active TLS listener beyond the stock site means the no-SNI certificate
     # selection is not ours to change.
-    if "listen 443" in dump or "listen [::]:443" in dump:
+    if "listen 443" in dump or "listen [::]:443" in dump or "listen 0.0.0.0:443" in dump:
         raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
 
 
@@ -254,6 +263,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         key = Path(f"/etc/letsencrypt/live/{ip}/privkey.pem")
         if not cert.is_file() or not key.is_file():
             raise RuntimeError("Certbot did not create the expected IP certificate and key")
+        san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
+        if f"IP Address:{ip}" not in san:
+            raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
         _write_atomic(MANAGED_CONF, render_https_config(ip, port, ui_path))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
