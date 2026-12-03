@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Клиенты — Mihomo Subscription Generator{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Mihomo Subscription Generator</h1>
+  <nav class="header-action"><a href="/">Настройки</a>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="button-secondary">Выйти</button>
+    </form>
+  </nav>
+</header>
+<section class="content-section">
+  <h2>Генерация подписки</h2>
+  <p>Получено клиентов: {{ total_clients }}. Доступных для генерации: {{ eligible|length }}.</p>
+  <p>Clash/Mihomo-подписка в панели: <strong>{{ clash_state }}</strong>; путь: <code>{{ clash_path }}</code>.</p>
+  <form method="post" action="/generate" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="client_email">Клиент</label>
+    <select id="client_email" name="client_email" required>
+      {% for item in eligible %}<option value="{{ item.email }}">{{ item.email }}</option>{% endfor %}
+    </select>
+    <label for="interval">Интервал обновления подписки (секунды)</label>
+    <input id="interval" name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
+    <button type="submit">Сгенерировать и скачать YAML</button>
+  </form>
+</section>
+{% endblock %}
