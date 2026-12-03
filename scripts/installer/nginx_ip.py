@@ -261,6 +261,12 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             if cert_path.exists() or cert_path.is_symlink():
                 raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
         if DEFAULT_LINK.is_symlink():
+            answer = input(
+                "The stock Nginx default site must be disabled so the IP certificate "
+                "can be served as the no-SNI default. Continue? [y/N]: "
+            ).strip().lower()
+            if answer not in {"y", "yes"}:
+                raise RuntimeError("Disabling the stock Nginx default site was declined")
             DEFAULT_LINK.unlink()
             removed_default = True
 
