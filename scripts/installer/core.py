@@ -9,6 +9,7 @@ import argparse
 import base64
 import getpass
 import os
+import platform
 import pwd
 import re
 import secrets
@@ -132,7 +133,7 @@ def _preflight_for_apply() -> None:
         raise RuntimeError("Cannot read /etc/os-release") from exc
     if not supported_distribution(os_info):
         raise RuntimeError("Supported systems are Ubuntu 24.04 and Debian 12 only")
-    if supported_architecture(__import__("platform").machine()) is None:
+    if supported_architecture(platform.machine()) is None:
         raise RuntimeError("Supported architectures are amd64 and arm64 only")
     if sys.version_info < (3, 11):
         raise RuntimeError("Python 3.11 or newer is required to run the installer")
@@ -190,6 +191,8 @@ def _create_account() -> tuple[int, int]:
 
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
     """Perform a first install. Existing product paths are never overwritten."""
+    username = validate_admin_username(username)
+    password = validate_admin_password(password)
     _preflight_for_apply()
     source_dir = source_dir.resolve()
     if (not (source_dir / "app" / "main.py").is_file()
@@ -235,6 +238,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     unit_installed = False
     try:
         # python3-venv is not guaranteed to be present on minimal Ubuntu/Debian images.
+        _run([APT_GET, "update"], timeout=900)
         _run([APT_GET, "install", "-y", "python3-venv"], timeout=900)
         uid, gid = _create_account()
         created_account = True
@@ -246,9 +250,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             (CONFIG_DIR, 0o750, 0, gid),
         ):
             directory.mkdir(mode=mode, parents=False, exist_ok=False)
+            created_paths.append(directory)
             os.chown(directory, owner, group)
             os.chmod(directory, mode)
-            created_paths.append(directory)
 
         shutil.copytree(source_dir / "app", INSTALL_DIR / "app", ignore=IGNORED_SOURCE)
         shutil.copytree(source_dir / "templates", INSTALL_DIR / "templates", ignore=IGNORED_SOURCE)
