@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import html
+import hmac
 import os
 import secrets
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,6 +20,36 @@ app = FastAPI(title="Mihomo Subscription Generator")
 security = HTTPBasic()
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
 OUTPUT_DIR = Path(os.getenv("APP_OUTPUT_DIR", "data/generated"))
+
+
+def make_csrf_token() -> str:
+    timestamp = str(int(time.time()))
+    username = os.getenv("APP_ADMIN_USERNAME", "")
+    secret = os.getenv("APP_CSRF_SECRET") or os.getenv("APP_ADMIN_PASSWORD", "")
+    message = f"{username}:{timestamp}".encode("utf-8")
+    signature = hmac.new(secret.encode("utf-8"), message, "sha256").hexdigest()
+    return f"{timestamp}.{signature}"
+
+
+def csrf_field() -> str:
+    return f'<input type="hidden" name="csrf_token" value="{make_csrf_token()}">'
+
+
+def verify_csrf(token: str) -> None:
+    try:
+        timestamp_text, supplied = token.split(".", 1)
+        timestamp = int(timestamp_text)
+    except (ValueError, AttributeError) as exc:
+        raise HTTPException(403, "Invalid form token") from exc
+    now = int(time.time())
+    if timestamp > now + 60 or now - timestamp > 3600:
+        raise HTTPException(403, "Form token expired; reload the page")
+    username = os.getenv("APP_ADMIN_USERNAME", "")
+    secret = os.getenv("APP_CSRF_SECRET") or os.getenv("APP_ADMIN_PASSWORD", "")
+    message = f"{username}:{timestamp_text}".encode("utf-8")
+    expected = hmac.new(secret.encode("utf-8"), message, "sha256").hexdigest()
+    if not secrets.compare_digest(supplied, expected):
+        raise HTTPException(403, "Invalid form token")
 
 
 def require_admin(credentials: HTTPBasicCredentials = Depends(security)):
@@ -87,8 +119,9 @@ def home(_: str = Depends(require_admin)):
 @app.post("/settings", response_class=HTMLResponse)
 def settings(
     base_url: str = Form(...), api_path: str = Form(...), username: str = Form(...),
-    password: str = Form(...), _: str = Depends(require_admin),
+    password: str = Form(...), csrf_token: str = Form(...), _: str = Depends(require_admin),
 ):
+    verify_csrf(csrf_token)
     parsed = urlsplit(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(400, "Некорректный URL панели")
@@ -120,6 +153,7 @@ def clients(_: str = Depends(require_admin)):
 <p>Получено клиентов: {len(entries)}. Доступных для генерации: {len(eligible)}.</p>
 <p>Clash/Mihomo-подписка в панели: <b>{state}</b>; путь: <code>{path}</code>.</p>
 <form method="post" action="/generate">
+{csrf_field()}
 <label>Клиент</label><select name="client_email" required>{options}</select>
 <label>Интервал обновления подписки (секунды)</label><input name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
 <button type="submit">Сгенерировать и скачать YAML</button></form>
@@ -130,9 +164,10 @@ def clients(_: str = Depends(require_admin)):
 
 @app.post("/generate")
 def generate(
-    client_email: str = Form(...), interval: int = Form(3600),
+    client_email: str = Form(...), interval: int = Form(3600), csrf_token: str = Form(...),
     _: str = Depends(require_admin),
 ):
+    verify_csrf(csrf_token)
     config, entries, settings = panel_data()
     matches = [item for item in entries if item["email"] == client_email]
     if len(matches) != 1:
