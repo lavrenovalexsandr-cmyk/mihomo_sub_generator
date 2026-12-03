@@ -373,6 +373,8 @@ def generate(
         subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
         template = template_path.read_text(encoding="utf-8")
         output = render_template(template, subscription, interval)
+    except PanelError as exc:
+        raise HTTPException(400, str(exc)) from exc
     except (GenerationError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
