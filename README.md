@@ -22,8 +22,8 @@ Unknown or unresolved markers cause generation to fail.
 
 ## MVP workflow
 
-1. Configure the 3x-ui panel URL, API path, and credentials.
-2. Authenticate to the panel and read its clients and subscription settings.
+1. Configure the 3x-ui panel URL, API path, and API token.
+2. Send the token in the `Authorization: Bearer <token>` header and read clients and subscription settings.
 3. Select an enabled client with a `subId`.
 4. Set the update interval in seconds.
 5. Replace exactly the three allowed markers in the fixed template.
@@ -37,12 +37,13 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 - Server-rendered HTML; no separate frontend framework
 - SQLite for application settings
 - HTTPX for 3x-ui requests
-- Fernet encryption for the stored panel password
+- Fernet encryption for the stored 3x-ui API token
 
 ## Security
 
 - Protect the administrative interface with HTTP Basic authentication and per-form CSRF tokens.
-- Encrypt the stored panel password using `APP_ENCRYPTION_KEY`.
+- Encrypt the stored 3x-ui API token using `APP_ENCRYPTION_KEY`.
+- `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD` protect the web interface only; they are not 3x-ui credentials.
 - Keep the database and generated files outside the public/static directory, with restrictive permissions.
 - Never log credentials, subscription IDs, full subscription URLs, or generated YAML contents.
 - Use HTTPS at the public reverse-proxy boundary when deployed.
@@ -89,7 +90,7 @@ Open `http://127.0.0.1:8000`. The admin interface uses HTTP Basic authentication
 
 Run tests with `pytest -q`.
 
-Back up the encryption key securely. If it is lost, stored panel credentials cannot be decrypted.
+Back up the encryption key securely. If it is lost, the stored 3x-ui API token cannot be decrypted.
 
 ## Deployment
 
