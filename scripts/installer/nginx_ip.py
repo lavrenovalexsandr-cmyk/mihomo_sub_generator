@@ -160,9 +160,9 @@ def _check_fresh_nginx_topology(
     active_tls_listeners = [
         line.strip()
         for line in dump.splitlines()
-        if re.match(r"^\\s*listen\\s+", line)
+        if re.match(r"^\s*listen\s+", line)
         and not line.lstrip().startswith("#")
-        and re.search(r"\\b443\\b", line)
+        and re.search(r"\b443\b", line)
     ]
     if active_tls_listeners:
         raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
