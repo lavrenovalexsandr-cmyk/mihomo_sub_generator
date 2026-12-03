@@ -6,7 +6,7 @@ from app.panel import PanelError, ThreeXUI
 
 def config():
     return {"base_url": "https://panel.example.net/admin/", "api_path": "/panel/api",
-            "username": "admin", "password": "secret"}
+            "api_token": "test-api-token"}
 
 
 def test_subscription_url_uses_panel_clash_uri_when_configured():
@@ -77,11 +77,9 @@ def test_load_data_authenticates_and_reads_clients_and_settings(monkeypatch):
 
     def handler(request):
         calls.append((request.method, request.url.path))
-        if request.url.path == "/admin/login":
-            assert request.method == "POST"
-            assert request.content.decode() == "username=admin&password=secret"
-            return httpx.Response(200, json={"success": True})
+        assert request.headers["Authorization"] == "Bearer test-api-token"
         if request.url.path == "/admin/panel/api/clients/list":
+            assert request.method == "GET"
             return httpx.Response(200, json={"success": True, "obj": [
                 {"email": "active", "subId": "sub-1", "enable": True},
                 {"email": "disabled", "subId": "sub-2", "enable": False},
@@ -107,27 +105,12 @@ def test_load_data_authenticates_and_reads_clients_and_settings(monkeypatch):
         {"email": "no-sub", "sub_id": "", "enabled": True},
     ]
     assert settings == {"subClashEnable": True}
-    assert [method for method, _ in calls] == ["POST", "GET", "POST"]
-
-
-def test_load_data_rejects_unsuccessful_login():
-    def handler(request):
-        return httpx.Response(200, json={"success": False, "msg": "denied"})
-
-    panel = ThreeXUI(config())
-    panel.client.close()
-    panel.client = httpx.Client(transport=httpx.MockTransport(handler))
-    try:
-        with pytest.raises(PanelError, match="rejected"):
-            panel.load_data()
-    finally:
-        panel.close()
+    assert [method for method, _ in calls] == ["GET", "POST"]
 
 
 def test_load_data_rejects_unexpected_clients_response():
     def handler(request):
-        if request.url.path == "/admin/login":
-            return httpx.Response(200, json={"success": True})
+        assert request.headers["Authorization"] == "Bearer test-api-token"
         return httpx.Response(200, json={"success": True, "obj": {"unexpected": "shape"}})
 
     panel = ThreeXUI(config())
