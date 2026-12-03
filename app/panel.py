@@ -99,7 +99,12 @@ class ThreeXUI:
             host = str(settings.get("subDomain") or panel_host or "").strip()
             if not host:
                 raise PanelError("Cannot determine the public subscription hostname")
-            port = int(settings.get("subPort") or 2096)
+            try:
+                port = int(settings.get("subPort") or 2096)
+            except (TypeError, ValueError) as exc:
+                raise PanelError("3x-ui returned an invalid subscription port") from exc
+            if not 1 <= port <= 65535:
+                raise PanelError("3x-ui returned an invalid subscription port")
             tls = bool(settings.get("subCertFile")) and bool(settings.get("subKeyFile"))
             scheme = "https" if tls else "http"
             host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
