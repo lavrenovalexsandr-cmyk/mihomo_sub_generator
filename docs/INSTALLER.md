@@ -4,7 +4,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 ## Goals
 
-Provide one repeatable installer for a clean or already-used Ubuntu VPS running 3x-ui and Nginx. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
+Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
 The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It must not install Caddy or Docker.
 
@@ -87,7 +87,7 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 Nginx is an existing shared service. The installer must:
 
-1. Verify Nginx exists and is running. If absent, offer to install the Ubuntu Nginx package only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
+1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
 2. Capture and inspect `nginx -T`, including included files and active server blocks.
 3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
 4. Back up every file before modifying it, preserving ownership and permissions.
@@ -197,11 +197,24 @@ Install a command named `mihomo-sub-generator`. It must be runnable at any time 
 
 The CLI must not expose secrets in normal status output. Logs must be redacted. Update and uninstall must not remove persistent data unless the user explicitly chooses to do so.
 
+## Supported operating systems and package handling
+
+Initial supported targets:
+
+| Distribution | Release | Architectures | Package manager |
+|---|---|---|---|
+| Ubuntu Server | 24.04 LTS | amd64, arm64 | APT |
+| Debian | 12 (Bookworm) | amd64, arm64 | APT |
+
+Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
+
+Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. ACME tooling must be checked for the required feature set and version on each distribution. In particular, IP-certificate issuance needs a verified client that supports IP SANs and the Let's Encrypt short-lived profile; an older distribution package must not be assumed sufficient. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
+
 ## Safe execution and rollback
 
 - Require root for installation and system-level management actions.
 - Support a preflight/check mode that makes no changes.
-- Detect supported OS and architecture; initially target Ubuntu Server 24.04 LTS (amd64 and arm64). Unsupported systems must be rejected with a clear message rather than partially modified.
+- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, Python versions, or Certbot versions. Select compatible dependencies and ACME tooling per distribution. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
 - Back up Nginx configuration and application state before changes.
@@ -211,11 +224,11 @@ The CLI must not expose secrets in normal status output. Logs must be redacted. 
 
 ## Development milestones
 
-1. **Specification and safe bootstrap** — this document, repository layout, preflight checks, installation state model, and tests.
+1. **Specification and safe bootstrap** — this document, repository layout, Ubuntu/Debian preflight checks, installation state model, and tests.
 2. **Core installation** — dedicated user, Python venv, persistent directories, environment/secrets, systemd service, random loopback port and UI path.
 3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu VM tests, pre-existing Nginx/3x-ui tests, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval.
+6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval.
 
 No production VPS changes are part of repository development.
