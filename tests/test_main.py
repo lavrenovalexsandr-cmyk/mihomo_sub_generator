@@ -10,26 +10,61 @@ def auth_env(monkeypatch):
     monkeypatch.setenv("APP_CSRF_SECRET", "csrf-secret")
 
 
+class LoginTestClient(TestClient):
+    def request(self, method, url, **kwargs):
+        # Older functional tests passed HTTP Basic credentials; authentication
+        # is now established once through the real login form and session cookie.
+        kwargs.pop("auth", None)
+        return super().request(method, url, **kwargs)
+
+
 def client():
-    return TestClient(main.app, follow_redirects=False)
+    test_client = LoginTestClient(main.app, follow_redirects=False)
+    username = __import__("os").getenv("APP_ADMIN_USERNAME")
+    password = __import__("os").getenv("APP_ADMIN_PASSWORD")
+    if username and password:
+        response = test_client.post(
+            "/login",
+            data={
+                "username": username,
+                "password": password,
+                "csrf_token": main.make_csrf_token(),
+                "next": "/",
+            },
+        )
+        assert response.status_code == 303
+    return test_client
 
 
-def test_admin_pages_require_basic_auth(monkeypatch):
+def test_admin_pages_redirect_to_login_without_session(monkeypatch):
     auth_env(monkeypatch)
-    response = client().get("/")
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Basic"
+    response = TestClient(main.app, follow_redirects=False).get("/")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+    login_page = TestClient(main.app).get("/login")
+    assert login_page.status_code == 200
+    assert 'name="username"' in login_page.text
+    assert 'name="password"' in login_page.text
+    assert "WWW-Authenticate" not in response.headers
 
 
-def test_home_page_is_available_to_authenticated_admin(monkeypatch):
+def test_root_opens_generation_page_and_settings_are_separate(monkeypatch):
     auth_env(monkeypatch)
     monkeypatch.setattr(main, "get_panel", lambda: None)
-    response = client().get("/", auth=("tester", "admin-password"))
-    assert response.status_code == 200
-    assert "Подключение к 3x-ui" in response.text
-    assert 'name="api_token"' in response.text
-    assert 'name="username"' not in response.text
-    assert 'name="password"' not in response.text
+    test_client = client()
+    response = test_client.get("/", auth=("tester", "admin-password"))
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients"
+
+    generation = test_client.get("/clients")
+    assert generation.status_code == 200
+    assert "Сначала настройте подключение к 3x-ui" in generation.text
+    assert 'href="/settings"' in generation.text
+
+    settings = test_client.get("/settings")
+    assert settings.status_code == 200
+    assert "Подключение к 3x-ui" in settings.text
+    assert 'name="api_token"' in settings.text
 
 
 def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypatch):
@@ -45,8 +80,18 @@ def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypat
     response = client().get("/clients", auth=("tester", "admin-password"))
     assert response.status_code == 200
     assert 'value="enabled"' in response.text
-    assert "disabled" not in response.text
+    assert '<option value="disabled">' not in response.text
     assert "without-sub" not in response.text
+    assert 'name="template_name"' in response.text
+    assert 'id="copy-subscription"' in response.text
+    assert 'id="download-yaml"' in response.text
+    assert "Скачать YAML" in response.text
+    assert "Скопировать ссылку Clash/Mihomo" in response.text
+    assert "Сгенерировать" in response.text
+    assert response.text.index('for="template_name"') < response.text.index('for="client_email"')
+    assert response.text.index('for="client_email"') < response.text.index('for="interval"')
+    assert response.text.index('id="generate-config"') < response.text.index('id="download-yaml"')
+    assert response.text.index('id="download-yaml"') < response.text.index('id="copy-subscription"')
 
 
 def test_generate_returns_rendered_yaml_for_selected_client(monkeypatch, tmp_path):
@@ -76,7 +121,7 @@ def test_generate_returns_rendered_yaml_for_selected_client(monkeypatch, tmp_pat
 
     response = client().post(
         "/generate",
-        data={"client_email": "selected", "interval": "7200", "csrf_token": "test-token"},
+        data={"client_email": "selected", "interval": "7200", "template_name": "template.yaml", "csrf_token": "test-token"},
         auth=("tester", "admin-password"),
     )
     assert response.status_code == 200
@@ -158,7 +203,8 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
         auth=("tester", "admin-password"),
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings?message=%D0%9D%D0%B0%D1%81%D1%82%D1%80%D0%BE%D0%B9%D0%BA%D0%B8%20%D1%81%D0%BE%D1%85%D1%80%D0%B0%D0%BD%D0%B5%D0%BD%D1%8B"
     assert saved == {
         "base_url": "https://panel.example.net/admin/",
         "api_path": "/panel/api",
@@ -183,7 +229,8 @@ def test_settings_keeps_saved_token_when_token_field_is_blank(monkeypatch):
         },
         auth=("tester", "admin-password"),
     )
-    assert response.status_code == 200
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings?message=%D0%9D%D0%B0%D1%81%D1%82%D1%80%D0%BE%D0%B9%D0%BA%D0%B8%20%D1%81%D0%BE%D1%85%D1%80%D0%B0%D0%BD%D0%B5%D0%BD%D1%8B"
     assert saved["api_token"] == "saved-token"
     assert saved["base_url"] == "https://new.example.net/"
 
@@ -298,7 +345,7 @@ def test_generate_rejects_interval_outside_supported_range(monkeypatch, tmp_path
 
     response = client().post(
         "/generate",
-        data={"client_email": "selected", "interval": "30", "csrf_token": "test-token"},
+        data={"client_email": "selected", "interval": "30", "template_name": "template.yaml", "csrf_token": "test-token"},
         auth=("tester", "admin-password"),
     )
     assert response.status_code == 400
@@ -325,3 +372,114 @@ def test_health_endpoint_is_public_and_returns_ok():
     response = client().get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+
+def test_login_rejects_wrong_credentials_without_creating_session(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "wrong-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "/",
+        },
+    )
+    assert response.status_code == 401
+    assert "Неверный логин или пароль" in response.text
+    assert main.SESSION_COOKIE not in test_client.cookies
+
+
+def test_login_sets_http_only_session_and_logout_clears_it(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "admin-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "/",
+        },
+    )
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"]
+    assert "httponly" in cookie.lower()
+    assert "samesite=lax" in cookie.lower()
+    assert main._session_username(test_client.cookies.get(main.SESSION_COOKIE)) == "tester"
+
+    logout = test_client.post(
+        "/logout",
+        data={"csrf_token": main.make_csrf_token()},
+    )
+    assert logout.status_code == 303
+    assert logout.headers["location"] == "/login"
+    assert main._session_username(test_client.cookies.get(main.SESSION_COOKIE)) is None
+
+
+def test_login_rejects_external_redirect_target(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "admin-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "//evil.example/",
+        },
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+def test_subscription_url_endpoint_returns_only_selected_enabled_client_url(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {"base_url": "https://panel.example.net/"},
+        [
+            {"email": "selected", "sub_id": "sub-123", "enabled": True},
+            {"email": "disabled", "sub_id": "sub-456", "enabled": False},
+        ],
+        {"subClashEnable": True},
+    ))
+    monkeypatch.setattr(
+        main.ThreeXUI,
+        "subscription_url",
+        staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
+    )
+
+    response = client().post(
+        "/subscription-url",
+        data={"client_email": "selected", "csrf_token": "test-token"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"url": "https://assets.example.net/sub/sub-123"}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_generate_rejects_template_path_instead_of_catalog_name(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}], {}
+    ))
+    monkeypatch.setattr(
+        main.ThreeXUI,
+        "subscription_url",
+        staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
+    )
+    response = client().post(
+        "/generate",
+        data={
+            "client_email": "selected",
+            "interval": "3600",
+            "template_name": "../../etc/passwd",
+            "csrf_token": "test-token",
+        },
+    )
+    assert response.status_code == 400
+    assert "неизвестный YAML-шаблон" in response.text

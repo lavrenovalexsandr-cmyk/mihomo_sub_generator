@@ -25,9 +25,10 @@ Unknown or unresolved markers cause generation to fail.
 1. Configure the 3x-ui panel URL, API path, and API token.
 2. Send the token in the `Authorization: Bearer <token>` header and read clients and subscription settings.
 3. Select an enabled client with a `subId`.
-4. Set the update interval in seconds.
-5. Replace exactly the three allowed markers in the fixed template.
-6. Save the generated YAML under the private `data/generated/` directory and download it in the browser.
+4. Select one of the local YAML templates from the `templates/` directory.
+5. Set the update interval in seconds.
+6. Replace exactly the three allowed markers in the selected template.
+7. Download the generated YAML or copy the selected client's personal subscription URL.
 
 The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` endpoint is used only to read settings; the panel exposes that read operation as POST.
 
@@ -41,7 +42,8 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 
 ## Security
 
-- Protect the administrative interface with HTTP Basic authentication and per-form CSRF tokens.
+- Protect the administrative interface with a dedicated login page, signed HttpOnly session cookies, and per-form CSRF tokens.
+- Session cookies use SameSite=Lax and expire after 12 hours. Set `APP_COOKIE_SECURE=true` when serving the app over HTTPS.
 - Encrypt the stored 3x-ui API token using `APP_ENCRYPTION_KEY`.
 - `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD` protect the web interface only; they are not 3x-ui credentials.
 - Keep the database and generated files outside the public/static directory, with restrictive permissions.
@@ -57,7 +59,7 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 - Editing routing, DNS, TUN, Sniffer, proxy groups, rule-providers, rules, or their order.
 - Public personal subscription URLs or automatic subscription refresh.
 - Nginx/Caddy integration and production deployment.
-- Multiple-template management or downloading templates from arbitrary URLs.
+- Uploading/managing templates through the web interface or downloading templates from arbitrary URLs. The UI can select existing local YAML files from `templates/`.
 - Any 3x-ui mutation operation.
 
 ## Local development
@@ -86,7 +88,7 @@ set +a
 uvicorn app.main:app --reload
 ```
 
-Open `http://127.0.0.1:8000`. The admin interface uses HTTP Basic authentication.
+Open `http://127.0.0.1:8000`. The application presents its own login page; use `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`.
 
 Run tests with `pytest -q`.
 
@@ -96,4 +98,4 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 Develop and test locally or in an isolated environment first. Do not install on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
 
-Current development branch: `feature/web-mvp`.
+Current development branch: `feature/web-login-page`.

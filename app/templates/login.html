@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Вход — Mihomo Subscription Generator{% endblock %}
+{% block content %}
+<section class="auth-panel">
+  <header class="page-header">
+    <div>
+      <h1>Mihomo Subscription Generator</h1>
+      <p class="muted">Вход в панель управления</p>
+    </div>
+  </header>
+  {% if error %}<p class="alert alert-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label for="username">Логин</label>
+    <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+    <label for="password">Пароль</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+      Войти
+    </button>
+  </form>
+</section>
+{% endblock %}

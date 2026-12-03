@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Настройки — Mihomo Subscription Generator{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Настройки</h1>
+  <a class="button button-secondary" href="/clients">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6M9 12h12"/></svg>
+    К генерации
+  </a>
+</header>
+{% if message %}<p class="alert" role="status">{{ message }}</p>{% endif %}
+<section class="content-section">
+  <h2>Подключение к 3x-ui</h2>
+  <form method="post" action="/settings" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="base_url">Базовый URL панели</label>
+    <input id="base_url" name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{{ config.base_url if config else '' }}">
+    <label for="api_path">API path</label>
+    <input id="api_path" name="api_path" type="text" required value="{{ config.api_path if config else '/panel/api' }}">
+    <label for="api_token">API Token 3x-ui</label>
+    <input id="api_token" name="api_token" type="password" autocomplete="new-password" placeholder="Введите API Token">
+    <p class="help-text">Токен хранится в зашифрованном виде. Если он уже сохранён, оставьте поле пустым.</p>
+    <button type="submit">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+      Сохранить настройки
+    </button>
+  </form>
+</section>
+{% endblock %}
