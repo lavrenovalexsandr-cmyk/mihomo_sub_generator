@@ -383,6 +383,7 @@ def public_mihomo_subscription(sub_id: str, request: Request):
             raise HTTPException(404, "Subscription unavailable")
 
         subscription = ThreeXUI.subscription_url(config, settings, sub_id)
+        ThreeXUI.validate_non_recursive_subscription_url(config, settings, subscription)
         template_path = TEMPLATE_PATH
         if not template_path.is_absolute():
             template_path = Path.cwd() / template_path
