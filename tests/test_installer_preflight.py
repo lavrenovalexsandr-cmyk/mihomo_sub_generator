@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 
 from scripts.installer.preflight import (
+    check_target,
     collect_checks,
     parse_os_release,
     supported_architecture,
@@ -126,3 +127,21 @@ def test_collect_checks_rejects_unsupported_release_and_architecture(tmp_path):
     assert not by_name["Operating system"].ok
     assert not by_name["Architecture"].ok
     assert not by_name["Nginx configuration"].ok
+
+
+def test_check_target_validates_public_ip_and_resolves_domain():
+    assert check_target(None, "8.8.8.8").ok
+    assert not check_target(None, "192.168.1.10").ok
+    assert not check_target(None, "not-an-ip").ok
+
+    def resolver(*args, **kwargs):
+        return [(None, None, None, None, ("203.0.113.10", 443))]
+
+    resolved = check_target("panel.example.com", None, resolver)
+    assert resolved.ok
+    assert "203.0.113.10" in resolved.detail
+
+
+def test_check_target_rejects_invalid_domain_and_conflicting_arguments():
+    assert not check_target("-invalid.example", None).ok
+    assert not check_target("panel.example.com", "8.8.8.8").ok
