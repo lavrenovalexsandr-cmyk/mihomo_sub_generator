@@ -209,13 +209,7 @@ def _install_certbot() -> Path:
     return certbot
 
 
-def _install_renewal_units(certbot: Path) -> None:
-    hook = """#!/bin/sh
-set -eu
-/usr/sbin/nginx -t
-/usr/bin/systemctl reload nginx
-"""
-    _write_atomic(DEPLOY_HOOK, hook, 0o750)
+def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     service = f"""[Unit]
 Description=Renew Mihomo Subscription Generator IP TLS certificate
 
@@ -235,7 +229,9 @@ Persistent=true
 WantedBy=timers.target
 """
     _write_atomic(RENEW_SERVICE, service)
+    created_files.append(RENEW_SERVICE)
     _write_atomic(RENEW_TIMER, timer)
+    created_files.append(RENEW_TIMER)
     _run([SYSTEMCTL, "daemon-reload"])
     _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
 
@@ -271,10 +267,12 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     ).returncode == 0
 
     removed_default = False
-    created_webroot = False
+    created_directories: list[Path] = []
+    created_files: list[Path] = []
     nginx_config_touched = False
     nginx_started_by_installer = False
     nginx_enabled_by_installer = False
+    renewal_timer_enable_attempted = False
     certbot: Path | None = None
     try:
         for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
@@ -292,17 +290,22 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
 
         if WEBROOT.exists() or WEBROOT.is_symlink():
             raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
-        LE_CONFIG_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
-        LE_WORK_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
-        LE_LOGS_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
-        WEBROOT.mkdir(parents=True, exist_ok=False, mode=0o755)
-        created_webroot = True
+        for directory, mode in (
+            (LE_CONFIG_DIR, 0o700),
+            (LE_WORK_DIR, 0o700),
+            (LE_LOGS_DIR, 0o700),
+            (WEBROOT, 0o755),
+        ):
+            directory.mkdir(mode=mode, parents=False, exist_ok=False)
+            created_directories.append(directory)
         challenge = WEBROOT / ".well-known" / "acme-challenge"
         challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
+        created_directories.append(challenge.parent)
         for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
             if managed_path.exists() or managed_path.is_symlink():
                 raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
         _write_atomic(MANAGED_CONF, render_http_config())
+        created_files.append(MANAGED_CONF)
         nginx_config_touched = True
         _run([NGINX, "-t"])
         if nginx_was_active:
@@ -313,6 +316,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
+        created_files.append(DEPLOY_HOOK)
         certbot_args = [
             str(certbot), *LE_ARGS, "certonly", "--non-interactive",
             "--agree-tos", "--register-unsafely-without-email",
@@ -351,21 +355,21 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             "--connect-to", f"{ip}:443:127.0.0.1:443",
             f"https://{ip}{ui_path}login",
         ], timeout=20)
-        _install_renewal_units(certbot)
+        renewal_timer_enable_attempted = True
+        _install_renewal_units(certbot, created_files)
     except Exception:
-        subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
-                       check=False, capture_output=True, text=True)
+        if renewal_timer_enable_attempted:
+            subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
+                           check=False, capture_output=True, text=True)
         if certbot is not None:
             for cert_name in (ip, "mihomo-ip-staging"):
                 subprocess.run(
                     [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
                     check=False, capture_output=True, text=True, timeout=120,
                 )
-        for managed_path in (MANAGED_CONF, DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
-            managed_path.unlink(missing_ok=True)
-        if created_webroot:
-            shutil.rmtree(WEBROOT, ignore_errors=True)
-        for directory in (LE_LOGS_DIR, LE_WORK_DIR, LE_CONFIG_DIR):
+        for created_file in reversed(created_files):
+            created_file.unlink(missing_ok=True)
+        for directory in reversed(created_directories):
             shutil.rmtree(directory, ignore_errors=True)
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
