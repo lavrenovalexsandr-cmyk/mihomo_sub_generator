@@ -56,7 +56,7 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-This stage deliberately does **not** configure Nginx, issue certificates, change firewall rules, or modify 3x-ui. The UI is not publicly reachable until the later reverse-proxy/HTTPS stage is completed. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+For IP access, the core stage now invokes the conservative IPv4 HTTPS setup in `scripts/installer/nginx_ip.py` after the local health check. Domain-mode Nginx/TLS integration is not implemented yet. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
@@ -74,20 +74,23 @@ The random web UI path is not a substitute for authentication. The administrativ
 
 The generator UI path, public Mihomo subscription handling, 3x-ui standard `subPath`, and 3x-ui personal `subClashPath` are distinct concepts. Never rewrite or randomize the panel's existing subscription paths.
 
-### Important IP-mode TLS constraint
+### IP-mode TLS implementation and constraints
 
-Let's Encrypt issues short-lived IP-address certificates. Certbot 5.4+ supports obtaining them through the webroot plugin, using the `shortlived` profile and `--ip-address`. The certificates are valid for about 160 hours and require reliable automated renewal. Certbot's IP issuance is `certonly`; Nginx certificate paths and reload/deploy hooks must be configured by this project.
+Let's Encrypt issues IP-address certificates using the `shortlived` profile. They are valid for 160 hours. Certbot 5.4+ supports IP identifiers through the webroot authenticator; the Nginx installer plugin does not install these certificates automatically. The installer therefore uses a dedicated Certbot virtual environment and configures Nginx explicitly.
 
-An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` therefore receives the certificate configured by the Nginx default TLS server for that listening address. On a VPS already hosting HTTPS sites, adding a new named server block does not by itself guarantee the IP certificate will be selected. Nginx documents that the default server certificate is used when the TLS handshake has no usable SNI name.
+An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` receives the certificate configured by the IPv4 default TLS server. Replacing that default certificate can break existing no-SNI clients or services.
 
-Consequently, IP mode is conditional:
-- inspect all active Nginx listeners and default TLS server blocks before changes;
-- identify which certificate will be served for a no-SNI connection to the chosen public IP;
-- only integrate the IP certificate when this can be done without silently changing existing services;
-- if the default TLS certificate must change, explain the exact impact and ask for explicit confirmation;
-- if safe integration is impossible (for example, another service requires the current no-SNI/default certificate), stop and explain that a dedicated public IP or a DNS-domain access mode is required.
+The current implementation is deliberately limited to a demonstrably fresh Nginx topology:
+- IP mode currently accepts public global IPv4 addresses only.
+- If Nginx is absent, the installer asks before installing the distro `nginx` package.
+- It inspects `nginx -T` and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the only enabled site is the stock distro default symlink (which it disables).
+- If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
+- It serves HTTP-01 challenges from `/var/lib/letsencrypt`, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
+- The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
+- A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
+- The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-Do not claim that IP mode is universally possible on every shared-IP Nginx host. The installer is universal in its detection and safe-failure behavior, not by forcing incompatible configurations.
+This is a first clean-host implementation, not yet a general-purpose Nginx integration for VPS hosts with existing sites. For those hosts, use domain mode or a dedicated IP until the topology-aware integration is expanded and tested.
 
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
@@ -137,7 +140,7 @@ Nginx is an existing shared service. The installer must:
 12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
 13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
-The exact insertion method must be selected after inspecting the real configuration. Do not assume a particular Ubuntu Nginx layout or a particular include directory.
+For the current IP-only implementation, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. General Nginx insertion for existing virtual hosts remains future work.
 
 ## HTTPS and certificate lifecycle
 
@@ -151,8 +154,8 @@ The exact insertion method must be selected after inspecting the real configurat
 
 ### IP mode
 
-- Validate the public IP and confirm it is actually assigned/routed to the VPS.
-- Require Certbot 5.4+ or another verified ACME client supporting IP SAN issuance through HTTP-01 webroot.
+- Validate a public global IPv4 address. The ACME request itself is the final reachability check; TCP 80 must be reachable from the public Internet.
+- Require Certbot 5.4+; it is installed in a dedicated Python virtual environment and its version is checked before use.
 - Request the Let's Encrypt `shortlived` profile (about 160 hours).
 - Configure Nginx certificate paths explicitly; do not assume Certbot's Nginx installer plugin supports IP certificates.
 - Verify automated renewal well before expiry and install a deploy hook that runs `nginx -t` before reload.
@@ -265,6 +268,6 @@ Python dependencies must be installed in the application's isolated virtual envi
 3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval.
+6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
 
 No production VPS changes are part of repository development.
