@@ -8,7 +8,8 @@ def test_personal_clash_path_is_allowed_when_distinct_from_standard_path():
         {"base_url": "https://panel.example.net/"},
         {
             "subDomain": "assets.example.net",
-            "subPath": "/standard-sub/",\n            "subClashPath": "/personal-clash/",
+            "subPath": "/standard-sub/",
+            "subClashPath": "/personal-clash/",
         },
         "https://assets.example.net/personal-clash/client-id",
     )
@@ -21,6 +22,7 @@ def test_personal_url_on_standard_subscription_path_is_rejected():
             {
                 "subDomain": "assets.example.net",
                 "subPath": "/standard-sub/",
+                "subClashPath": "/standard-sub/",
             },
             "https://assets.example.net/standard-sub/client-id",
         )
@@ -30,6 +32,9 @@ def test_missing_standard_path_fails_closed():
     with pytest.raises(PanelError, match="standard subscription path"):
         ThreeXUI.validate_non_recursive_subscription_url(
             {"base_url": "https://panel.example.net/"},
-            {"subDomain": "assets.example.net"},
+            {
+                "subDomain": "assets.example.net",
+                "subClashPath": "/personal-clash/",
+            },
             "https://assets.example.net/personal-clash/client-id",
         )
