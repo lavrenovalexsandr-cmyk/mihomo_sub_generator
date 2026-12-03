@@ -280,11 +280,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         service_enabled = True
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
     except Exception:
-        if service_enabled:
+        if unit_installed:
+            # Also remove an enable symlink if enable succeeded but start/health failed.
             subprocess.run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"],
-                           check=False, text=True, timeout=30)
-        elif unit_installed:
-            subprocess.run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"],
                            check=False, text=True, timeout=30)
         if unit_installed:
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, text=True, timeout=30)
