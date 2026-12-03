@@ -41,7 +41,7 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 
 ## Security
 
-- Protect the administrative interface with HTTP Basic authentication.
+- Protect the administrative interface with HTTP Basic authentication and per-form CSRF tokens.
 - Encrypt the stored panel password using `APP_ENCRYPTION_KEY`.
 - Keep the database and generated files outside the public/static directory, with restrictive permissions.
 - Never log credentials, subscription IDs, full subscription URLs, or generated YAML contents.
@@ -76,7 +76,7 @@ Generate an encryption key and put it in `.env`:
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Set a unique `APP_ADMIN_PASSWORD` in `.env`, then load the environment and start:
+Set unique values for `APP_ADMIN_PASSWORD`, `APP_CSRF_SECRET`, and `APP_ENCRYPTION_KEY` in `.env`, then load the environment and start:
 
 ```bash
 set -a
