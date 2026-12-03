@@ -249,7 +249,16 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     _check_fresh_nginx_topology(dump)
 
     removed_default = False
+    certbot: Path | None = None
     try:
+        for cert_path in (
+            Path(f"/etc/letsencrypt/live/{ip}"),
+            Path(f"/etc/letsencrypt/renewal/{ip}.conf"),
+            Path("/etc/letsencrypt/live/mihomo-ip-staging"),
+            Path("/etc/letsencrypt/renewal/mihomo-ip-staging.conf"),
+        ):
+            if cert_path.exists() or cert_path.is_symlink():
+                raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
         if DEFAULT_LINK.is_symlink():
             DEFAULT_LINK.unlink()
             removed_default = True
@@ -301,10 +310,17 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     except Exception:
         subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                        check=False, capture_output=True, text=True)
+        if certbot is not None:
+            for cert_name in (ip, "mihomo-ip-staging"):
+                subprocess.run(
+                    [str(certbot), "delete", "--non-interactive", "--cert-name", cert_name],
+                    check=False, capture_output=True, text=True, timeout=120,
+                )
         for managed_path in (MANAGED_CONF, DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
             managed_path.unlink(missing_ok=True)
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
+        subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
         subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
         subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
         raise
