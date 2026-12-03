@@ -10,7 +10,7 @@ MARKERS = (
     "__SUBSCRIPTION_UPDATE_INTERVAL__",
     "__DERIVED_PROVIDER_NAME__",
 )
-_UNKNOWN_MARKER = re.compile(r"__[A-Z][A-Z0-9_]*__")
+_UNKNOWN_MARKER = re.compile(r"__[A-Za-z][A-Za-z0-9_]*__")
 
 
 class GenerationError(ValueError):
@@ -23,7 +23,6 @@ def provider_name(subscription_url: str) -> str:
         raise GenerationError("Subscription URL must be an absolute HTTP(S) URL")
 
     hostname = parsed.hostname.lower().replace(".", "-")
-    # Keep the generated YAML key/path conservative and predictable.
     hostname = re.sub(r"[^a-z0-9-]", "-", hostname).strip("-")
     digest = hashlib.sha256(subscription_url.encode("utf-8")).hexdigest()[:8]
     if not hostname:
@@ -34,17 +33,14 @@ def provider_name(subscription_url: str) -> str:
 def render_template(template: str, subscription_url: str, interval: int) -> str:
     if not isinstance(interval, int) or isinstance(interval, bool) or not 60 <= interval <= 604800:
         raise GenerationError("Update interval must be between 60 and 604800 seconds")
-    if not subscription_url or any(ch in subscription_url for ch in '\r\n"'):
+    if not subscription_url or any(ch in subscription_url for ch in '\\r\\n"\\\\'):
         raise GenerationError("Subscription URL is empty or contains invalid characters")
 
     for marker in MARKERS:
         count = template.count(marker)
-        if count == 0:
-            raise GenerationError(f"Required marker is missing: {marker}")
-        if marker != "__DERIVED_PROVIDER_NAME__" and count != 1:
-            raise GenerationError(f"Marker must occur exactly once: {marker}")
-        if marker == "__DERIVED_PROVIDER_NAME__" and count != 2:
-            raise GenerationError(f"Marker must occur exactly twice: {marker}")
+        expected = 2 if marker == "__DERIVED_PROVIDER_NAME__" else 1
+        if count != expected:
+            raise GenerationError(f"Expected {expected} occurrence(s) of {marker}, found {count}")
 
     values = {
         "__CLIENT_SUBSCRIPTION_URL__": subscription_url,
