@@ -168,12 +168,23 @@ def _check_fresh_nginx_topology(
             raise RuntimeError("Cannot resolve the stock Nginx default-site symlink") from exc
         if target != default_target:
             raise RuntimeError("The enabled Nginx default site is not the distro stock site")
-    # Any active TLS listener beyond the stock site means the no-SNI certificate
-    # selection is not ours to change.
-    # nginx -T preserves source formatting: directives may share a line
-    # with a block opener (for example: "server { listen 443 ssl; }").
-    # Strip comments first so commented examples never count as active.
+
+    # Count every active server block in the fully expanded nginx -T output.
+    # A fresh host has either the single enabled distro default vhost or none;
+    # any additional block may be an HTTP-only/custom vhost from another include.
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
+    active_server_blocks = re.findall(
+        r"(?<![A-Za-z0-9_])server\s*\{",
+        uncommented,
+    )
+    expected_server_blocks = 1 if enabled else 0
+    if len(active_server_blocks) != expected_server_blocks:
+        raise RuntimeError(
+            "Unexpected Nginx server blocks exist outside the stock default site; refusing to replace listeners"
+        )
+
+    # An existing TLS listener means the no-SNI certificate selection is not
+    # ours to change. Directives may share a line with a block opener.
     active_tls_listeners = re.findall(
         r"(?<![A-Za-z0-9_])listen\s+[^;{}]*?\b443\b[^;{}]*;",
         uncommented,
@@ -288,8 +299,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                 raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
         if DEFAULT_LINK.is_symlink():
             answer = input(
-                "The stock Nginx default site must be disabled so the IP certificate "
-                "can be served as the no-SNI default. Continue? [y/N]: "
+                "The enabled Nginx default-site file will be disabled so the IP certificate "
+                "can be served as the no-SNI default. Any local edits in that file "
+                "will stop being active until it is re-enabled. Continue? [y/N]: "
             ).strip().lower()
             if answer not in {"y", "yes"}:
                 raise RuntimeError("Disabling the stock Nginx default site was declined")
