@@ -20,7 +20,11 @@ NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 APT_GET = "/usr/bin/apt-get"
 CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/letsencrypt")
+WEBROOT = Path("/var/lib/mihomo-sub-generator/letsencrypt-webroot")
+LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
+LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
+LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
+LE_ARGS = ["--config-dir", str(LE_CONFIG_DIR), "--work-dir", str(LE_WORK_DIR), "--logs-dir", str(LE_LOGS_DIR)]
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
 RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
 RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
@@ -62,7 +66,7 @@ def render_https_config(ip: str, port: int, ui_path: str) -> str:
         raise ValueError("Invalid loopback application port")
     if not isinstance(ui_path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
         raise ValueError("Invalid administrative UI path")
-    cert_dir = f"/etc/letsencrypt/live/{ip}"
+    cert_dir = str(LE_CONFIG_DIR / "live" / ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80 default_server;
@@ -217,7 +221,7 @@ Description=Renew Mihomo Subscription Generator IP TLS certificate
 
 [Service]
 Type=oneshot
-ExecStart={certbot} renew --quiet
+ExecStart={certbot} {" ".join(LE_ARGS)} renew --quiet
 """
     timer = """[Unit]
 Description=Daily renewal check for Mihomo Subscription Generator IP TLS certificate
@@ -253,20 +257,21 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
 
     if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
         raise RuntimeError("Nginx or systemd is unavailable")
-    _run([SYSTEMCTL, "enable", "--now", "nginx"])
+    # Inspect the complete configuration before changing the service state.
+    # Do not start a pre-existing stopped Nginx instance just to discover that
+    # its virtual-host topology is incompatible.
     dump = _nginx_dump()
     _check_fresh_nginx_topology(dump)
+
+    nginx_was_active = subprocess.run(
+        [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
+    ).returncode == 0
 
     removed_default = False
     created_webroot = False
     certbot: Path | None = None
     try:
-        for cert_path in (
-            Path(f"/etc/letsencrypt/live/{ip}"),
-            Path(f"/etc/letsencrypt/renewal/{ip}.conf"),
-            Path("/etc/letsencrypt/live/mihomo-ip-staging"),
-            Path("/etc/letsencrypt/renewal/mihomo-ip-staging.conf"),
-        ):
+        for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
             if cert_path.exists() or cert_path.is_symlink():
                 raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
         if DEFAULT_LINK.is_symlink():
@@ -281,6 +286,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
 
         if WEBROOT.exists() or WEBROOT.is_symlink():
             raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
+        LE_CONFIG_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
+        LE_WORK_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
+        LE_LOGS_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
         WEBROOT.mkdir(parents=True, exist_ok=False, mode=0o755)
         created_webroot = True
         challenge = WEBROOT / ".well-known" / "acme-challenge"
@@ -290,11 +298,14 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                 raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
         _write_atomic(MANAGED_CONF, render_http_config())
         _run([NGINX, "-t"])
-        _run([SYSTEMCTL, "reload", "nginx"])
+        if nginx_was_active:
+            _run([SYSTEMCTL, "reload", "nginx"])
+        else:
+            _run([SYSTEMCTL, "enable", "--now", "nginx"])
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
         certbot_args = [
-            str(certbot), "certonly", "--non-interactive",
+            str(certbot), *LE_ARGS, "certonly", "--non-interactive",
             "--agree-tos", "--register-unsafely-without-email",
             "--preferred-profile", "shortlived",
             "--webroot", "--webroot-path", str(WEBROOT),
@@ -310,11 +321,11 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         ], timeout=900)
         _run(certbot_args, timeout=900)
         subprocess.run(
-            [str(certbot), "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
+            [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
             check=False, capture_output=True, text=True, timeout=120,
         )
-        cert = Path(f"/etc/letsencrypt/live/{ip}/fullchain.pem")
-        key = Path(f"/etc/letsencrypt/live/{ip}/privkey.pem")
+        cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
+        key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
         if not cert.is_file() or not key.is_file():
             raise RuntimeError("Certbot did not create the expected IP certificate and key")
         san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
@@ -338,13 +349,15 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         if certbot is not None:
             for cert_name in (ip, "mihomo-ip-staging"):
                 subprocess.run(
-                    [str(certbot), "delete", "--non-interactive", "--cert-name", cert_name],
+                    [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
                     check=False, capture_output=True, text=True, timeout=120,
                 )
         for managed_path in (MANAGED_CONF, DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
             managed_path.unlink(missing_ok=True)
         if created_webroot:
             shutil.rmtree(WEBROOT, ignore_errors=True)
+        for directory in (LE_LOGS_DIR, LE_WORK_DIR, LE_CONFIG_DIR):
+            shutil.rmtree(directory, ignore_errors=True)
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
