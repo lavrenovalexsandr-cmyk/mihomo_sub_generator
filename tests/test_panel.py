@@ -92,8 +92,9 @@ def test_load_data_authenticates_and_reads_clients_and_settings(monkeypatch):
         return httpx.Response(404)
 
     panel = ThreeXUI(config())
+    headers = panel.client.headers
     panel.client.close()
-    panel.client = httpx.Client(transport=httpx.MockTransport(handler))
+    panel.client = httpx.Client(transport=httpx.MockTransport(handler), headers=headers)
     try:
         clients, settings = panel.load_data()
     finally:
@@ -125,8 +126,9 @@ def test_load_data_rejects_unexpected_clients_response():
 
 def make_panel(handler):
     panel = ThreeXUI(config())
+    headers = panel.client.headers
     panel.client.close()
-    panel.client = httpx.Client(transport=httpx.MockTransport(handler))
+    panel.client = httpx.Client(transport=httpx.MockTransport(handler), headers=headers)
     return panel
 
 
