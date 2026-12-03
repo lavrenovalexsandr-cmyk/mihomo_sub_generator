@@ -262,6 +262,33 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
 - Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
 
+## Running the test suite
+
+The test suite is a development task and is intentionally separate from the production VPS installer. Do not install pytest into the application's production virtual environment.
+
+From a repository checkout, run:
+
+```bash
+python3 scripts/run_tests.py -q
+```
+
+The helper creates or reuses the repository-local `.venv`, installs the application requirements and `requirements-dev.txt` (pytest) into that isolated environment, and invokes pytest there. It does not change system Python or install OS packages. The `.venv` directory is ignored by Git.
+
+To recreate the environment:
+
+```bash
+python3 scripts/run_tests.py --recreate -q
+```
+
+On minimal Ubuntu 24.04 / Debian 12 images without venv support, install the OS prerequisite once:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3-venv
+```
+
+Then rerun the test helper. The production installer separately installs `python3-venv` for the application runtime; it does not install pytest or development dependencies on the VPS.
+
 ## Development milestones
 
 1. **Specification and safe bootstrap** — this document, repository layout, Ubuntu/Debian preflight checks, installation state model, and tests.
