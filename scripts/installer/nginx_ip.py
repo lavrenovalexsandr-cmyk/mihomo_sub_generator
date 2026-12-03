@@ -161,9 +161,9 @@ def _check_fresh_nginx_topology(
     # nginx -T preserves source formatting: directives may share a line
     # with a block opener (for example: "server { listen 443 ssl; }").
     # Strip comments first so commented examples never count as active.
-    uncommented = "\\n".join(line.split("#", 1)[0] for line in dump.splitlines())
+    uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
     active_tls_listeners = re.findall(
-        r"(?<![A-Za-z0-9_])listen\\s+[^;{}]*?\\b443\\b[^;{}]*;",
+        r"(?<![A-Za-z0-9_])listen\s+[^;{}]*?\b443\b[^;{}]*;",
         uncommented,
     )
     if active_tls_listeners:
