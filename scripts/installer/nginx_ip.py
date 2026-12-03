@@ -134,8 +134,8 @@ def _check_fresh_nginx_topology(
     include_line = f"include {conf_dir}/*.conf;"
     if include_line not in dump:
         raise RuntimeError("Nginx does not include the expected conf.d directory; refusing to guess an insertion point")
-    if managed_conf.exists():
-        raise RuntimeError(f"Managed Nginx file already exists: {managed_conf}")
+    if managed_conf.exists() or managed_conf.is_symlink():
+        raise RuntimeError(f"Managed Nginx path already exists: {managed_conf}")
     if any(path.is_file() for path in conf_dir.glob("*.conf")):
         raise RuntimeError("Custom Nginx conf.d files exist; refusing to change the default TLS server")
     enabled = list(sites_enabled.iterdir()) if sites_enabled.is_dir() else []
@@ -242,23 +242,32 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         DEFAULT_LINK.unlink()
         removed_default = True
 
+    if WEBROOT.is_symlink():
+        raise RuntimeError("The ACME webroot path is a symlink; refusing to use it")
     WEBROOT.mkdir(parents=True, exist_ok=True, mode=0o755)
     challenge = WEBROOT / ".well-known" / "acme-challenge"
     challenge.mkdir(parents=True, exist_ok=True, mode=0o755)
+    for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
+        if managed_path.exists() or managed_path.is_symlink():
+            raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
     _write_atomic(MANAGED_CONF, render_http_config())
     try:
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
-        _run([
+        certbot_args = [
             str(certbot), "certonly", "--non-interactive",
             "--agree-tos", "--register-unsafely-without-email",
             "--preferred-profile", "shortlived",
             "--webroot", "--webroot-path", str(WEBROOT),
             "--ip-address", ip,
             "--deploy-hook", str(DEPLOY_HOOK),
-        ], timeout=900)
+        ]
+        # Exercise the full HTTP-01 path against staging before consuming a
+        # production issuance. The production request then replaces the test cert.
+        _run([*certbot_args, "--staging"], timeout=900)
+        _run(certbot_args, timeout=900)
         cert = Path(f"/etc/letsencrypt/live/{ip}/fullchain.pem")
         key = Path(f"/etc/letsencrypt/live/{ip}/privkey.pem")
         if not cert.is_file() or not key.is_file():
