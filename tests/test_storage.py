@@ -70,3 +70,50 @@ def test_database_and_parent_directory_have_restrictive_permissions(monkeypatch,
     })
     assert storage.DB_PATH.stat().st_mode & 0o777 == 0o600
     assert storage.DB_PATH.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_save_panel_replaces_existing_configuration(monkeypatch, tmp_path):
+    configure_store(monkeypatch, tmp_path)
+    first = {
+        "base_url": "https://first.example.net/",
+        "api_path": "/panel/api",
+        "username": "first",
+        "password": "first-password",
+    }
+    second = {
+        "base_url": "https://second.example.net/",
+        "api_path": "/api",
+        "username": "second",
+        "password": "second-password",
+    }
+
+    storage.save_panel(first)
+    storage.save_panel(second)
+
+    assert storage.get_panel() == second
+    with storage.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM panel_config").fetchone()[0] == 1
+
+
+def test_save_panel_requires_encryption_key(monkeypatch, tmp_path):
+    configure_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(storage, "KEY", "")
+    with pytest.raises(RuntimeError, match="APP_ENCRYPTION_KEY is not configured"):
+        storage.save_panel({
+            "base_url": "https://panel.example.net/",
+            "api_path": "/panel/api",
+            "username": "admin",
+            "password": "panel-password",
+        })
+
+
+def test_unicode_panel_password_round_trips(monkeypatch, tmp_path):
+    configure_store(monkeypatch, tmp_path)
+    config = {
+        "base_url": "https://panel.example.net/",
+        "api_path": "/panel/api",
+        "username": "admin",
+        "password": "пароль-секрет-🔐",
+    }
+    storage.save_panel(config)
+    assert storage.get_panel() == config
