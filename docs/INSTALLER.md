@@ -40,7 +40,7 @@ The default invocation is a read-only plan. To perform the initial deployment, r
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and UI access mode/host. The password is never accepted as a command-line argument.
+The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public IPv4 address. Domain mode is not enabled yet and is rejected before system changes. The password is never accepted as a command-line argument.
 
 The core stage:
 - refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
@@ -86,12 +86,14 @@ The current implementation is deliberately limited to a demonstrably fresh Nginx
 - It inspects `nginx -T` and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the only enabled site is the stock distro default symlink.
 - Before disabling that stock default site, it asks for confirmation. On a later failure it removes its managed config and restores the original symlink. An Nginx package installed during a failed attempt is not automatically removed.
 - If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
-- It serves HTTP-01 challenges from `/var/lib/letsencrypt`, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
+- It stores Certbot's account, renewal configuration, and certificate material in the app-specific `/etc/mihomo-sub-generator/letsencrypt` directory. Its work files, logs, and HTTP-01 webroot are isolated under `/var/lib/mihomo-sub-generator`; it never runs `certbot renew` against the host-wide `/etc/letsencrypt` store.
+- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
+- Existing Nginx topology is inspected before the installer changes an existing service's active state. If later steps fail, rollback removes only files/directories it created, restores the stock default-site symlink, and restores the previous Nginx active/enabled state where the installer changed it.
 - The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
 - A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
 - The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-This is a first clean-host implementation, not yet a general-purpose Nginx integration for VPS hosts with existing sites. For those hosts, use domain mode or a dedicated IP until the topology-aware integration is expanded and tested.
+This is a first clean-host implementation, not yet a general-purpose Nginx integration for VPS hosts with existing sites. The current installer accepts IP mode only; domain mode is explicitly rejected before system changes. Do not run this IP-mode installer on a host with custom Nginx sites or existing TLS listeners.
 
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
@@ -106,8 +108,7 @@ The interactive installer must ask for:
 
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
-3. Access mode: DNS domain or IP address.
-4. Domain name or public IP address, according to the selected mode.
+3. Public global IPv4 address (domain mode is not implemented yet).
 5. Confirmation before any potentially disruptive Nginx default-server certificate change.
 6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
