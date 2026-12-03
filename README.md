@@ -89,7 +89,19 @@ uvicorn app.main:app --reload
 
 Open `http://127.0.0.1:8000`. The application presents its own login page; use `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`.
 
-Run tests with `pytest -q`.
+Run the full test suite from a clean checkout with:
+
+```bash
+python3 scripts/run_tests.py -q
+```
+
+The helper creates or reuses the repository-local `.venv`, installs both application and development dependencies from `requirements.txt` and `requirements-dev.txt`, then runs pytest inside that environment. It never installs pytest into system Python and never uses `sudo pip`. To recreate the isolated environment from scratch, pass `--recreate` before pytest arguments:
+
+```bash
+python3 scripts/run_tests.py --recreate -q
+```
+
+On minimal Ubuntu/Debian installations where venv support is missing, the helper prints the required `python3-venv` APT command.
 
 Back up the encryption key securely. If it is lost, the stored 3x-ui API token cannot be decrypted.
 
