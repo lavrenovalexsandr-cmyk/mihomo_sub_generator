@@ -32,7 +32,7 @@ def test_internal_mihomo_endpoint_is_publicly_callable_with_internal_token(monke
     monkeypatch.setattr(main, "panel_data", lambda: (
         {"base_url": "https://panel.example.net/"},
         [{"email": "selected", "sub_id": "sub-123", "enabled": True}],
-        {"subClashEnable": True, "subClashPath": "/clash/", "subPath": "/sub/"},
+        {"subEnable": True, "subClashEnable": True, "subClashPath": "/clash/", "subPath": "/sub/"},
     ))
     monkeypatch.setattr(
         main.ThreeXUI,
