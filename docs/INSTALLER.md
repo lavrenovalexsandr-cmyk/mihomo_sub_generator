@@ -52,7 +52,7 @@ The core stage:
 - generates independent session, CSRF, Fernet encryption, and internal subscription-proxy secrets;
 - writes the admin credentials and secrets to a root-owned, group-readable-only-by-the-service environment file (`0640`), and keeps non-secret installation metadata in a separate `0600` state file;
 - chooses an available high loopback port and generates a random UI path;
-- creates a hardened systemd service bound only to `127.0.0.1`, enables it, and verifies that systemd reports it active.
+- creates a hardened systemd service bound only to `127.0.0.1`, enables it, verifies that systemd reports it active, and checks the local `/health` endpoint over loopback.
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
