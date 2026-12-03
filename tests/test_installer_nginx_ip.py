@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
+from scripts.installer import nginx_ip
 from scripts.installer.nginx_ip import (
     _check_fresh_nginx_topology,
     render_http_config,
@@ -91,3 +94,56 @@ def test_topology_check_refuses_custom_sites_and_tls(tmp_path):
             default_target=tmp_path / "default",
             managed_conf=conf_dir / "managed.conf",
         )
+
+@pytest.mark.parametrize(
+    "conflict_name",
+    [
+        "LE_CONFIG_DIR", "LE_WORK_DIR", "LE_LOGS_DIR", "WEBROOT",
+        "DEPLOY_HOOK", "RENEW_SERVICE", "RENEW_TIMER",
+    ],
+)
+def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, conflict_name):
+    paths = {
+        "LE_CONFIG_DIR": tmp_path / "etc" / "app" / "letsencrypt",
+        "LE_WORK_DIR": tmp_path / "var" / "app" / "letsencrypt-work",
+        "LE_LOGS_DIR": tmp_path / "var" / "app" / "letsencrypt-logs",
+        "WEBROOT": tmp_path / "var" / "app" / "letsencrypt-webroot",
+        "DEPLOY_HOOK": tmp_path / "usr" / "local" / "sbin" / "cert-deploy",
+        "RENEW_SERVICE": tmp_path / "systemd" / "renew.service",
+        "RENEW_TIMER": tmp_path / "systemd" / "renew.timer",
+    }
+    for name, path in paths.items():
+        monkeypatch.setattr(nginx_ip, name, path)
+    monkeypatch.setattr(nginx_ip, "LE_ARGS", [
+        "--config-dir", str(paths["LE_CONFIG_DIR"]),
+        "--work-dir", str(paths["LE_WORK_DIR"]),
+        "--logs-dir", str(paths["LE_LOGS_DIR"]),
+    ])
+
+    nginx_binary = tmp_path / "nginx"
+    nginx_binary.write_text("")
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text("")
+    monkeypatch.setattr(nginx_ip, "NGINX", str(nginx_binary))
+    monkeypatch.setattr(nginx_ip, "SYSTEMCTL", str(systemctl))
+    monkeypatch.setattr(nginx_ip, "_nginx_dump", lambda: "nginx config")
+    monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump: None)
+    monkeypatch.setattr(
+        nginx_ip.subprocess, "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0),
+    )
+
+    conflict = paths[conflict_name]
+    conflict.parent.mkdir(parents=True, exist_ok=True)
+    if conflict_name in {"LE_CONFIG_DIR", "LE_WORK_DIR", "LE_LOGS_DIR", "WEBROOT"}:
+        conflict.mkdir()
+        sentinel = conflict / "keep-me"
+        sentinel.write_text("pre-existing")
+    else:
+        conflict.write_text("pre-existing")
+        sentinel = conflict
+
+    with pytest.raises(RuntimeError, match="conflict|Refusing to overwrite"):
+        nginx_ip.configure_ip_tls("89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/")
+
+    assert sentinel.read_text() == "pre-existing"
