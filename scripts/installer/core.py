@@ -354,7 +354,7 @@ def main() -> int:
         print(f"Protected config: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
         print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Apply mode installs python3-venv from the configured APT repositories.")
+        print("Apply mode installs python3-venv; IP mode may also install Nginx and Certbot and configure the IPv4 default HTTPS server.")
         print("Use --apply only on the intended VPS after reviewing this plan.")
         return 0
 
