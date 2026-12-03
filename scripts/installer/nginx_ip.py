@@ -157,7 +157,14 @@ def _check_fresh_nginx_topology(
             raise RuntimeError("The enabled Nginx default site is not the distro stock site")
     # Any active TLS listener beyond the stock site means the no-SNI certificate
     # selection is not ours to change.
-    if "listen 443" in dump or "listen [::]:443" in dump or "listen 0.0.0.0:443" in dump:
+    active_tls_listeners = [
+        line.strip()
+        for line in dump.splitlines()
+        if re.match(r"^\\s*listen\\s+", line)
+        and not line.lstrip().startswith("#")
+        and re.search(r"\\b443\\b", line)
+    ]
+    if active_tls_listeners:
         raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
 
 
