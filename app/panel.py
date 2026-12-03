@@ -19,7 +19,7 @@ class ThreeXUI:
             raise PanelError("3x-ui API token is not configured")
         self.client = httpx.Client(
             timeout=timeout,
-            follow_redirects=True,
+            follow_redirects=False,
             headers={"Authorization": f"Bearer {api_token}"},
         )
 
