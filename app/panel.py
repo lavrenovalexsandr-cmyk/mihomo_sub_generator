@@ -74,6 +74,36 @@ class ThreeXUI:
             })
         return clients, settings
 
+
+    @staticmethod
+    def validate_non_recursive_subscription_url(config: dict, settings: dict, subscription_url: str) -> None:
+        """Reject a provider URL that would be caught by the shared-subscription proxy."""
+        standard_path = str(settings.get("subPath") or "").strip()
+        if not standard_path.startswith("/"):
+            raise PanelError("3x-ui standard subscription path is not configured")
+
+        panel_host = str(settings.get("subDomain") or urlsplit(config["base_url"]).hostname or "").strip().lower()
+        if not panel_host:
+            raise PanelError("Cannot determine the standard subscription hostname")
+        try:
+            standard_port = int(settings.get("subPort") or 2096)
+            parsed = urlsplit(subscription_url)
+            provider_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except (TypeError, ValueError) as exc:
+            raise PanelError("Cannot validate the personal subscription URL") from exc
+
+        standard_prefix = "/" + standard_path.strip("/") + "/"
+        provider_path = parsed.path.rstrip("/") + "/"
+        same_origin = parsed.hostname is not None and parsed.hostname.lower() == panel_host
+        same_port = provider_port == standard_port
+        overlaps_standard_path = (
+            standard_prefix == "/"
+            or provider_path == standard_prefix
+            or provider_path.startswith(standard_prefix)
+        )
+        if same_origin and same_port and overlaps_standard_path:
+            raise PanelError("Personal Clash/Mihomo URL overlaps the standard subscription path")
+
     @staticmethod
     def subscription_url(config: dict, settings: dict, sub_id: str) -> str:
         if not sub_id:
