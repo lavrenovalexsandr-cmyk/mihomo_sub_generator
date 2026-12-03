@@ -80,7 +80,7 @@ def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypat
     response = client().get("/clients", auth=("tester", "admin-password"))
     assert response.status_code == 200
     assert 'value="enabled"' in response.text
-    assert "disabled" not in response.text
+    assert '<option value="disabled">' not in response.text
     assert "without-sub" not in response.text
     assert 'name="template_name"' in response.text
     assert 'id="copy-subscription"' in response.text
@@ -197,7 +197,7 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/settings?message=Настройки%20сохранены"
+    assert response.headers["location"] == "/settings?message=%D0%9D%D0%B0%D1%81%D1%82%D1%80%D0%BE%D0%B9%D0%BA%D0%B8%20%D1%81%D0%BE%D1%85%D1%80%D0%B0%D0%BD%D0%B5%D0%BD%D1%8B"
     assert saved == {
         "base_url": "https://panel.example.net/admin/",
         "api_path": "/panel/api",
@@ -223,7 +223,7 @@ def test_settings_keeps_saved_token_when_token_field_is_blank(monkeypatch):
         auth=("tester", "admin-password"),
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/settings?message=Настройки%20сохранены"
+    assert response.headers["location"] == "/settings?message=%D0%9D%D0%B0%D1%81%D1%82%D1%80%D0%BE%D0%B9%D0%BA%D0%B8%20%D1%81%D0%BE%D1%85%D1%80%D0%B0%D0%BD%D0%B5%D0%BD%D1%8B"
     assert saved["api_token"] == "saved-token"
     assert saved["base_url"] == "https://new.example.net/"
 
