@@ -8,6 +8,7 @@
     <button type="submit" class="button-secondary">Выйти</button>
   </form>
 </header>
+{% if message %}<p class="alert" role="status">{{ message }}</p>{% endif %}
 <p>Генератор заменяет только три разрешённых маркера. Остальной текст шаблона не меняется.</p>
 <section class="content-section">
   <h2>Подключение к 3x-ui</h2>
