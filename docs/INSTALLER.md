@@ -40,13 +40,13 @@ The default invocation is a read-only plan. To perform the initial deployment, r
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply mode asks for explicit confirmation, then prompts for the administrative username, password (without terminal echo), and UI access mode/host. The password is never accepted as a command-line argument.
+The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and UI access mode/host. The password is never accepted as a command-line argument.
 
 The core stage:
 - refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
 - creates the dedicated `mihomo-sub-generator` system user/group;
 - deploys application code under `/opt/mihomo-sub-generator`;
-- creates a Python virtual environment and installs the pinned application requirements there, without changing system Python;
+- refreshes the configured APT package indexes, installs the distro `python3-venv` package if needed, then creates a Python virtual environment and installs the pinned application requirements there, without changing system Python;
 - creates mutable data under `/var/lib/mihomo-sub-generator`;
 - creates root-managed configuration under `/etc/mihomo-sub-generator`;
 - generates independent session, CSRF, Fernet encryption, and internal subscription-proxy secrets;
