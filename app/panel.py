@@ -75,37 +75,83 @@ class ThreeXUI:
         return clients, settings
 
 
+
     @staticmethod
-    def validate_non_recursive_subscription_url(config: dict, settings: dict, subscription_url: str) -> None:
+    def standard_subscription_url(config: dict, settings: dict, sub_id: str) -> str:
+        """Build the ordinary 3x-ui subscription URL for the selected client."""
+        if not sub_id:
+            raise PanelError("Selected client has no subscription ID")
+        if str(settings.get("subEnable")).lower() not in {"true", "1"}:
+            raise PanelError("Standard subscription is disabled in 3x-ui")
+
+        custom_uri = str(settings.get("subURI") or "").strip()
+        if custom_uri:
+            base = custom_uri
+        else:
+            panel_host = urlsplit(config["base_url"]).hostname
+            host = str(settings.get("subDomain") or panel_host or "").strip()
+            if not host:
+                raise PanelError("Cannot determine the public subscription hostname")
+            try:
+                port = int(settings.get("subPort") or 2096)
+            except (TypeError, ValueError) as exc:
+                raise PanelError("3x-ui returned an invalid subscription port") from exc
+            if not 1 <= port <= 65535:
+                raise PanelError("3x-ui returned an invalid subscription port")
+            tls = bool(settings.get("subCertFile")) and bool(settings.get("subKeyFile"))
+            scheme = "https" if tls else "http"
+            host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
+            default_port = 443 if tls else 80
+            authority = host_part if port == default_port else f"{host_part}:{port}"
+            path = str(settings.get("subPath") or "").strip()
+            if not path.startswith("/"):
+                raise PanelError("3x-ui standard subscription path is not configured")
+            base = f"{scheme}://{authority}/{path.strip('/')}"
+
+        parsed = urlsplit(base)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise PanelError("3x-ui returned an invalid standard subscription URL")
+        path = parsed.path.rstrip("/") + "/" + quote(sub_id, safe="")
+        return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
+
+    @staticmethod
+    def validate_non_recursive_subscription_url(
+        config: dict,
+        settings: dict,
+        personal_url: str,
+        standard_url: str,
+    ) -> None:
         """Reject a provider URL that would be caught by the shared-subscription proxy."""
-        standard_path = str(settings.get("subPath") or "").strip()
         clash_path = str(settings.get("subClashPath") or "").strip()
-        if not standard_path.startswith("/"):
-            raise PanelError("3x-ui standard subscription path is not configured")
         if not clash_path.startswith("/"):
             raise PanelError("3x-ui personal Clash/Mihomo path is not configured")
 
-        panel_host = str(settings.get("subDomain") or urlsplit(config["base_url"]).hostname or "").strip().lower()
-        if not panel_host:
-            raise PanelError("Cannot determine the standard subscription hostname")
         try:
-            parsed = urlsplit(subscription_url)
+            personal = urlsplit(personal_url)
+            standard = urlsplit(standard_url)
+            personal_port = personal.port or (443 if personal.scheme == "https" else 80)
+            standard_port = standard.port or (443 if standard.scheme == "https" else 80)
         except ValueError as exc:
-            raise PanelError("Cannot validate the personal subscription URL") from exc
+            raise PanelError("Cannot validate the subscription URLs") from exc
 
-        standard_prefix = "/" + standard_path.strip("/") + "/"
         configured_clash_path = "/" + clash_path.strip("/")
-        provider_path_without_trailing_slash = parsed.path.rstrip("/")
-        if configured_clash_path == "/" or configured_clash_path + "/" not in provider_path_without_trailing_slash + "/":
+        personal_path = personal.path.rstrip("/")
+        if configured_clash_path == "/" or configured_clash_path + "/" not in personal_path + "/":
             raise PanelError("Personal URL does not use the configured Clash/Mihomo path")
-        provider_path = provider_path_without_trailing_slash + "/"
-        same_host = parsed.hostname is not None and parsed.hostname.lower() == panel_host
+
+        same_origin = (
+            personal.hostname is not None
+            and standard.hostname is not None
+            and personal.hostname.lower() == standard.hostname.lower()
+            and personal_port == standard_port
+        )
+        standard_prefix = standard.path.rstrip("/") + "/"
         overlaps_standard_path = (
             standard_prefix == "/"
-            or provider_path == standard_prefix
-            or provider_path.startswith(standard_prefix)
+            or personal_path == standard.path.rstrip("/")
+            or personal_path.startswith(standard_prefix)
         )
-        if same_host and overlaps_standard_path:
+        if same_origin and overlaps_standard_path:
             raise PanelError("Personal Clash/Mihomo URL overlaps the standard subscription path")
 
     @staticmethod
