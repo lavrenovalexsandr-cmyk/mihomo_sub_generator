@@ -323,7 +323,7 @@ def clients(request: Request, _: str = Depends(require_admin)):
     )
 
 
-def _selected_subscription(client_email: str) -> tuple[dict, dict, dict, str]:
+def _selected_client(client_email: str) -> tuple[dict, dict, dict]:
     config, entries, settings = panel_data()
     matches = [item for item in entries if item["email"] == client_email]
     if len(matches) != 1:
@@ -331,11 +331,7 @@ def _selected_subscription(client_email: str) -> tuple[dict, dict, dict, str]:
     client = matches[0]
     if not client["enabled"] or not client["sub_id"]:
         raise HTTPException(400, "Клиент отключён или не имеет subId")
-    try:
-        subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
-    except PanelError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return config, client, settings, subscription
+    return config, client, settings
 
 
 @app.post("/subscription-url")
@@ -345,7 +341,7 @@ def subscription_url(
     _: str = Depends(require_admin),
 ):
     verify_csrf(csrf_token)
-    config, client, settings, _ = _selected_subscription(client_email)
+    config, client, settings = _selected_client(client_email)
     try:
         subscription = ThreeXUI.standard_subscription_url(config, settings, client["sub_id"])
     except PanelError as exc:
@@ -372,8 +368,9 @@ def generate(
         raise HTTPException(400, "Выбран неизвестный YAML-шаблон")
     if not template_path.is_file():
         raise HTTPException(500, "Файл YAML-шаблона не найден")
-    _, _, _, subscription = _selected_subscription(client_email)
+    config, client, settings = _selected_client(client_email)
     try:
+        subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
         template = template_path.read_text(encoding="utf-8")
         output = render_template(template, subscription, interval)
     except (GenerationError, OSError) as exc:
