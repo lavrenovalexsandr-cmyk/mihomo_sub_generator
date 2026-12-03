@@ -27,6 +27,9 @@ def test_home_page_is_available_to_authenticated_admin(monkeypatch):
     response = client().get("/", auth=("tester", "admin-password"))
     assert response.status_code == 200
     assert "Подключение к 3x-ui" in response.text
+    assert 'name="api_token"' in response.text
+    assert 'name="username"' not in response.text
+    assert 'name="password"' not in response.text
 
 
 def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypatch):
@@ -148,8 +151,7 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
         data={
             "base_url": "https://panel.example.net/admin",
             "api_path": "/panel/api",
-            "username": "panel-admin",
-            "password": "panel-secret",
+            "api_token": "panel-api-token",
             "csrf_token": token,
         },
         auth=("tester", "admin-password"),
@@ -159,8 +161,7 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
     assert saved == {
         "base_url": "https://panel.example.net/admin/",
         "api_path": "/panel/api",
-        "username": "panel-admin",
-        "password": "panel-secret",
+        "api_token": "panel-api-token",
     }
 
 
@@ -178,8 +179,7 @@ def test_settings_rejects_invalid_panel_address_or_api_path(monkeypatch, base_ur
         data={
             "base_url": base_url,
             "api_path": api_path,
-            "username": "admin",
-            "password": "secret",
+            "api_token": "panel-api-token",
             "csrf_token": main.make_csrf_token(),
         },
         auth=("tester", "admin-password"),
