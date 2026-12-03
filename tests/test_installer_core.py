@@ -4,8 +4,10 @@ import re
 
 import pytest
 
+from scripts.installer import core
 from scripts.installer.core import (
     choose_loopback_port,
+    install,
     generate_ui_path,
     render_environment,
     render_service,
@@ -57,3 +59,11 @@ def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
     assert "NoNewPrivileges=true" in unit
     assert "ProtectSystem=strict" in unit
     assert "ReadWritePaths=/var/lib/mihomo-sub-generator" in unit
+
+def test_install_refuses_unimplemented_domain_mode_before_preflight(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        core, "_preflight_for_apply",
+        lambda: pytest.fail("preflight must not run for unsupported domain mode"),
+    )
+    with pytest.raises(RuntimeError, match="Domain access mode is not implemented"):
+        install(tmp_path, "admin.user", "a sufficiently long password", "domain", "example.com")
