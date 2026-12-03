@@ -11,10 +11,9 @@ import ipaddress
 import os
 import shutil
 import subprocess
-import sys
+import tempfile
 import venv
 from pathlib import Path
-from typing import Callable
 
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -155,16 +154,20 @@ def _check_fresh_nginx_topology(
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
-    temporary = path.with_name(path.name + ".new")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(temporary_name)
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, mode)
         os.replace(temporary, path)
     except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
         temporary.unlink(missing_ok=True)
         raise
 
