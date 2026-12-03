@@ -341,9 +341,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             "--staging",
         ], timeout=900)
         _run([*certbot_args, "--cert-name", ip], timeout=900)
-        subprocess.run(
+        _run(
             [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
-            check=False, capture_output=True, text=True, timeout=120,
+            timeout=120,
         )
         cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
         key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
