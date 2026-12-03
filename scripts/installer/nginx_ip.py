@@ -272,6 +272,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
 
     removed_default = False
     created_webroot = False
+    nginx_config_touched = False
+    nginx_started_by_installer = False
+    nginx_enabled_by_installer = False
     certbot: Path | None = None
     try:
         for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
@@ -300,11 +303,14 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             if managed_path.exists() or managed_path.is_symlink():
                 raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
         _write_atomic(MANAGED_CONF, render_http_config())
+        nginx_config_touched = True
         _run([NGINX, "-t"])
         if nginx_was_active:
             _run([SYSTEMCTL, "reload", "nginx"])
         else:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
+            nginx_started_by_installer = True
+            nginx_enabled_by_installer = not nginx_was_enabled
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
         certbot_args = [
@@ -364,11 +370,20 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
-        if not nginx_was_active:
-            subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True)
-        elif nginx_was_active:
-            subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
-        if not nginx_was_enabled:
-            subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True)
+        if nginx_config_touched:
+            restored_test = subprocess.run(
+                [NGINX, "-t"], check=False, capture_output=True, text=True
+            )
+            if nginx_was_active and restored_test.returncode == 0:
+                subprocess.run(
+                    [SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True
+                )
+            elif nginx_started_by_installer:
+                subprocess.run(
+                    [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
+                )
+            if nginx_enabled_by_installer:
+                subprocess.run(
+                    [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
+                )
         raise
