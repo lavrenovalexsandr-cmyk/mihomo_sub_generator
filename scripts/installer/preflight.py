@@ -137,7 +137,7 @@ def collect_checks(
         checks.append(Check(command, path is not None, path or "not found", required=required))
 
     has_systemd = systemd_path.exists() and command_exists("systemctl") is not None
-    checks.append(Check("systemd runtime", has_systemd,
+    checks.append(Check("systemd", has_systemd,
                         "systemd runtime detected" if has_systemd else "systemd runtime not detected"))
 
     nginx_path = command_exists("nginx")
