@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Read-only host checks for the VPS installer.
-
-This command intentionally makes no system changes. It is the first installer
-milestone and is safe to run before any deployment is approved.
-"""
+"""Read-only host checks for the Mihomo Subscription Generator installer."""
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ class Check:
 
 
 def parse_os_release(content: str) -> dict[str, str]:
+    """Parse the simple KEY=VALUE format used by os-release."""
     values: dict[str, str] = {}
     for raw_line in content.splitlines():
         line = raw_line.strip()
@@ -38,11 +38,60 @@ def parse_os_release(content: str) -> dict[str, str]:
     return values
 
 
+def supported_distribution(os_info: dict[str, str]) -> bool:
+    distro = os_info.get("ID", "").lower()
+    version = os_info.get("VERSION_ID", "")
+    return (distro == "ubuntu" and version == "24.04") or (distro == "debian" and version == "12")
+
+
 def supported_architecture(machine: str) -> str | None:
-    return {
-        "x86_64": "amd64",
-        "aarch64": "arm64",
-    }.get(machine.lower())
+    return {"x86_64": "amd64", "aarch64": "arm64"}.get(machine.lower())
+
+
+def listening_tcp_ports(proc_net: Path = Path("/proc/net")) -> set[int] | None:
+    """Return listening TCP ports from procfs, or None when unavailable."""
+    ports: set[int] = set()
+    found = False
+    for table in (proc_net / "tcp", proc_net / "tcp6"):
+        try:
+            lines = table.read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        found = True
+        for line in lines:
+            fields = line.split()
+            if len(fields) > 3 and fields[3] == "0A":  # TCP_LISTEN
+                try:
+                    ports.add(int(fields[1].rsplit(":", 1)[1], 16))
+                except (ValueError, IndexError):
+                    continue
+    return ports if found else None
+
+
+def check_target(domain: str | None, ip: str | None, resolver: Callable = socket.getaddrinfo) -> Check | None:
+    if domain and ip:
+        return Check("Access target", False, "provide either --domain or --ip, not both")
+    if ip:
+        try:
+            parsed = ipaddress.ip_address(ip)
+        except ValueError:
+            return Check("Access target", False, "invalid IP address")
+        return Check("Access target", parsed.is_global,
+                     f"{parsed} ({'global' if parsed.is_global else 'not a public global address'})")
+    if domain:
+        if len(domain) > 253 or not re.fullmatch(
+            r"(?=.{1,253}\.?$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?",
+            domain,
+        ):
+            return Check("Access target", False, "invalid DNS domain syntax")
+        try:
+            answers = resolver(domain, 443, type=socket.SOCK_STREAM)
+        except OSError:
+            return Check("Access target DNS", False, "domain does not currently resolve")
+        addresses = sorted({item[4][0] for item in answers})
+        return Check("Access target DNS", bool(addresses),
+                     f"resolves to {', '.join(addresses)}" if addresses else "no address records found")
+    return None
 
 
 def collect_checks(
@@ -50,80 +99,113 @@ def collect_checks(
     os_release_path: Path = Path("/etc/os-release"),
     root_path: Path = Path("/"),
     machine: str | None = None,
+    python_version: tuple[int, int] | None = None,
     command_exists: Callable[[str], str | None] = shutil.which,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     systemd_path: Path = Path("/run/systemd/system"),
+    proc_net: Path = Path("/proc/net"),
+    domain: str | None = None,
+    ip: str | None = None,
+    resolver: Callable = socket.getaddrinfo,
 ) -> list[Check]:
     checks: list[Check] = []
-
     try:
         os_info = parse_os_release(os_release_path.read_text(encoding="utf-8"))
     except OSError:
         os_info = {}
 
-    distro_ok = os_info.get("ID", "").lower() == "ubuntu" and os_info.get("VERSION_ID") == "24.04"
+    distro_ok = supported_distribution(os_info)
+    distro_name = os_info.get("PRETTY_NAME", "Unknown distribution")
     checks.append(Check(
-        "Operating system",
-        distro_ok,
-        f'{os_info.get("PRETTY_NAME", "Unknown")}; supported target: Ubuntu Server 24.04 LTS',
+        "Operating system", distro_ok,
+        f"{distro_name}; supported: Ubuntu Server 24.04 LTS or Debian 12 (Bookworm)",
     ))
 
-    arch = supported_architecture(machine or platform.machine())
-    checks.append(Check(
-        "Architecture",
-        arch is not None,
-        f'{machine or platform.machine()} ({arch or "unsupported"}); supported: amd64, arm64',
-    ))
+    actual_machine = machine or platform.machine()
+    arch = supported_architecture(actual_machine)
+    checks.append(Check("Architecture", arch is not None,
+                        f"{actual_machine} ({arch or 'unsupported'}); supported: amd64, arm64"))
 
-    python_ok = sys.version_info >= (3, 11)
-    checks.append(Check(
-        "Python",
-        python_ok,
-        f"{sys.version_info.major}.{sys.version_info.minor}; required: 3.11 or newer",
-    ))
+    version = python_version or (sys.version_info.major, sys.version_info.minor)
+    python_ok = version >= (3, 11)
+    checks.append(Check("Python", python_ok,
+                        f"{version[0]}.{version[1]}; required: 3.11 or newer"))
 
-    for command in ("systemctl", "nginx", "openssl", "curl"):
+    for command in ("apt-get", "systemctl", "nginx", "openssl", "curl"):
         path = command_exists(command)
-        checks.append(Check(command, path is not None, path or "not found"))
+        required = command != "nginx"
+        checks.append(Check(command, path is not None, path or "not found", required=required))
 
     has_systemd = systemd_path.exists() and command_exists("systemctl") is not None
-    checks.append(Check(
-        "systemd",
-        has_systemd,
-        "systemd runtime detected" if has_systemd else "systemd runtime not detected",
-    ))
+    checks.append(Check("systemd runtime", has_systemd,
+                        "systemd runtime detected" if has_systemd else "systemd runtime not detected"))
 
     nginx_path = command_exists("nginx")
     if nginx_path:
         try:
-            result = run(
-                [nginx_path, "-t"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
+            result = run([nginx_path, "-t"], check=False, capture_output=True, text=True, timeout=15)
             nginx_ok = result.returncode == 0
-            detail = (result.stderr or result.stdout or "").strip().splitlines()
-            nginx_detail = detail[-1] if detail else ("configuration test passed" if nginx_ok else "nginx -t failed")
+            lines = (result.stderr or result.stdout or "").strip().splitlines()
+            detail = lines[-1] if lines else ("configuration test passed" if nginx_ok else "nginx -t failed")
         except (OSError, subprocess.SubprocessError) as exc:
             nginx_ok = False
-            nginx_detail = f"could not run nginx -t: {exc.__class__.__name__}"
-        checks.append(Check("Nginx configuration", nginx_ok, nginx_detail))
+            detail = f"could not run nginx -t ({exc.__class__.__name__})"
+        checks.append(Check("Nginx configuration", nginx_ok, detail, required=False))
+        try:
+            active = run(["systemctl", "is-active", "--quiet", "nginx"], check=False, timeout=10)
+            checks.append(Check("Nginx service", active.returncode == 0,
+                                "active" if active.returncode == 0 else "not active", required=False))
+        except (OSError, subprocess.SubprocessError) as exc:
+            checks.append(Check("Nginx service", False,
+                                f"could not inspect service ({exc.__class__.__name__})", required=False))
+        try:
+            dump = run([nginx_path, "-T"], check=False, capture_output=True, text=True, timeout=20)
+            if dump.returncode == 0:
+                config = dump.stdout or ""
+                server_blocks = len(re.findall(r"(?m)^\s*server\s*\{", config))
+                listen_lines = len(re.findall(r"(?m)^\s*listen\s+", config))
+                default_listeners = len(re.findall(r"(?m)^\s*listen\s+[^;]*\bdefault_server\b", config))
+                detail = (f"configuration readable; {server_blocks} server block(s), "
+                          f"{listen_lines} listen directive(s), {default_listeners} default listener(s)")
+                checks.append(Check("Nginx topology", True, detail, required=False))
+            else:
+                checks.append(Check("Nginx topology", False,
+                                    "nginx -T could not read the active configuration", required=False))
+        except (OSError, subprocess.SubprocessError) as exc:
+            checks.append(Check("Nginx topology", False,
+                                f"could not inspect configuration ({exc.__class__.__name__})", required=False))
     else:
-        checks.append(Check("Nginx configuration", False, "Nginx is not installed"))
+        checks.append(Check("Nginx configuration", False,
+                            "Nginx is not installed; installer would need explicit permission to install it",
+                            required=False))
+
+    ports = listening_tcp_ports(proc_net)
+    if ports is None:
+        checks.append(Check("TCP ports 80/443", False,
+                            "could not inspect listening sockets", required=False))
+    else:
+        used = [str(port) for port in (80, 443) if port in ports]
+        detail = f"listening: {', '.join(used)}" if used else "neither port is currently listening"
+        checks.append(Check("TCP ports 80/443", True,
+                            detail + "; existing listeners must be inspected, not replaced", required=False))
 
     try:
         free_bytes = shutil.disk_usage(root_path).free
         free_gib = free_bytes / (1024 ** 3)
         enough_space = free_bytes >= 1024 ** 3
-        checks.append(Check(
-            "Free disk space",
-            enough_space,
-            f"{free_gib:.1f} GiB free; recommended minimum: 1 GiB",
-        ))
+        checks.append(Check("Free disk space", enough_space,
+                            f"{free_gib:.1f} GiB free; recommended minimum: 1 GiB"))
     except OSError:
-        checks.append(Check("Free disk space", False, "could not inspect filesystem space", required=False))
+        checks.append(Check("Free disk space", False,
+                            "could not inspect filesystem space", required=False))
+
+    target_check = check_target(domain, ip, resolver)
+    if target_check:
+        checks.append(target_check)
+    else:
+        checks.append(Check("Access target", True,
+                            "not supplied; domain/IP checks deferred until access mode is selected",
+                            required=False))
 
     return checks
 
@@ -131,15 +213,16 @@ def collect_checks(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Read-only VPS installer preflight checks")
     parser.add_argument("--check", action="store_true", help="run checks without changing the system")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--domain", help="optional UI domain to validate and resolve")
+    target.add_argument("--ip", help="optional public UI IP address to validate")
     args = parser.parse_args()
-
     if not args.check:
         parser.error("this milestone only supports the read-only --check mode")
 
-    checks = collect_checks()
+    checks = collect_checks(domain=args.domain, ip=args.ip)
     print("Mihomo Subscription Generator — VPS preflight")
-    print("No files, packages, services, firewall rules, or Nginx settings will be changed.\n")
-
+    print("Read-only: no files, packages, services, firewall rules, or Nginx settings will be changed.\n")
     for item in checks:
         status = "OK" if item.ok else ("WARN" if not item.required else "FAIL")
         print(f"[{status}] {item.name}: {item.detail}")
