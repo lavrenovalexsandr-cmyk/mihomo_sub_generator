@@ -40,6 +40,14 @@ def validate_ipv4(value: str) -> str:
     return str(parsed)
 
 
+def render_deploy_hook() -> str:
+    return """#!/bin/sh
+set -eu
+/usr/sbin/nginx -t
+/usr/bin/systemctl reload nginx
+"""
+
+
 def render_http_config() -> str:
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
@@ -315,12 +323,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             nginx_enabled_by_installer = not nginx_was_enabled
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
         certbot = _install_certbot()
-        deploy_hook_content = """#!/bin/sh
-set -eu
-/usr/sbin/nginx -t
-/usr/bin/systemctl reload nginx
-"""
-        _write_atomic(DEPLOY_HOOK, deploy_hook_content, 0o750)
+        _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
         created_files.append(DEPLOY_HOOK)
         certbot_args = [
             str(certbot), *LE_ARGS, "certonly", "--non-interactive",
