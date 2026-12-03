@@ -36,6 +36,7 @@ ENV_FILE = CONFIG_DIR / "app.env"
 UNIT_FILE = Path("/etc/systemd/system") / f"{SERVICE_NAME}.service"
 SYSTEMCTL = "/usr/bin/systemctl"
 USERADD = "/usr/sbin/useradd"
+APT_GET = "/usr/bin/apt-get"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 IGNORED_SOURCE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
@@ -138,8 +139,8 @@ def _preflight_for_apply() -> None:
     for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE):
         if path.exists():
             raise RuntimeError(f"Refusing to overwrite existing path: {path}")
-    if Path(SYSTEMCTL).exists() is False or Path(USERADD).exists() is False:
-        raise RuntimeError("systemctl and useradd are required")
+    if not Path(SYSTEMCTL).is_file() or not Path(USERADD).is_file() or not Path(APT_GET).is_file():
+        raise RuntimeError("systemctl, useradd and apt-get are required")
     try:
         pwd.getpwnam(SERVICE_USER)
     except KeyError:
@@ -232,8 +233,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     created_account = False
     created_paths: list[Path] = []
     unit_installed = False
-    service_enabled = False
     try:
+        # python3-venv is not guaranteed to be present on minimal Ubuntu/Debian images.
+        _run([APT_GET, "install", "-y", "python3-venv"], timeout=900)
         uid, gid = _create_account()
         created_account = True
 
@@ -279,7 +281,6 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         unit_installed = True
         _run([SYSTEMCTL, "daemon-reload"])
         _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
-        service_enabled = True
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
     except Exception:
         if unit_installed:
@@ -320,7 +321,8 @@ def main() -> int:
         print(f"Mutable data: {STATE_DIR}")
         print(f"Protected config: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
-        print("No files, accounts, packages, services, or firewall rules will be changed.")
+        print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
+        print("Apply mode installs python3-venv from the configured APT repositories.")
         print("Use --apply only on the intended VPS after reviewing this plan.")
         return 0
 
@@ -328,7 +330,7 @@ def main() -> int:
         print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
         return 2
     print("This will create the application account, directories, Python venv and systemd service.")
-    print("It will not modify Nginx, certificates, firewall rules, or 3x-ui.")
+    print("It may install the distro package python3-venv. It will not modify Nginx, certificates, firewall rules, or 3x-ui.")
     if input("Continue with initial installation? [y/N]: ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
         return 0
