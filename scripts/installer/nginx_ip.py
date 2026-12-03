@@ -238,20 +238,20 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     _check_fresh_nginx_topology(dump)
 
     removed_default = False
-    if DEFAULT_LINK.is_symlink():
-        DEFAULT_LINK.unlink()
-        removed_default = True
-
-    if WEBROOT.is_symlink():
-        raise RuntimeError("The ACME webroot path is a symlink; refusing to use it")
-    WEBROOT.mkdir(parents=True, exist_ok=True, mode=0o755)
-    challenge = WEBROOT / ".well-known" / "acme-challenge"
-    challenge.mkdir(parents=True, exist_ok=True, mode=0o755)
-    for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
-        if managed_path.exists() or managed_path.is_symlink():
-            raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
-    _write_atomic(MANAGED_CONF, render_http_config())
     try:
+        if DEFAULT_LINK.is_symlink():
+            DEFAULT_LINK.unlink()
+            removed_default = True
+
+        if WEBROOT.is_symlink():
+            raise RuntimeError("The ACME webroot path is a symlink; refusing to use it")
+        WEBROOT.mkdir(parents=True, exist_ok=True, mode=0o755)
+        challenge = WEBROOT / ".well-known" / "acme-challenge"
+        challenge.mkdir(parents=True, exist_ok=True, mode=0o755)
+        for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
+            if managed_path.exists() or managed_path.is_symlink():
+                raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
+        _write_atomic(MANAGED_CONF, render_http_config())
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         certbot = _install_certbot()
@@ -280,7 +280,10 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         _run([SYSTEMCTL, "reload", "nginx"])
         _install_renewal_units(certbot)
     except Exception:
-        MANAGED_CONF.unlink(missing_ok=True)
+        subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
+                       check=False, capture_output=True, text=True)
+        for managed_path in (MANAGED_CONF, DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
+            managed_path.unlink(missing_ok=True)
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
