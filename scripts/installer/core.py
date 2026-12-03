@@ -6,6 +6,7 @@ Default mode is a read-only plan. Pass --apply to make host changes.
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import os
 import pwd
@@ -18,8 +19,6 @@ import sys
 import venv
 from datetime import datetime, timezone
 from pathlib import Path
-
-from cryptography.fernet import Fernet
 
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .state import InstallState, save_state
@@ -192,7 +191,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     """Perform a first install. Existing product paths are never overwritten."""
     _preflight_for_apply()
     source_dir = source_dir.resolve()
-    if not (source_dir / "app" / "main.py").is_file() or not (source_dir / "requirements.txt").is_file():
+    if (not (source_dir / "app" / "main.py").is_file()
+            or not (source_dir / "requirements.txt").is_file()
+            or not (source_dir / "templates" / "by_Lavrenov.yaml").is_file()):
         raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
     target = check_target(access_host if access_mode == "domain" else None,
                           access_host if access_mode == "ip" else None)
@@ -204,7 +205,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     secrets_map = {
         "APP_SESSION_SECRET": secrets.token_urlsafe(48),
         "APP_CSRF_SECRET": secrets.token_urlsafe(48),
-        "APP_ENCRYPTION_KEY": Fernet.generate_key().decode("ascii"),
+        "APP_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
         "APP_INTERNAL_SUBSCRIPTION_SECRET": secrets.token_urlsafe(48),
     }
     environment = {
@@ -213,6 +214,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         "APP_ADMIN_PASSWORD": password,
         "APP_BASE_PATH": ui_path.rstrip("/"),
         "APP_COOKIE_SECURE": "true",
+        "PYTHONDONTWRITEBYTECODE": "1",
         "APP_DATABASE_PATH": str(STATE_DIR / "app.sqlite3"),
         "APP_OUTPUT_DIR": str(STATE_DIR / "generated"),
         "APP_TEMPLATE_PATH": str(INSTALL_DIR / "templates" / "by_Lavrenov.yaml"),
