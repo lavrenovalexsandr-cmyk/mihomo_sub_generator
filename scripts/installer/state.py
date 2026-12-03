@@ -1,0 +1,155 @@
+"""Validated, non-secret installer state with atomic persistence."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+
+
+_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_UI_PATH = re.compile(r"^/[A-Za-z0-9_-]{24,64}/$")
+_ALLOWED_FIELDS = {
+    "schema_version",
+    "access_mode",
+    "access_host",
+    "internal_port",
+    "ui_path",
+    "created_at",
+    "nginx_server_file",
+    "nginx_include_file",
+    "standard_subscription_path",
+}
+
+
+@dataclass(frozen=True)
+class InstallState:
+    schema_version: int
+    access_mode: Literal["domain", "ip"]
+    access_host: str
+    internal_port: int
+    ui_path: str
+    created_at: str
+    nginx_server_file: str | None = None
+    nginx_include_file: str | None = None
+    standard_subscription_path: str | None = None
+
+    def validate(self) -> None:
+        if self.schema_version != 1:
+            raise ValueError("Unsupported installer state schema")
+
+        if self.access_mode not in {"domain", "ip"}:
+            raise ValueError("Access mode must be 'domain' or 'ip'")
+
+        host = self.access_host.strip()
+        if not host or host != self.access_host:
+            raise ValueError("Access host must be a non-empty normalized value")
+
+        if self.access_mode == "ip":
+            try:
+                ipaddress.ip_address(host)
+            except ValueError as exc:
+                raise ValueError("IP access mode requires a valid IP address") from exc
+        else:
+            if len(host) > 253 or host.endswith("."):
+                raise ValueError("Domain name is invalid")
+            try:
+                ascii_host = host.encode("idna").decode("ascii").lower()
+            except UnicodeError as exc:
+                raise ValueError("Domain name is invalid") from exc
+            labels = ascii_host.split(".")
+            if len(labels) < 2 or any(not _DOMAIN_LABEL.fullmatch(label) for label in labels):
+                raise ValueError("Domain name must be a valid fully qualified hostname")
+
+        if isinstance(self.internal_port, bool) or not 1024 <= self.internal_port <= 65535:
+            raise ValueError("Internal application port must be between 1024 and 65535")
+
+        if not _UI_PATH.fullmatch(self.ui_path):
+            raise ValueError("UI path must be a high-entropy single path segment")
+
+        try:
+            datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as exc:
+            raise ValueError("created_at must be an ISO-8601 timestamp") from exc
+
+        for field_name in ("nginx_server_file", "nginx_include_file"):
+            value = getattr(self, field_name)
+            if value is not None and not Path(value).is_absolute():
+                raise ValueError(f"{field_name} must be an absolute path")
+
+        if self.standard_subscription_path is not None:
+            value = self.standard_subscription_path
+            if (
+                not value.startswith("/")
+                or "?" in value
+                or "#" in value
+                or ".." in value.split("/")
+                or "\\x00" in value
+            ):
+                raise ValueError("Standard subscription path is invalid")
+
+    def to_dict(self) -> dict:
+        self.validate()
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: dict) -> "InstallState":
+        if not isinstance(value, dict):
+            raise ValueError("Installer state must be a JSON object")
+        unknown = set(value) - _ALLOWED_FIELDS
+        if unknown:
+            raise ValueError("Installer state contains unknown fields")
+        required = {
+            "schema_version",
+            "access_mode",
+            "access_host",
+            "internal_port",
+            "ui_path",
+            "created_at",
+        }
+        missing = required - set(value)
+        if missing:
+            raise ValueError("Installer state is missing required fields")
+        state = cls(**value)
+        state.validate()
+        return state
+
+
+def save_state(path: Path, state: InstallState) -> None:
+    """Atomically save non-secret state as a root-readable 0600 JSON file."""
+    payload = json.dumps(state.to_dict(), ensure_ascii=False, indent=2) + "\n"
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary_path = Path(temporary_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary_path, path)
+        os.chmod(path, 0o600)
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def load_state(path: Path) -> InstallState:
+    with Path(path).open("r", encoding="utf-8") as stream:
+        value = json.load(stream)
+    return InstallState.from_dict(value)
