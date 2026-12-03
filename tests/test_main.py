@@ -82,6 +82,9 @@ def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypat
     assert 'value="enabled"' in response.text
     assert "disabled" not in response.text
     assert "without-sub" not in response.text
+    assert 'name="template_name"' in response.text
+    assert 'id="copy-subscription"' in response.text
+    assert "Сгенерировать" in response.text
 
 
 def test_generate_returns_rendered_yaml_for_selected_client(monkeypatch, tmp_path):

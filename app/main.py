@@ -251,7 +251,7 @@ def _template_catalog() -> dict[str, Path]:
     catalog: dict[str, Path] = {}
     if TEMPLATE_DIR.is_dir():
         for path in sorted(TEMPLATE_DIR.iterdir(), key=lambda item: item.name.lower()):
-            if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}:
+            if path.is_file() and not path.is_symlink() and path.suffix.lower() in {".yaml", ".yml"}:
                 catalog[path.name] = path
     configured_path = TEMPLATE_PATH
     if not configured_path.is_absolute():
@@ -331,7 +331,6 @@ def generate(
     _: str = Depends(require_admin),
 ):
     verify_csrf(csrf_token)
-    _, _, _, subscription = _selected_subscription(client_email)
     template_catalog = _template_catalog()
     selected_name = template_name or TEMPLATE_PATH.name
     template_path = template_catalog.get(selected_name)
@@ -339,6 +338,7 @@ def generate(
         raise HTTPException(400, "Выбран неизвестный YAML-шаблон")
     if not template_path.is_file():
         raise HTTPException(500, "Файл YAML-шаблона не найден")
+    _, _, _, subscription = _selected_subscription(client_email)
     try:
         template = template_path.read_text(encoding="utf-8")
         output = render_template(template, subscription, interval)
