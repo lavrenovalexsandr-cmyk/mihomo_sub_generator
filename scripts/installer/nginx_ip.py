@@ -20,7 +20,7 @@ NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 APT_GET = "/usr/bin/apt-get"
 CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/mihomo-sub-generator/letsencrypt-webroot")
+WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
 LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
 LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
 LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
@@ -315,7 +315,12 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             nginx_enabled_by_installer = not nginx_was_enabled
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
         certbot = _install_certbot()
-        _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
+        deploy_hook_content = """#!/bin/sh
+set -eu
+/usr/sbin/nginx -t
+/usr/bin/systemctl reload nginx
+"""
+        _write_atomic(DEPLOY_HOOK, deploy_hook_content, 0o750)
         created_files.append(DEPLOY_HOOK)
         certbot_args = [
             str(certbot), *LE_ARGS, "certonly", "--non-interactive",
