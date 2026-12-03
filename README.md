@@ -117,6 +117,23 @@ sudo python3 scripts/installer/preflight.py --check --ip 203.0.113.10
 
 This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain mode currently verifies syntax and DNS resolution; matching DNS records to the VPS public address remains a later installer step. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
 
+
+### Core installer (development stage)
+
+From a checkout of this branch, inspect the read-only deployment plan:
+
+```bash
+python3 -m scripts.installer.core
+```
+
+To explicitly start the initial host deployment:
+
+```bash
+sudo python3 -m scripts.installer.core --apply
+```
+
+The apply flow prompts securely for admin credentials and the public UI host. It creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It does not configure Nginx/HTTPS, touch the firewall, or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
+
 ## Development
 
 Develop and test locally or in an isolated environment first. Do not install on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
