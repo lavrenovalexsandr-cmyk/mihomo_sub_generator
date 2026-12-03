@@ -162,8 +162,8 @@ def test_topology_check_refuses_additional_http_only_server_blocks(tmp_path):
     conf_dir.mkdir()
     sites.mkdir()
     dump = (
-        f"include {conf_dir}/*.conf;\\n"
-        "server { listen 8080; server_name internal.example; }\\n"
+        f"include {conf_dir}/*.conf;\n"
+        "server { listen 8080; server_name internal.example; }\n"
     )
     with pytest.raises(RuntimeError, match="Unexpected Nginx server blocks"):
         _check_fresh_nginx_topology(
