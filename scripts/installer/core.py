@@ -168,7 +168,7 @@ def _ask_access_target() -> tuple[str, str]:
                     continue
             print(f"Invalid IP: {result.detail if result else 'not provided'}")
         else:
-            print("Choose domain or IP.")
+            print("Choose IP.")
 
 
 def _ask_credentials() -> tuple[str, str]:
