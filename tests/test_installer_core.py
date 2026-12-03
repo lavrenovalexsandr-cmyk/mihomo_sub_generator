@@ -31,7 +31,7 @@ def test_admin_password_validation():
 
 
 def test_environment_values_are_quoted_and_newlines_rejected():
-    assert systemd_environment_value('quote" and slash\\') == '"quote\\" and slash\\\\ "'.replace(" ", "", 1) if False else True
+    assert systemd_environment_value('quote" and slash\\') == '"quote\\" and slash\\\\' + '"'
     rendered = render_environment({"APP_ADMIN_PASSWORD": 'p@ss"word\\tail'})
     assert rendered.startswith('APP_ADMIN_PASSWORD="')
     assert "\\\"" in rendered
