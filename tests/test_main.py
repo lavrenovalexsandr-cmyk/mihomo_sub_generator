@@ -143,6 +143,7 @@ def test_missing_admin_configuration_returns_service_unavailable(monkeypatch):
 def test_settings_saves_normalized_panel_url(monkeypatch):
     auth_env(monkeypatch)
     saved = {}
+    monkeypatch.setattr(main, "get_panel", lambda: None)
     monkeypatch.setattr(main, "save_panel", lambda config: saved.update(config))
     token = main.make_csrf_token()
 
@@ -171,6 +172,46 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
     ("https://panel.example.net/", "https://other.example.net/api"),
     ("https://panel.example.net/", "/panel/../admin"),
 ])
+def test_settings_keeps_saved_token_when_token_field_is_blank(monkeypatch):
+    auth_env(monkeypatch)
+    saved = {}
+    monkeypatch.setattr(main, "get_panel", lambda: {
+        "base_url": "https://old.example.net/", "api_path": "/old/api", "api_token": "saved-token"
+    })
+    monkeypatch.setattr(main, "save_panel", lambda config: saved.update(config))
+    response = client().post(
+        "/settings",
+        data={
+            "base_url": "https://new.example.net",
+            "api_path": "/panel/api",
+            "api_token": "",
+            "csrf_token": main.make_csrf_token(),
+        },
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 200
+    assert saved["api_token"] == "saved-token"
+    assert saved["base_url"] == "https://new.example.net/"
+
+
+def test_settings_requires_api_token_on_first_configuration(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "get_panel", lambda: None)
+    monkeypatch.setattr(main, "save_panel", lambda config: pytest.fail("settings were saved"))
+    response = client().post(
+        "/settings",
+        data={
+            "base_url": "https://panel.example.net/",
+            "api_path": "/panel/api",
+            "api_token": "",
+            "csrf_token": main.make_csrf_token(),
+        },
+        auth=("tester", "admin-password"),
+    )
+    assert response.status_code == 400
+    assert "API Token" in response.text
+
+
 def test_settings_rejects_invalid_panel_address_or_api_path(monkeypatch, base_url, api_path):
     auth_env(monkeypatch)
     monkeypatch.setattr(main, "save_panel", lambda config: pytest.fail("settings were saved"))
