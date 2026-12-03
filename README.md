@@ -1,6 +1,6 @@
 # Mihomo Subscription Generator
 
-Self-hosted web application for generating personalized Mihomo YAML files from a fixed user template and read-only data from a 3x-ui panel.
+Self-hosted web application for generating personalized Mihomo YAML files from locally stored user templates and read-only data from a 3x-ui panel.
 
 ## Core principle
 

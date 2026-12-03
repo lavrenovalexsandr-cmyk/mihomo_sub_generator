@@ -193,7 +193,8 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
         auth=("tester", "admin-password"),
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings?message=Настройки%20сохранены"
     assert saved == {
         "base_url": "https://panel.example.net/admin/",
         "api_path": "/panel/api",
@@ -218,7 +219,8 @@ def test_settings_keeps_saved_token_when_token_field_is_blank(monkeypatch):
         },
         auth=("tester", "admin-password"),
     )
-    assert response.status_code == 200
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings?message=Настройки%20сохранены"
     assert saved["api_token"] == "saved-token"
     assert saved["base_url"] == "https://new.example.net/"
 
@@ -421,3 +423,53 @@ def test_login_rejects_external_redirect_target(monkeypatch):
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/"
+
+
+def test_subscription_url_endpoint_returns_only_selected_enabled_client_url(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {"base_url": "https://panel.example.net/"},
+        [
+            {"email": "selected", "sub_id": "sub-123", "enabled": True},
+            {"email": "disabled", "sub_id": "sub-456", "enabled": False},
+        ],
+        {"subClashEnable": True},
+    ))
+    monkeypatch.setattr(
+        main.ThreeXUI,
+        "subscription_url",
+        staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
+    )
+
+    response = client().post(
+        "/subscription-url",
+        data={"client_email": "selected", "csrf_token": "test-token"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"url": "https://assets.example.net/sub/sub-123"}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_generate_rejects_template_path_instead_of_catalog_name(monkeypatch):
+    auth_env(monkeypatch)
+    monkeypatch.setattr(main, "verify_csrf", lambda token: None)
+    monkeypatch.setattr(main, "panel_data", lambda: (
+        {}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}], {}
+    ))
+    monkeypatch.setattr(
+        main.ThreeXUI,
+        "subscription_url",
+        staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
+    )
+    response = client().post(
+        "/generate",
+        data={
+            "client_email": "selected",
+            "interval": "3600",
+            "template_name": "../../etc/passwd",
+            "csrf_token": "test-token",
+        },
+    )
+    assert response.status_code == 400
+    assert "неизвестный YAML-шаблон" in response.text
