@@ -164,16 +164,23 @@ def _check_domain_available(dump: str, domain: str) -> None:
     if MANAGED_CONF.exists() or MANAGED_CONF.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {MANAGED_CONF}")
     for directive in re.findall(r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented):
-        names = directive.split()
+        names = [name.lower() for name in directive.split()]
         if domain in names or any(
-            name.startswith(".") and (domain == name[1:] or domain.endswith(name))
+            name.startswith(".") and (
+                domain == name[1:] or (
+                    domain.endswith(name) and "." not in domain[:-len(name)]
+                )
+            )
             for name in names
         ):
             raise RuntimeError(f"Nginx already has a virtual host for {domain}; refusing to take it over")
     # Wildcard names can also claim this hostname.
-    if any(name.startswith("*.") and domain.endswith(name[1:]) for line in re.findall(
-        r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented
-    ) for name in line.split()):
+    if any(
+        name.startswith("*.") and domain.endswith(name[1:])
+        and "." not in domain[:-len(name[1:])]
+        for line in re.findall(r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented)
+        for name in line.lower().split()
+    ):
         raise RuntimeError(f"An existing wildcard Nginx virtual host may match {domain}; refusing to take it over")
 
 
