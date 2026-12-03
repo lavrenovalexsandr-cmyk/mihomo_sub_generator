@@ -27,6 +27,9 @@ def test_http_config_serves_acme_and_redirects_domain_only():
     assert "root /var/lib/mihomo-sub-generator-acme;" in config
     assert "return 301 https://panel.example.com$request_uri;" in config
     assert "default_server" not in config
+    assert config.count("server_name panel.example.com;") == 1
+    ipv6_config = render_http_config("panel.example.com", ipv6=True)
+    assert "listen [::]:80;" in ipv6_config
 
 
 def test_https_config_uses_domain_certificate_and_loopback_proxy():
@@ -41,6 +44,12 @@ def test_https_config_uses_domain_certificate_and_loopback_proxy():
     assert "proxy_pass http://127.0.0.1:38127/;" not in config
     assert "location ^~ /abcdefghijklmnopqrstuvwxyz123456/" in config
     assert "access_log off;" in config
+    assert config.count("server_name panel.example.com;") == 2
+    ipv6_config = render_https_config(
+        "panel.example.com", 38127, "/abcdefghijklmnopqrstuvwxyz123456/", ipv6=True
+    )
+    assert "listen [::]:80;" in ipv6_config
+    assert "listen [::]:443 ssl;" in ipv6_config
 
 
 def test_https_config_rejects_invalid_path_and_port():
