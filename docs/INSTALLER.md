@@ -84,7 +84,7 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 Nginx is an existing shared service. The installer must:
 
-1. Verify Nginx exists and is running; do not install Caddy or replace Nginx.
+1. Verify Nginx exists and is running. If absent, offer to install the Ubuntu Nginx package only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
 2. Capture and inspect `nginx -T`, including included files and active server blocks.
 3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
 4. Back up every file before modifying it, preserving ownership and permissions.
