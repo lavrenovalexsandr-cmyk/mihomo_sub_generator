@@ -4,57 +4,51 @@ Self-hosted web application for generating personalized Mihomo YAML files from a
 
 ## Core principle
 
-The YAML template is the source of truth for the configuration. The generator does not parse, rebuild, normalize, optimize, merge, or otherwise restructure YAML.
+The YAML template is the source of truth. The generator does not parse, rebuild, normalize, optimize, merge, or otherwise restructure YAML. It replaces only an explicit whitelist of markers; all other template content must remain byte-for-byte unchanged.
 
-It knows an explicit whitelist of substitution markers and replaces only those markers with values obtained from the 3x-ui API or entered in the web interface. Everything else in the template must remain byte-for-byte unchanged.
-
-The current template is `templates/by_Lavrenov.yaml`.
+Template: `templates/by_Lavrenov.yaml`.
 
 ### Allowed markers
 
 | Marker | Value source |
 | --- | --- |
-| `__CLIENT_SUBSCRIPTION_URL__` | Selected client's subscription URL, resolved from 3x-ui settings and `subId` (or supplied manually where supported) |
+| `__CLIENT_SUBSCRIPTION_URL__` | Selected client's personal Clash/Mihomo subscription URL, assembled from 3x-ui subscription settings and `subId` |
 | `__SUBSCRIPTION_UPDATE_INTERVAL__` | User-selected value in the web interface |
-| `__DERIVED_PROVIDER_NAME__` | Derived deterministically from the full subscription URL |
+| `__DERIVED_PROVIDER_NAME__` | Deterministic value derived from the full subscription URL |
 
-Provider name derivation: lowercase URL hostname, replace dots with hyphens, then append a short stable hash of the full URL. The same URL always produces the same name; different URLs on the same host remain distinct.
+The provider name uses the lowercase hostname with dots replaced by hyphens, plus a short stable hash of the full URL. Same URL -> same name; different URLs on the same host -> different names.
 
-No other substitutions are allowed. Unknown or unresolved markers must cause generation to fail.
+Unknown or unresolved markers cause generation to fail.
 
 ## MVP workflow
 
-1. Configure the 3x-ui panel connection: panel base URL, API path, and credentials.
-2. Connect to the panel and retrieve its client list through read-only API requests.
-3. Select a client.
-4. Choose the subscription update interval in the web interface.
-5. Read `templates/by_Lavrenov.yaml` and replace exactly the three allowed markers.
-6. Download the generated YAML file in the browser.
+1. Configure the 3x-ui panel URL, API path, and credentials.
+2. Authenticate to the panel and read its clients and subscription settings.
+3. Select an enabled client with a `subId`.
+4. Set the update interval in seconds.
+5. Replace exactly the three allowed markers in the fixed template.
+6. Save the generated YAML under the private `data/generated/` directory and download it in the browser.
 
-The application must not call 3x-ui mutation endpoints or modify panel state.
+The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` endpoint is used only to read settings; the panel exposes that read operation as POST.
 
 ## Technology
 
-- Python
-- FastAPI
+- Python + FastAPI
 - Server-rendered HTML; no separate frontend framework
-- SQLite for application settings and metadata
-- HTTPX for 3x-ui API requests
+- SQLite for application settings
+- HTTPX for 3x-ui requests
+- Fernet encryption for the stored panel password
 
-Dependencies should remain small and explicit.
+## Security
 
-## Security and reliability
-
-- The panel API integration is GET-only after authentication.
+- Protect the administrative interface with HTTP Basic authentication.
+- Encrypt the stored panel password using `APP_ENCRYPTION_KEY`.
+- Keep the database and generated files outside the public/static directory, with restrictive permissions.
 - Never log credentials, subscription IDs, full subscription URLs, or generated YAML contents.
-- Protect the administrative interface.
-- Keep secrets out of source control.
-- Use request timeouts and show clear errors without exposing sensitive response data.
-- Do not publish partial output if a marker is missing or unknown.
-- Keep the SQLite database and secret material outside the public/static directory, with restrictive filesystem permissions.
 - Use HTTPS at the public reverse-proxy boundary when deployed.
+- Do not publish partial output if a marker is missing or unknown.
 
-## Explicitly out of scope for the MVP
+## Explicitly out of scope
 
 - Creating or modifying proxy entries.
 - Parsing client protocol settings or constructing Mihomo proxies.
@@ -65,10 +59,40 @@ Dependencies should remain small and explicit.
 - Multiple-template management or downloading templates from arbitrary URLs.
 - Any 3x-ui mutation operation.
 
-## Development and deployment
+## Local development
 
-Develop and test locally or in an isolated environment first. Do not install the application on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
+Python 3.11 or newer is recommended.
 
-## Project status
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
 
-The initial implementation is being developed on the `feature/web-mvp` branch. Issue #2 tracks the anonymized template and marker validation; it remains open until the template and tests are verified.
+Generate an encryption key and put it in `.env`:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Set a unique `APP_ADMIN_PASSWORD` in `.env`, then load the environment and start:
+
+```bash
+set -a
+. ./.env
+set +a
+uvicorn app.main:app --reload
+```
+
+Open `http://127.0.0.1:8000`. The admin interface uses HTTP Basic authentication.
+
+Run tests with `pytest -q` (install pytest separately if it is not already available).
+
+Back up the encryption key securely. If it is lost, stored panel credentials cannot be decrypted.
+
+## Deployment
+
+Develop and test locally or in an isolated environment first. Do not install on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
+
+Current development branch: `feature/web-mvp`.
