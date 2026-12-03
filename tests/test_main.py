@@ -166,12 +166,6 @@ def test_settings_saves_normalized_panel_url(monkeypatch):
     }
 
 
-@pytest.mark.parametrize("base_url,api_path", [
-    ("not-a-url", "/panel/api"),
-    ("ftp://panel.example.net/", "/panel/api"),
-    ("https://panel.example.net/", "https://other.example.net/api"),
-    ("https://panel.example.net/", "/panel/../admin"),
-])
 def test_settings_keeps_saved_token_when_token_field_is_blank(monkeypatch):
     auth_env(monkeypatch)
     saved = {}
@@ -212,6 +206,12 @@ def test_settings_requires_api_token_on_first_configuration(monkeypatch):
     assert "API Token" in response.text
 
 
+@pytest.mark.parametrize("base_url,api_path", [
+    ("not-a-url", "/panel/api"),
+    ("ftp://panel.example.net/", "/panel/api"),
+    ("https://panel.example.net/", "https://other.example.net/api"),
+    ("https://panel.example.net/", "/panel/../admin"),
+])
 def test_settings_rejects_invalid_panel_address_or_api_path(monkeypatch, base_url, api_path):
     auth_env(monkeypatch)
     monkeypatch.setattr(main, "save_panel", lambda config: pytest.fail("settings were saved"))
