@@ -57,8 +57,7 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 - Parsing client protocol settings or constructing Mihomo proxies.
 - Parsing or restructuring YAML.
 - Editing routing, DNS, TUN, Sniffer, proxy groups, rule-providers, rules, or their order.
-- Public personal subscription URLs or automatic subscription refresh.
-- Nginx/Caddy integration and production deployment.
+- Automatic changes to 3x-ui panel settings or proxy entries.
 - Uploading/managing templates through the web interface or downloading templates from arbitrary URLs. The UI can select existing local YAML files from `templates/`.
 - Any 3x-ui mutation operation.
 
@@ -94,8 +93,22 @@ Run tests with `pytest -q`.
 
 Back up the encryption key securely. If it is lost, the stored 3x-ui API token cannot be decrypted.
 
-## Deployment
+## VPS deployment
+
+The universal VPS installer and management CLI are under development. The agreed target is Ubuntu Server 24.04 LTS (amd64/arm64), using the existing Nginx service, a random loopback-only application port, and HTTPS on public port 443. It supports a domain or IP access mode where the existing TLS topology permits safe integration. IP-mode HTTPS has a no-SNI/default-certificate constraint; see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+
+The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
+
+Read the full [VPS installer architecture and deployment requirements](docs/INSTALLER.md).
+
+Run the current read-only preflight checks on a supported VPS with:
+
+```bash
+sudo python3 scripts/installer/preflight.py --check
+```
+
+This preflight does not install packages or change files, services, firewall rules, or Nginx configuration. The complete installer is not yet available.
+
+## Development
 
 Develop and test locally or in an isolated environment first. Do not install on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
-
-Current development branch: `feature/web-login-page`.
