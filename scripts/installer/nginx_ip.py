@@ -57,9 +57,9 @@ server {{
 
 def render_https_config(ip: str, port: int, ui_path: str) -> str:
     ip = validate_ipv4(ip)
-    if not 1024 <= port <= 65535:
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         raise ValueError("Invalid loopback application port")
-    if not ui_path.startswith("/") or not ui_path.endswith("/") or "//" in ui_path:
+    if not isinstance(ui_path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
         raise ValueError("Invalid administrative UI path")
     cert_dir = f"/etc/letsencrypt/live/{ip}"
     return f"""# Managed by mihomo-sub-generator. Do not edit.
@@ -112,7 +112,15 @@ server {{
 
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
-    return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+    try:
+        return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip()
+        if detail:
+            detail = "; ".join(detail.splitlines()[-3:])
+        else:
+            detail = f"exit status {exc.returncode}"
+        raise RuntimeError(f"{Path(command[0]).name} failed: {detail}") from exc
 
 
 def _nginx_dump() -> str:
