@@ -66,7 +66,7 @@ Python 3.11 or newer is recommended.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env
 ```
 
@@ -87,7 +87,7 @@ uvicorn app.main:app --reload
 
 Open `http://127.0.0.1:8000`. The admin interface uses HTTP Basic authentication.
 
-Run tests with `pytest -q` (install pytest separately if it is not already available).
+Run tests with `pytest -q`.
 
 Back up the encryption key securely. If it is lost, stored panel credentials cannot be decrypted.
 
