@@ -10,15 +10,42 @@ def auth_env(monkeypatch):
     monkeypatch.setenv("APP_CSRF_SECRET", "csrf-secret")
 
 
+class LoginTestClient(TestClient):
+    def request(self, method, url, **kwargs):
+        # Older functional tests passed HTTP Basic credentials; authentication
+        # is now established once through the real login form and session cookie.
+        kwargs.pop("auth", None)
+        return super().request(method, url, **kwargs)
+
+
 def client():
-    return TestClient(main.app, follow_redirects=False)
+    test_client = LoginTestClient(main.app, follow_redirects=False)
+    username = __import__("os").getenv("APP_ADMIN_USERNAME")
+    password = __import__("os").getenv("APP_ADMIN_PASSWORD")
+    if username and password:
+        response = test_client.post(
+            "/login",
+            data={
+                "username": username,
+                "password": password,
+                "csrf_token": main.make_csrf_token(),
+                "next": "/",
+            },
+        )
+        assert response.status_code == 303
+    return test_client
 
 
-def test_admin_pages_require_basic_auth(monkeypatch):
+def test_admin_pages_redirect_to_login_without_session(monkeypatch):
     auth_env(monkeypatch)
-    response = client().get("/")
-    assert response.status_code == 401
-    assert response.headers["www-authenticate"] == "Basic"
+    response = TestClient(main.app, follow_redirects=False).get("/")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
+    login_page = TestClient(main.app).get("/login")
+    assert login_page.status_code == 200
+    assert 'name="username"' in login_page.text
+    assert 'name="password"' in login_page.text
+    assert "WWW-Authenticate" not in response.headers
 
 
 def test_home_page_is_available_to_authenticated_admin(monkeypatch):
@@ -325,3 +352,64 @@ def test_health_endpoint_is_public_and_returns_ok():
     response = client().get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+
+def test_login_rejects_wrong_credentials_without_creating_session(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "wrong-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "/",
+        },
+    )
+    assert response.status_code == 401
+    assert "Неверный логин или пароль" in response.text
+    assert main.SESSION_COOKIE not in test_client.cookies
+
+
+def test_login_sets_http_only_session_and_logout_clears_it(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "admin-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "/",
+        },
+    )
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"]
+    assert "httponly" in cookie.lower()
+    assert "samesite=lax" in cookie.lower()
+    assert main._session_username(test_client.cookies.get(main.SESSION_COOKIE)) == "tester"
+
+    logout = test_client.post(
+        "/logout",
+        data={"csrf_token": main.make_csrf_token()},
+    )
+    assert logout.status_code == 303
+    assert logout.headers["location"] == "/login"
+    assert main._session_username(test_client.cookies.get(main.SESSION_COOKIE)) is None
+
+
+def test_login_rejects_external_redirect_target(monkeypatch):
+    auth_env(monkeypatch)
+    test_client = TestClient(main.app, follow_redirects=False)
+    response = test_client.post(
+        "/login",
+        data={
+            "username": "tester",
+            "password": "admin-password",
+            "csrf_token": main.make_csrf_token(),
+            "next": "//evil.example/",
+        },
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
