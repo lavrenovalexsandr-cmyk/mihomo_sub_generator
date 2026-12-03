@@ -22,7 +22,7 @@
   {% if configuration_missing %}
     <p class="alert alert-error" role="alert">Сначала настройте подключение к 3x-ui.</p>
     <a class="button" href="/settings">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.03a1.7 1.7 0 0 0-1.84.55l-.05.07h-3.4l-.02-.08a1.7 1.7 0 0 0-1.35-1.25 1.7 1.7 0 0 0-1.08.15l-.08.04-2.94-1.7.03-.08a1.7 1.7 0 0 0-.55-1.84l-.07-.05v-3.4l.08-.02a1.7 1.7 0 0 0 1.25-1.35"/></svg>
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.03a1.7 1.7 0 0 0-1.84.55l-.05.07h-3.4l-.02-.08a1.7 1.7 0 0 0-1.35-1.25"/></svg>
       Открыть настройки
     </a>
   {% else %}
@@ -33,29 +33,40 @@
     {% else %}
       <form id="generation-form" method="post" action="/generate" class="form-stack">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <label for="client_email">Клиент</label>
-        <select id="client_email" name="client_email" required>
-          {% for item in eligible %}<option value="{{ item.email }}">{{ item.email }}</option>{% endfor %}
-        </select>
+
         <label for="template_name">Шаблон конфигурации</label>
         <select id="template_name" name="template_name" required>
           {% for item in template_options %}
             <option value="{{ item.value }}" {% if item.value == selected_template %}selected{% endif %}>{{ item.label }}</option>
           {% endfor %}
         </select>
+
+        <label for="client_email">Клиент</label>
+        <select id="client_email" name="client_email" required>
+          {% for item in eligible %}<option value="{{ item.email }}">{{ item.email }}</option>{% endfor %}
+        </select>
+
         <label for="interval">Интервал обновления подписки (секунды)</label>
         <input id="interval" name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
+
         <div class="form-actions">
-          <button type="submit">
+          <button id="generate-config" type="submit">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
             Сгенерировать
           </button>
+        </div>
+
+        <div class="result-actions">
+          <button id="download-yaml" class="button-secondary" type="button" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+            Скачать YAML
+          </button>
           <button id="copy-subscription" class="button-secondary" type="button">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
-            Скопировать ссылку
+            Скопировать ссылку Clash/Mihomo
           </button>
         </div>
-        <p id="copy-status" class="help-text" role="status" aria-live="polite"></p>
+        <p id="action-status" class="help-text" role="status" aria-live="polite"></p>
       </form>
     {% endif %}
   {% endif %}
@@ -64,11 +75,56 @@
 <script>
 (() => {
   const form = document.getElementById("generation-form");
-  const button = document.getElementById("copy-subscription");
-  const status = document.getElementById("copy-status");
-  button.addEventListener("click", async () => {
-    button.disabled = true;
-    status.textContent = "Получаю ссылку…";
+  const generateButton = document.getElementById("generate-config");
+  const downloadButton = document.getElementById("download-yaml");
+  const copyButton = document.getElementById("copy-subscription");
+  const status = document.getElementById("action-status");
+  let generatedUrl = null;
+  let generatedFilename = "mihomo.yaml";
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    generateButton.disabled = true;
+    downloadButton.disabled = true;
+    status.textContent = "Генерирую конфигурацию…";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        headers: {"Content-Type": "application/x-www-form-urlencoded"},
+        body: new URLSearchParams(new FormData(form))
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.detail || "Не удалось сгенерировать YAML");
+      }
+      const blob = await response.blob();
+      if (generatedUrl) URL.revokeObjectURL(generatedUrl);
+      generatedUrl = URL.createObjectURL(blob);
+      const disposition = response.headers.get("content-disposition") || "";
+      const filename = disposition.match(/filename="?([^";]+)"?/i);
+      generatedFilename = filename ? filename[1] : "mihomo.yaml";
+      downloadButton.disabled = false;
+      status.textContent = "Конфигурация готова. Теперь её можно скачать.";
+    } catch (error) {
+      status.textContent = error.message || "Ошибка генерации конфигурации.";
+    } finally {
+      generateButton.disabled = false;
+    }
+  });
+
+  downloadButton.addEventListener("click", () => {
+    if (!generatedUrl) return;
+    const link = document.createElement("a");
+    link.href = generatedUrl;
+    link.download = generatedFilename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  });
+
+  copyButton.addEventListener("click", async () => {
+    copyButton.disabled = true;
+    status.textContent = "Получаю ссылку Clash/Mihomo…";
     try {
       const payload = new URLSearchParams();
       payload.set("client_email", form.elements.client_email.value);
@@ -81,12 +137,16 @@
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Не удалось получить ссылку");
       await navigator.clipboard.writeText(result.url);
-      status.textContent = "Ссылка подписки скопирована.";
+      status.textContent = "Ссылка Clash/Mihomo скопирована.";
     } catch (error) {
       status.textContent = error.message || "Не удалось скопировать ссылку.";
     } finally {
-      button.disabled = false;
+      copyButton.disabled = false;
     }
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (generatedUrl) URL.revokeObjectURL(generatedUrl);
   });
 })();
 </script>
