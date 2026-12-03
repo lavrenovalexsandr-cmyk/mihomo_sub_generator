@@ -115,8 +115,9 @@ def test_load_data_rejects_unexpected_clients_response():
         return httpx.Response(200, json={"success": True, "obj": {"unexpected": "shape"}})
 
     panel = ThreeXUI(config())
+    headers = panel.client.headers
     panel.client.close()
-    panel.client = httpx.Client(transport=httpx.MockTransport(handler))
+    panel.client = httpx.Client(transport=httpx.MockTransport(handler), headers=headers)
     try:
         with pytest.raises(PanelError, match="clients response format"):
             panel.load_data()
