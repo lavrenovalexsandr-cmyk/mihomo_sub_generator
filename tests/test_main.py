@@ -84,7 +84,14 @@ def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypat
     assert "without-sub" not in response.text
     assert 'name="template_name"' in response.text
     assert 'id="copy-subscription"' in response.text
+    assert 'id="download-yaml"' in response.text
+    assert "Скачать YAML" in response.text
+    assert "Скопировать ссылку Clash/Mihomo" in response.text
     assert "Сгенерировать" in response.text
+    assert response.text.index('for="template_name"') < response.text.index('for="client_email"')
+    assert response.text.index('for="client_email"') < response.text.index('for="interval"')
+    assert response.text.index('id="generate-config"') < response.text.index('id="download-yaml"')
+    assert response.text.index('id="download-yaml"') < response.text.index('id="copy-subscription"')
 
 
 def test_generate_returns_rendered_yaml_for_selected_client(monkeypatch, tmp_path):
