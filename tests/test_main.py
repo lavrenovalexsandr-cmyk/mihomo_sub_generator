@@ -133,7 +133,7 @@ def test_csrf_token_accepts_valid_token_and_rejects_tampering(monkeypatch):
 def test_missing_admin_configuration_returns_service_unavailable(monkeypatch):
     monkeypatch.delenv("APP_ADMIN_USERNAME", raising=False)
     monkeypatch.delenv("APP_ADMIN_PASSWORD", raising=False)
-    response = client().get("/")
+    response = client().get("/", auth=("any-user", "any-password"))
     assert response.status_code == 503
 
 
