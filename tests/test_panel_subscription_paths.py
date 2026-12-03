@@ -8,7 +8,7 @@ def test_personal_clash_path_is_allowed_when_distinct_from_standard_path():
         {"base_url": "https://panel.example.net/"},
         {
             "subDomain": "assets.example.net",
-            "subPath": "/standard-sub/",
+            "subPath": "/standard-sub/",\n            "subClashPath": "/personal-clash/",
         },
         "https://assets.example.net/personal-clash/client-id",
     )
