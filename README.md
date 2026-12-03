@@ -107,7 +107,7 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
-The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64, using the existing Nginx service, a random loopback-only application port, and HTTPS on public port 443. It supports a domain or IP access mode where the existing TLS topology permits safe integration. IP-mode HTTPS has a no-SNI/default-certificate constraint; see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The current installer supports public IPv4 access only, on a demonstrably fresh Nginx topology; domain mode and integration with existing custom Nginx sites are not implemented. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
