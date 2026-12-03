@@ -1,28 +1,94 @@
 {% extends "base.html" %}
-{% block title %}Клиенты — Mihomo Subscription Generator{% endblock %}
+{% block title %}Генерация — Mihomo Subscription Generator{% endblock %}
 {% block content %}
 <header class="page-header">
   <h1>Mihomo Subscription Generator</h1>
-  <nav class="header-action"><a href="/">Настройки</a>
+  <nav class="header-action">
+    <a class="button button-secondary" href="/settings">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.03a1.7 1.7 0 0 0-1.84.55l-.05.07h-3.4l-.02-.08a1.7 1.7 0 0 0-1.35-1.25 1.7 1.7 0 0 0-1.08.15l-.08.04-2.94-1.7.03-.08a1.7 1.7 0 0 0-.55-1.84l-.07-.05v-3.4l.08-.02a1.7 1.7 0 0 0 1.25-1.35 1.7 1.7 0 0 0-.15-1.08l-.04-.08 1.7-2.94.08.03a1.7 1.7 0 0 0 1.84-.55l.05-.07h3.4l.02.08a1.7 1.7 0 0 0 1.35 1.25 1.7 1.7 0 0 0 1.08-.15l.08-.04 2.94 1.7-.03.08a1.7 1.7 0 0 0 .55 1.84l.07.05v3.4l-.08.02"/></svg>
+      Настройки
+    </a>
     <form method="post" action="/logout">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="button-secondary">Выйти</button>
+      <button type="submit" class="button-secondary">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+        Выйти
+      </button>
     </form>
   </nav>
 </header>
 <section class="content-section">
   <h2>Генерация подписки</h2>
-  <p>Получено клиентов: {{ total_clients }}. Доступных для генерации: {{ eligible|length }}.</p>
-  <p>Clash/Mihomo-подписка в панели: <strong>{{ clash_state }}</strong>; путь: <code>{{ clash_path }}</code>.</p>
-  <form method="post" action="/generate" class="form-stack">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label for="client_email">Клиент</label>
-    <select id="client_email" name="client_email" required>
-      {% for item in eligible %}<option value="{{ item.email }}">{{ item.email }}</option>{% endfor %}
-    </select>
-    <label for="interval">Интервал обновления подписки (секунды)</label>
-    <input id="interval" name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
-    <button type="submit">Сгенерировать и скачать YAML</button>
-  </form>
+  {% if configuration_missing %}
+    <p class="alert alert-error" role="alert">Сначала настройте подключение к 3x-ui.</p>
+    <a class="button" href="/settings">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.03a1.7 1.7 0 0 0-1.84.55l-.05.07h-3.4l-.02-.08a1.7 1.7 0 0 0-1.35-1.25 1.7 1.7 0 0 0-1.08.15l-.08.04-2.94-1.7.03-.08a1.7 1.7 0 0 0-.55-1.84l-.07-.05v-3.4l.08-.02a1.7 1.7 0 0 0 1.25-1.35"/></svg>
+      Открыть настройки
+    </a>
+  {% else %}
+    <p>Получено клиентов: {{ total_clients }}. Доступных для генерации: {{ eligible|length }}.</p>
+    <p>Clash/Mihomo-подписка в панели: <strong>{{ clash_state }}</strong>; путь: <code>{{ clash_path }}</code>.</p>
+    {% if not eligible %}
+      <p class="alert alert-error" role="alert">Не найдено включённых клиентов с subId.</p>
+    {% else %}
+      <form id="generation-form" method="post" action="/generate" class="form-stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="client_email">Клиент</label>
+        <select id="client_email" name="client_email" required>
+          {% for item in eligible %}<option value="{{ item.email }}">{{ item.email }}</option>{% endfor %}
+        </select>
+        <label for="template_name">Шаблон конфигурации</label>
+        <select id="template_name" name="template_name" required>
+          {% for item in template_options %}
+            <option value="{{ item.value }}" {% if item.value == selected_template %}selected{% endif %}>{{ item.label }}</option>
+          {% endfor %}
+        </select>
+        <label for="interval">Интервал обновления подписки (секунды)</label>
+        <input id="interval" name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
+        <div class="form-actions">
+          <button type="submit">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+            Сгенерировать
+          </button>
+          <button id="copy-subscription" class="button-secondary" type="button">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>
+            Скопировать ссылку
+          </button>
+        </div>
+        <p id="copy-status" class="help-text" role="status" aria-live="polite"></p>
+      </form>
+    {% endif %}
+  {% endif %}
 </section>
+{% if not configuration_missing and eligible %}
+<script>
+(() => {
+  const form = document.getElementById("generation-form");
+  const button = document.getElementById("copy-subscription");
+  const status = document.getElementById("copy-status");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    status.textContent = "Получаю ссылку…";
+    try {
+      const payload = new URLSearchParams();
+      payload.set("client_email", form.elements.client_email.value);
+      payload.set("csrf_token", form.elements.csrf_token.value);
+      const response = await fetch("/subscription-url", {
+        method: "POST",
+        headers: {"Content-Type": "application/x-www-form-urlencoded"},
+        body: payload
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Не удалось получить ссылку");
+      await navigator.clipboard.writeText(result.url);
+      status.textContent = "Ссылка подписки скопирована.";
+    } catch (error) {
+      status.textContent = error.message || "Не удалось скопировать ссылку.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

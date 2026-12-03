@@ -25,9 +25,10 @@ Unknown or unresolved markers cause generation to fail.
 1. Configure the 3x-ui panel URL, API path, and API token.
 2. Send the token in the `Authorization: Bearer <token>` header and read clients and subscription settings.
 3. Select an enabled client with a `subId`.
-4. Set the update interval in seconds.
-5. Replace exactly the three allowed markers in the fixed template.
-6. Save the generated YAML under the private `data/generated/` directory and download it in the browser.
+4. Select one of the local YAML templates from the `templates/` directory.
+5. Set the update interval in seconds.
+6. Replace exactly the three allowed markers in the selected template.
+7. Download the generated YAML or copy the selected client's personal subscription URL.
 
 The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` endpoint is used only to read settings; the panel exposes that read operation as POST.
 
@@ -58,7 +59,7 @@ The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` 
 - Editing routing, DNS, TUN, Sniffer, proxy groups, rule-providers, rules, or their order.
 - Public personal subscription URLs or automatic subscription refresh.
 - Nginx/Caddy integration and production deployment.
-- Multiple-template management or downloading templates from arbitrary URLs.
+- Uploading/managing templates through the web interface or downloading templates from arbitrary URLs. The UI can select existing local YAML files from `templates/`.
 - Any 3x-ui mutation operation.
 
 ## Local development

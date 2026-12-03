@@ -48,15 +48,23 @@ def test_admin_pages_redirect_to_login_without_session(monkeypatch):
     assert "WWW-Authenticate" not in response.headers
 
 
-def test_home_page_is_available_to_authenticated_admin(monkeypatch):
+def test_root_opens_generation_page_and_settings_are_separate(monkeypatch):
     auth_env(monkeypatch)
     monkeypatch.setattr(main, "get_panel", lambda: None)
-    response = client().get("/", auth=("tester", "admin-password"))
-    assert response.status_code == 200
-    assert "Подключение к 3x-ui" in response.text
-    assert 'name="api_token"' in response.text
-    assert 'name="username"' not in response.text
-    assert 'name="password"' not in response.text
+    test_client = client()
+    response = test_client.get("/", auth=("tester", "admin-password"))
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients"
+
+    generation = test_client.get("/clients")
+    assert generation.status_code == 200
+    assert "Сначала настройте подключение к 3x-ui" in generation.text
+    assert 'href="/settings"' in generation.text
+
+    settings = test_client.get("/settings")
+    assert settings.status_code == 200
+    assert "Подключение к 3x-ui" in settings.text
+    assert 'name="api_token"' in settings.text
 
 
 def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypatch):
@@ -103,7 +111,7 @@ def test_generate_returns_rendered_yaml_for_selected_client(monkeypatch, tmp_pat
 
     response = client().post(
         "/generate",
-        data={"client_email": "selected", "interval": "7200", "csrf_token": "test-token"},
+        data={"client_email": "selected", "interval": "7200", "template_name": "template.yaml", "csrf_token": "test-token"},
         auth=("tester", "admin-password"),
     )
     assert response.status_code == 200
@@ -325,7 +333,7 @@ def test_generate_rejects_interval_outside_supported_range(monkeypatch, tmp_path
 
     response = client().post(
         "/generate",
-        data={"client_email": "selected", "interval": "30", "csrf_token": "test-token"},
+        data={"client_email": "selected", "interval": "30", "template_name": "template.yaml", "csrf_token": "test-token"},
         auth=("tester", "admin-password"),
     )
     assert response.status_code == 400

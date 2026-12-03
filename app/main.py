@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -22,6 +22,7 @@ from .storage import get_panel, save_panel
 app = FastAPI(title="Mihomo Subscription Generator")
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
+TEMPLATE_DIR = APP_DIR.parent / "templates"
 OUTPUT_DIR = Path(os.getenv("APP_OUTPUT_DIR", "data/generated"))
 SESSION_COOKIE = "mihomo_session"
 SESSION_TTL = 12 * 60 * 60
@@ -202,8 +203,17 @@ def logout(_: str = Depends(require_admin), csrf_token: str = Form(...)):
     return response
 
 
-@app.get("/", response_class=HTMLResponse)
-def home(request: Request, _: str = Depends(require_admin), message: str | None = None):
+@app.get("/")
+def home(_: str = Depends(require_admin)):
+    return RedirectResponse("/clients", status_code=303)
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(
+    request: Request,
+    _: str = Depends(require_admin),
+    message: str | None = None,
+):
     config = get_panel()
     return _render(
         request, "home.html", config=config,
@@ -234,19 +244,43 @@ def settings(
         "api_path": api_path,
         "api_token": token,
     })
-    config = get_panel()
-    return _render(
-        request, "home.html", config=config, configured=bool(config and config.get("api_token")),
-        csrf_token=make_csrf_token(), message="Настройки сохранены.",
-    )
+    return RedirectResponse("/settings?message=Настройки%20сохранены", status_code=303)
+
+
+def _template_catalog() -> dict[str, Path]:
+    catalog: dict[str, Path] = {}
+    if TEMPLATE_DIR.is_dir():
+        for path in sorted(TEMPLATE_DIR.iterdir(), key=lambda item: item.name.lower()):
+            if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}:
+                catalog[path.name] = path
+    configured_path = TEMPLATE_PATH
+    if not configured_path.is_absolute():
+        configured_path = Path.cwd() / configured_path
+    catalog.setdefault(configured_path.name, configured_path)
+    return catalog
 
 
 @app.get("/clients", response_class=HTMLResponse)
 def clients(request: Request, _: str = Depends(require_admin)):
-    _, entries, settings = panel_data()
+    template_catalog = _template_catalog()
+    template_options = [
+        {"value": name, "label": Path(name).stem}
+        for name in template_catalog
+    ]
+    selected_template = TEMPLATE_PATH.name
+    try:
+        _, entries, settings = panel_data()
+    except HTTPException as exc:
+        if exc.status_code != 400 or exc.detail != "Сначала настройте подключение к 3x-ui":
+            raise
+        return _render(
+            request, "clients.html",
+            total_clients=0, eligible=[], clash_path="не задан",
+            clash_state="не настроена", csrf_token=make_csrf_token(),
+            template_options=template_options, selected_template=selected_template,
+            configuration_missing=True,
+        )
     eligible = [item for item in entries if item["enabled"] and item["sub_id"]]
-    if not eligible:
-        raise HTTPException(400, "Не найдено включённых клиентов с subId")
     clash_enabled = str(settings.get("subClashEnable")).lower() in {"true", "1"}
     return _render(
         request, "clients.html",
@@ -254,15 +288,12 @@ def clients(request: Request, _: str = Depends(require_admin)):
         clash_path=str(settings.get("subClashPath") or "не задан"),
         clash_state="включена" if clash_enabled else "выключена",
         csrf_token=make_csrf_token(),
+        template_options=template_options, selected_template=selected_template,
+        configuration_missing=False,
     )
 
 
-@app.post("/generate")
-def generate(
-    client_email: str = Form(...), interval: int = Form(3600), csrf_token: str = Form(...),
-    _: str = Depends(require_admin),
-):
-    verify_csrf(csrf_token)
+def _selected_subscription(client_email: str) -> tuple[dict, dict, dict, str]:
     config, entries, settings = panel_data()
     matches = [item for item in entries if item["email"] == client_email]
     if len(matches) != 1:
@@ -270,13 +301,48 @@ def generate(
     client = matches[0]
     if not client["enabled"] or not client["sub_id"]:
         raise HTTPException(400, "Клиент отключён или не имеет subId")
-    if not TEMPLATE_PATH.is_file():
-        raise HTTPException(500, "Файл YAML-шаблона не найден")
     try:
         subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
-        template = TEMPLATE_PATH.read_text(encoding="utf-8")
+    except PanelError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return config, client, settings, subscription
+
+
+@app.post("/subscription-url")
+def subscription_url(
+    client_email: str = Form(...),
+    csrf_token: str = Form(...),
+    _: str = Depends(require_admin),
+):
+    verify_csrf(csrf_token)
+    _, _, _, subscription = _selected_subscription(client_email)
+    return JSONResponse(
+        {"url": subscription},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/generate")
+def generate(
+    client_email: str = Form(...),
+    interval: int = Form(3600),
+    template_name: str = Form(""),
+    csrf_token: str = Form(...),
+    _: str = Depends(require_admin),
+):
+    verify_csrf(csrf_token)
+    _, _, _, subscription = _selected_subscription(client_email)
+    template_catalog = _template_catalog()
+    selected_name = template_name or TEMPLATE_PATH.name
+    template_path = template_catalog.get(selected_name)
+    if template_path is None:
+        raise HTTPException(400, "Выбран неизвестный YAML-шаблон")
+    if not template_path.is_file():
+        raise HTTPException(500, "Файл YAML-шаблона не найден")
+    try:
+        template = template_path.read_text(encoding="utf-8")
         output = render_template(template, subscription, interval)
-    except (PanelError, GenerationError, OSError) as exc:
+    except (GenerationError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
     name = provider_name(subscription)

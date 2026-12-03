@@ -66,22 +66,50 @@ input, select {
   border: 1px solid var(--color-control-border);
   border-radius: var(--radius);
 }
-button {
+button, .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 42px;
   margin-top: var(--space-2);
   padding: 8px 16px;
   color: var(--color-primary-text);
   background: var(--color-primary);
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius);
+  font: inherit;
+  line-height: 1.2;
+  text-decoration: none;
   cursor: pointer;
 }
-button:hover { filter: brightness(.95); }
-.button-secondary { color: var(--color-text); background: transparent; border: 1px solid var(--color-control-border); }
-.header-action { display: flex; align-items: center; gap: var(--space-2); }
+button:hover, .button:hover { filter: brightness(.95); }
+button:disabled { opacity: .65; cursor: wait; }
+.button-secondary {
+  color: var(--color-text);
+  background: transparent;
+  border-color: var(--color-control-border);
+}
+.header-action, .form-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
 .header-action form { margin: 0; }
-.header-action button { margin: 0; }
-a { color: var(--color-primary); }
+.header-action button, .header-action .button { margin: 0; }
+.form-actions button { margin-top: var(--space-2); }
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+a:not(.button) { color: var(--color-primary); }
 .alert { padding: var(--space-2); border-radius: var(--radius); }
 .alert-error { color: var(--color-error-text); background: var(--color-error-bg); }
 .help-text { font-size: .9rem; }
@@ -89,4 +117,7 @@ a { color: var(--color-primary); }
   body { padding: var(--space-2) 0; }
   .page-shell { border-left: 0; border-right: 0; border-radius: 0; padding: var(--space-2); }
   .page-header { align-items: flex-start; }
+  .header-action { justify-content: flex-end; }
+  .form-actions { align-items: stretch; }
+  .form-actions button { flex: 1 1 100%; }
 }
