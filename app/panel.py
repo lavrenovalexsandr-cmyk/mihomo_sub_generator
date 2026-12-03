@@ -108,7 +108,11 @@ class ThreeXUI:
                 raise PanelError("3x-ui standard subscription path is not configured")
             base = f"{scheme}://{authority}/{path.strip('/')}"
 
-        parsed = urlsplit(base)
+        try:
+            parsed = urlsplit(base)
+            _ = parsed.port
+        except ValueError as exc:
+            raise PanelError("3x-ui returned an invalid standard subscription URL") from exc
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise PanelError("3x-ui returned an invalid standard subscription URL")
         path = parsed.path.rstrip("/") + "/" + quote(sub_id, safe="")
@@ -183,7 +187,11 @@ class ThreeXUI:
                 raise PanelError("3x-ui has no Clash/Mihomo subscription path configured")
             base = f"{scheme}://{authority}/{path.strip('/')}"
 
-        parsed = urlsplit(base)
+        try:
+            parsed = urlsplit(base)
+            _ = parsed.port
+        except ValueError as exc:
+            raise PanelError("3x-ui returned an invalid Clash/Mihomo subscription URL") from exc
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise PanelError("3x-ui returned an invalid Clash/Mihomo subscription URL")
         path = parsed.path.rstrip("/") + "/" + quote(sub_id, safe="")
