@@ -227,7 +227,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     if not nginx_was_installed:
         answer = input("Nginx is not installed. Install the Ubuntu/Debian nginx package? [y/N]: ").strip().lower()
         if answer not in {"y", "yes"}:
-            raise RuntimeError("Nginx installation was declined; application remains local-only")
+            raise RuntimeError("Nginx installation was declined; aborting the initial installation")
         _run([APT_GET, "update"], timeout=900)
         _run([APT_GET, "install", "-y", "nginx"], timeout=900)
 
