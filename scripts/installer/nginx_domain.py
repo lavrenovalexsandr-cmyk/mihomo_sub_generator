@@ -64,7 +64,6 @@ def render_http_config(domain: str, *, ipv6: bool = False) -> str:
 server {{
     listen 80;
 {ipv6_listen}    server_name {domain};
-    server_name {domain};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -90,7 +89,6 @@ def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = Fa
 server {{
     listen 80;
 {http_ipv6_listen}    server_name {domain};
-    server_name {domain};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
