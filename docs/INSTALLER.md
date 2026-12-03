@@ -40,7 +40,7 @@ The default invocation is a read-only plan. To perform the initial deployment, r
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public IPv4 address. Domain mode is not enabled yet and is rejected before system changes. The password is never accepted as a command-line argument.
+The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public access target: public IPv4 address or DNS domain. Domain names are normalized to ASCII IDNA form and must resolve in DNS before deployment continues. The password is never accepted as a command-line argument.
 
 The core stage:
 - refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
@@ -56,13 +56,13 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-For IP access, the core stage now invokes the conservative IPv4 HTTPS setup in `scripts/installer/nginx_ip.py` after the local health check. Domain-mode Nginx/TLS integration is not implemented yet. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain a Let's Encrypt certificate, verify the certificate and proxied login endpoint, and install a daily renewal timer. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
 ## Public access
 
-The current installer accepts a public IPv4 address for the administrative UI; DNS-domain access is not implemented and is rejected before system changes. The UI host and the 3x-ui standard subscription host are separate integration targets: the future subscription integration must derive the latter from the effective `subURI` (or its fallback) rather than assuming it matches the UI host. The current IP mode uses:
+The installer accepts either a public IPv4 address or a DNS domain for the administrative UI. The UI host and the 3x-ui standard subscription host are separate integration targets: the subscription integration must derive the latter from the effective `subURI` (or its fallback) rather than assuming it matches the UI host. Both modes use:
 
 - Nginx as the public reverse proxy.
 - HTTPS on public TCP port 443.
@@ -93,7 +93,7 @@ The current implementation is deliberately limited to a demonstrably fresh Nginx
 - A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
 - The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-This is a first clean-host implementation, not yet a general-purpose Nginx integration for VPS hosts with existing sites. The current installer accepts IP mode only; domain mode is explicitly rejected before system changes. Do not run this IP-mode installer on a host with custom Nginx sites or existing TLS listeners.
+IP mode remains limited to a demonstrably fresh Nginx topology. Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
 
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
@@ -108,7 +108,7 @@ The interactive installer must ask for:
 
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
-3. Public global IPv4 address (domain mode is not implemented yet).
+3. Public global IPv4 address or a fully qualified DNS domain name.
 5. Confirmation before any potentially disruptive Nginx default-server certificate change.
 6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
@@ -142,17 +142,19 @@ Nginx is an existing shared service. The installer must:
 12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
 13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
-For the current IP-only implementation, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. General Nginx insertion for existing virtual hosts remains future work.
+For IP mode, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
 
 ## HTTPS and certificate lifecycle
 
 ### Domain mode
 
-- Validate the domain syntax and resolve its DNS to the VPS public address.
-- Check inbound reachability prerequisites for ACME validation.
-- Obtain a publicly trusted certificate using an ACME client supported on the host.
-- Configure Nginx to use it.
-- Enable automatic renewal and a deploy hook that validates Nginx configuration and reloads Nginx only on success.
+- Normalize and validate the fully qualified domain name (including IDN-to-ASCII conversion) and require it to resolve in DNS.
+- Add an isolated HTTP vhost for that exact hostname to serve ACME HTTP-01 challenges; unrelated Nginx vhosts remain untouched.
+- Refuse to proceed if an exact hostname, `.domain` alias, or matching wildcard hostname is already configured in Nginx.
+- Obtain a publicly trusted Let's Encrypt certificate using Certbot webroot validation and verify that the certificate contains the requested DNS SAN.
+- Configure a dedicated HTTPS vhost for the domain, proxy the random UI path to the loopback app, and redirect HTTP to HTTPS.
+- Verify the login endpoint locally through the domain's TLS SNI and enable a daily renewal timer with a deploy hook that validates Nginx configuration before reload.
+- DNS resolution is checked before deployment; the ACME HTTP-01 request verifies that public DNS and inbound TCP 80 actually reach this VPS. The installer does not change firewall rules. Remove or correctly configure stale AAAA records if IPv6 does not reach this VPS.
 
 ### IP mode
 
