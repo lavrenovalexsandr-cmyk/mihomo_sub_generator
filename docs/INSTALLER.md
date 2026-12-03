@@ -26,7 +26,7 @@ Production deployment is a separate, explicitly approved action. Development and
 
 ### Public access
 
-The installer asks whether access will use a DNS domain or an IP address. Both modes use:
+The installer asks whether the administrative UI will use a DNS domain or an IP address. The UI host and the 3x-ui standard subscription host are not assumed to be the same: the installer derives the latter from the effective `subURI` (or its fallback) and may need to integrate two separate existing Nginx server blocks. Both access modes use:
 
 - Nginx as the public reverse proxy.
 - HTTPS on public TCP port 443.
