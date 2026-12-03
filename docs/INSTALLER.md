@@ -83,7 +83,8 @@ An IP literal cannot be used as a TLS SNI name. A client connecting to `https://
 The current implementation is deliberately limited to a demonstrably fresh Nginx topology:
 - IP mode currently accepts public global IPv4 addresses only.
 - If Nginx is absent, the installer asks before installing the distro `nginx` package.
-- It inspects `nginx -T` and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the only enabled site is the stock distro default symlink (which it disables).
+- It inspects `nginx -T` and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the only enabled site is the stock distro default symlink.
+- Before disabling that stock default site, it asks for confirmation. On a later failure it removes its managed config and restores the original symlink. An Nginx package installed during a failed attempt is not automatically removed.
 - If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
 - It serves HTTP-01 challenges from `/var/lib/letsencrypt`, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
 - The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
