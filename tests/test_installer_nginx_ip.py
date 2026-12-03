@@ -155,3 +155,22 @@ def test_deploy_hook_is_a_valid_multiline_shell_script():
     assert hook.startswith("#!/bin/sh\n")
     assert "set -eu\n" in hook
     assert hook.endswith("/usr/bin/systemctl reload nginx\n")
+
+def test_topology_check_refuses_additional_http_only_server_blocks(tmp_path):
+    conf_dir = tmp_path / "conf.d"
+    sites = tmp_path / "sites-enabled"
+    conf_dir.mkdir()
+    sites.mkdir()
+    dump = (
+        f"include {conf_dir}/*.conf;\\n"
+        "server { listen 8080; server_name internal.example; }\\n"
+    )
+    with pytest.raises(RuntimeError, match="Unexpected Nginx server blocks"):
+        _check_fresh_nginx_topology(
+            dump,
+            conf_dir=conf_dir,
+            sites_enabled=sites,
+            default_link=sites / "default",
+            default_target=tmp_path / "default",
+            managed_conf=conf_dir / "managed.conf",
+        )
