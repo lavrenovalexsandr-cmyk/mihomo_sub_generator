@@ -19,7 +19,33 @@ from .generator import GenerationError, provider_name, render_template
 from .panel import PanelError, ThreeXUI
 from .storage import get_panel, save_panel
 
-app = FastAPI(title="Mihomo Subscription Generator")
+def _configured_base_path() -> str:
+    value = os.getenv("APP_BASE_PATH", "").strip()
+    if not value or value == "/":
+        return ""
+    if (
+        not value.startswith("/")
+        or value.endswith("/")
+        or "//" in value
+        or "?" in value
+        or "#" in value
+        or ".." in value.split("/")
+        or any(char in value for char in ("\\x00", "\\r", "\\n", "\\\\"))
+    ):
+        raise RuntimeError("APP_BASE_PATH is invalid")
+    return value
+
+
+APP_BASE_PATH = _configured_base_path()
+
+
+def _app_path(path: str) -> str:
+    if not path.startswith("/"):
+        raise ValueError("Application path must be absolute")
+    return f"{APP_BASE_PATH}{path}" if APP_BASE_PATH else path
+
+
+app = FastAPI(title="Mihomo Subscription Generator", root_path=APP_BASE_PATH)
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
 TEMPLATE_DIR = APP_DIR.parent / "templates"
@@ -112,22 +138,25 @@ def require_admin(request: Request) -> str:
         raise HTTPException(
             status_code=303,
             detail="Authentication required",
-            headers={"Location": "/login"},
+            headers={"Location": _app_path("/login")},
         )
     return authenticated
 
 
 def _safe_next(value: str | None) -> str:
-    if value and value.startswith("/") and not value.startswith("//") and not urlsplit(value).netloc:
-        return value
-    return "/"
+    fallback = _app_path("/")
+    if not value or not value.startswith("/") or value.startswith("//") or urlsplit(value).netloc:
+        return fallback
+    if APP_BASE_PATH and value not in {APP_BASE_PATH, APP_BASE_PATH + "/"} and not value.startswith(APP_BASE_PATH + "/"):
+        return fallback
+    return value
 
 
 def _render(request: Request, name: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name=name,
-        context={"request": request, **context},
+        context={"request": request, "base_path": APP_BASE_PATH, **context},
     )
 
 
@@ -146,12 +175,12 @@ def panel_data():
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, next: str = "/"):
+def login_page(request: Request, next: str | None = None):
     username, password = _admin_credentials()
     if not username or not password:
         raise HTTPException(status_code=503, detail="Admin credentials are not configured")
     if _session_username(request.cookies.get(SESSION_COOKIE)):
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(_app_path("/"), status_code=303)
     return _render(request, "login.html", csrf_token=make_csrf_token(), next_url=_safe_next(next), error=None)
 
 
@@ -190,7 +219,7 @@ def login(
         httponly=True,
         secure=os.getenv("APP_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes"},
         samesite="lax",
-        path="/",
+        path=(_app_path("/") if APP_BASE_PATH else "/"),
     )
     return response
 
@@ -198,14 +227,14 @@ def login(
 @app.post("/logout")
 def logout(_: str = Depends(require_admin), csrf_token: str = Form(...)):
     verify_csrf(csrf_token)
-    response = RedirectResponse("/login", status_code=303)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response = RedirectResponse(_app_path("/login"), status_code=303)
+    response.delete_cookie(SESSION_COOKIE, path=(_app_path("/") if APP_BASE_PATH else "/"))
     return response
 
 
 @app.get("/")
 def home(_: str = Depends(require_admin)):
-    return RedirectResponse("/clients", status_code=303)
+    return RedirectResponse(_app_path("/clients"), status_code=303)
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -244,7 +273,7 @@ def settings(
         "api_path": api_path,
         "api_token": token,
     })
-    return RedirectResponse("/settings?message=Настройки%20сохранены", status_code=303)
+    return RedirectResponse(_app_path("/settings") + "?message=Настройки%20сохранены", status_code=303)
 
 
 def _template_catalog() -> dict[str, Path]:
