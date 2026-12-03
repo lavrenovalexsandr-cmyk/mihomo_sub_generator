@@ -100,14 +100,15 @@ def panel_data():
 @app.get("/", response_class=HTMLResponse)
 def home(_: str = Depends(require_admin)):
     config = get_panel()
+    has_config = config is not None
     configured = bool(config and config.get("api_token"))
     body = f"""
 <p>Генератор заменяет только три разрешённых маркера. Остальной текст шаблона не меняется.</p>
 <h2>Подключение к 3x-ui</h2>
 <form method="post" action="/settings">
 {csrf_field()}
-<label>Базовый URL панели</label><input name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{html.escape(config['base_url']) if configured else ''}">
-<label>API path</label><input name="api_path" required value="{html.escape(config['api_path']) if configured else '/panel/api'}">
+<label>Базовый URL панели</label><input name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{html.escape(config['base_url']) if has_config else ''}">
+<label>API path</label><input name="api_path" required value="{html.escape(config['api_path']) if has_config else '/panel/api'}">
 <label>API Token 3x-ui</label><input name="api_token" type="password" autocomplete="new-password" placeholder="Введите API Token">
 <small>Токен хранится в зашифрованном виде. Если он уже сохранён, оставьте поле пустым.</small>
 <button type="submit">Сохранить настройки</button></form>
