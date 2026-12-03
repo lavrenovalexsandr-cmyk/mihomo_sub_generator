@@ -33,7 +33,7 @@ def provider_name(subscription_url: str) -> str:
 def render_template(template: str, subscription_url: str, interval: int) -> str:
     if not isinstance(interval, int) or isinstance(interval, bool) or not 60 <= interval <= 604800:
         raise GenerationError("Update interval must be between 60 and 604800 seconds")
-    if not subscription_url or any(ch in subscription_url for ch in '\\r\\n"\\\\'):
+    if not subscription_url or any(ch in subscription_url for ch in (chr(10), chr(13), '"', chr(92))):
         raise GenerationError("Subscription URL is empty or contains invalid characters")
 
     for marker in MARKERS:
