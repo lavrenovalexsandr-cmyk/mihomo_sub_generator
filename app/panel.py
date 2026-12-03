@@ -14,28 +14,20 @@ class ThreeXUI:
     def __init__(self, config: dict, timeout: float = 15.0):
         self.base_url = config["base_url"].rstrip("/") + "/"
         self.api_path = "/" + config["api_path"].strip("/") + "/"
-        self.username = config["username"]
-        self.password = config["password"]
-        self.client = httpx.Client(timeout=timeout, follow_redirects=True)
+        api_token = str(config.get("api_token") or "").strip()
+        if not api_token:
+            raise PanelError("3x-ui API token is not configured")
+        self.client = httpx.Client(
+            timeout=timeout,
+            follow_redirects=True,
+            headers={"Authorization": f"Bearer {api_token}"},
+        )
 
     def close(self):
         self.client.close()
 
     def _api_url(self, endpoint: str) -> str:
         return self.base_url + self.api_path.lstrip("/") + endpoint.lstrip("/")
-
-    def login(self):
-        try:
-            response = self.client.post(
-                self.base_url + "login",
-                data={"username": self.username, "password": self.password},
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise PanelError("Could not authenticate with the 3x-ui panel") from exc
-        if isinstance(payload, dict) and payload.get("success") is False:
-            raise PanelError("3x-ui rejected the login credentials")
 
     def _get(self, endpoint: str):
         try:
@@ -61,7 +53,6 @@ class ThreeXUI:
         return payload.get("obj") if isinstance(payload, dict) and "obj" in payload else payload
 
     def load_data(self) -> tuple[list[dict], dict]:
-        self.login()
         raw_clients = self._get("clients/list")
         if isinstance(raw_clients, dict) and isinstance(raw_clients.get("clients"), list):
             raw_clients = raw_clients["clients"]
