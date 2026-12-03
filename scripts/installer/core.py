@@ -170,13 +170,14 @@ def _ask_access_target() -> tuple[str, str]:
 
         if mode in {"2", "domain", "dns"}:
             host = input("Public domain name (example: panel.example.com): ").strip()
+            try:
+                host = validate_domain(host)
+            except ValueError as exc:
+                print(f"Invalid domain: {exc}")
+                continue
             result = check_target(host, None)
             if result and result.ok:
-                try:
-                    return "domain", validate_domain(host)
-                except ValueError as exc:
-                    print(f"Invalid domain: {exc}")
-                    continue
+                return "domain", host
             print(f"Invalid domain: {result.detail if result else 'not provided'}")
             continue
 
@@ -229,6 +230,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     """Perform a first install. Existing product paths are never overwritten."""
     if access_mode not in {"ip", "domain"}:
         raise RuntimeError("Access mode must be ip or domain")
+    if access_mode == "domain":
+        access_host = validate_domain(access_host)
     username = validate_admin_username(username)
     password = validate_admin_password(password)
     _preflight_for_apply()
