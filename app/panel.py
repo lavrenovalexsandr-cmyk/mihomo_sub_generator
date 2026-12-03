@@ -96,10 +96,7 @@ class ThreeXUI:
         standard_prefix = "/" + standard_path.strip("/") + "/"
         configured_clash_path = "/" + clash_path.strip("/")
         provider_path_without_trailing_slash = parsed.path.rstrip("/")
-        if not (
-            provider_path_without_trailing_slash == configured_clash_path
-            or provider_path_without_trailing_slash.endswith(configured_clash_path)
-        ):
+        if configured_clash_path == "/" or configured_clash_path + "/" not in provider_path_without_trailing_slash + "/":
             raise PanelError("Personal URL does not use the configured Clash/Mihomo path")
         provider_path = provider_path_without_trailing_slash + "/"
         same_host = parsed.hostname is not None and parsed.hostname.lower() == panel_host
