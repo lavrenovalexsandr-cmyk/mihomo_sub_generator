@@ -92,8 +92,8 @@ def settings(
     parsed = urlsplit(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise HTTPException(400, "Некорректный URL панели")
-    if not api_path.startswith("/") or "://" in api_path:
-        raise HTTPException(400, "API path должен начинаться с /")
+    if not api_path.startswith("/") or "://" in api_path or ".." in api_path:
+        raise HTTPException(400, "Некорректный API path")
     save_panel({
         "base_url": base_url.rstrip("/") + "/",
         "api_path": api_path,
@@ -106,12 +106,12 @@ def settings(
 @app.get("/clients", response_class=HTMLResponse)
 def clients(_: str = Depends(require_admin)):
     _, entries, settings = panel_data()
-    eligible = [(i, item) for i, item in enumerate(entries) if item["enabled"] and item["sub_id"]]
+    eligible = [item for item in entries if item["enabled"] and item["sub_id"]]
     if not eligible:
         return page('<p>Не найдено включённых клиентов с subId.</p><p><a href="/">Назад</a></p>')
     options = "".join(
-        f'<option value="{index}">{html.escape(item["email"])}</option>'
-        for index, item in eligible
+        f'<option value="{html.escape(item["email"], quote=True)}">{html.escape(item["email"])}</option>'
+        for item in eligible
     )
     path = html.escape(str(settings.get("subClashPath") or "не задан"))
     clash_enabled = str(settings.get("subClashEnable")).lower() in {"true", "1"}
@@ -120,7 +120,7 @@ def clients(_: str = Depends(require_admin)):
 <p>Получено клиентов: {len(entries)}. Доступных для генерации: {len(eligible)}.</p>
 <p>Clash/Mihomo-подписка в панели: <b>{state}</b>; путь: <code>{path}</code>.</p>
 <form method="post" action="/generate">
-<label>Клиент</label><select name="client_index" required>{options}</select>
+<label>Клиент</label><select name="client_email" required>{options}</select>
 <label>Интервал обновления подписки (секунды)</label><input name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
 <button type="submit">Сгенерировать и скачать YAML</button></form>
 <p><a href="/">Назад к настройкам</a></p>
@@ -130,13 +130,14 @@ def clients(_: str = Depends(require_admin)):
 
 @app.post("/generate")
 def generate(
-    client_index: int = Form(...), interval: int = Form(3600),
+    client_email: str = Form(...), interval: int = Form(3600),
     _: str = Depends(require_admin),
 ):
     config, entries, settings = panel_data()
-    if client_index < 0 or client_index >= len(entries):
-        raise HTTPException(400, "Некорректный выбор клиента")
-    client = entries[client_index]
+    matches = [item for item in entries if item["email"] == client_email]
+    if len(matches) != 1:
+        raise HTTPException(400, "Клиент не найден или email не уникален; обновите список клиентов")
+    client = matches[0]
     if not client["enabled"] or not client["sub_id"]:
         raise HTTPException(400, "Клиент отключён или не имеет subId")
     if not TEMPLATE_PATH.is_file():
