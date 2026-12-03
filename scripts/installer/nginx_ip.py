@@ -308,9 +308,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         if nginx_was_active:
             _run([SYSTEMCTL, "reload", "nginx"])
         else:
-            _run([SYSTEMCTL, "enable", "--now", "nginx"])
             nginx_started_by_installer = True
             nginx_enabled_by_installer = not nginx_was_enabled
+            _run([SYSTEMCTL, "enable", "--now", "nginx"])
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
         certbot_args = [
