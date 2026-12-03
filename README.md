@@ -1,101 +1,99 @@
 # Mihomo Subscription Generator
 
-A lightweight self-hosted service that generates personalized Mihomo (Clash) YAML configurations using read-only data from one or more 3x-ui panels and YAML templates stored on the VPS.
+Self-hosted web application for generating personalized Mihomo YAML files from a fixed user template and read-only data from a 3x-ui panel.
 
-The service complements 3x-ui. It does not replace the panel's subscription system or manage panel clients.
+## Core principle
 
-## Project goals
+The YAML template is the source of truth. The generator does not parse, rebuild, normalize, optimize, merge, or otherwise restructure YAML. It replaces only an explicit whitelist of markers; all other template content must remain byte-for-byte unchanged.
 
-1. Connect to a 3x-ui panel through its API.
-2. Download YAML templates from user-supplied URLs and store them on the VPS.
-3. Generate a personalized Mihomo YAML by combining:
-   - the selected stored template (rules, groups, DNS, TUN, sniffer and other user-defined settings);
-   - connection parameters belonging to the selected client, read from the connected 3x-ui panel.
-4. Let the administrator generate, download, and share the resulting configuration.
-5. Keep the implementation focused and small; avoid the user/client provisioning and management features of larger subscription platforms.
+Template: `templates/by_Lavrenov.yaml`.
 
-## Planned UI and workflow
+### Allowed markers
 
-### Settings
+| Marker | Value source |
+| --- | --- |
+| `__CLIENT_SUBSCRIPTION_URL__` | Selected client's personal Clash/Mihomo subscription URL, assembled from 3x-ui subscription settings and `subId` |
+| `__SUBSCRIPTION_UPDATE_INTERVAL__` | User-selected value in the web interface |
+| `__DERIVED_PROVIDER_NAME__` | Deterministic value derived from the full subscription URL |
 
-- **Panel connections** — add and configure 3x-ui API connections, following the general usability of the 3x-ui Nodes configuration experience. Store credentials securely.
-- **Templates** — add a template by URL, download it to the VPS, retain it as an available template, and allow choosing among previously downloaded templates.
+The provider name uses the lowercase hostname with dots replaced by hyphens, plus a short stable hash of the full URL. Same URL -> same name; different URLs on the same host -> different names.
 
-### Generate a subscription
+Unknown or unresolved markers cause generation to fail.
 
-1. Select a previously downloaded template.
-2. Select a user/client from a connected 3x-ui panel.
-3. Click **Generate**.
-4. Download the generated YAML.
-5. Copy a stable personal subscription URL.
+## MVP workflow
 
-The generated configuration must contain only the selected user's eligible connection(s), not other users' proxies.
+1. Configure the 3x-ui panel URL, API path, and API token.
+2. Send the token in the `Authorization: Bearer <token>` header and read clients and subscription settings.
+3. Select an enabled client with a `subId`.
+4. Set the update interval in seconds.
+5. Replace exactly the three allowed markers in the fixed template.
+6. Save the generated YAML under the private `data/generated/` directory and download it in the browser.
 
-## 3x-ui integration: read-only
+The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` endpoint is used only to read settings; the panel exposes that read operation as POST.
 
-3x-ui remains the source of truth for clients and connection settings.
+## Technology
 
-- Read the panel data required to identify clients and build Mihomo proxy entries.
-- Do not create, edit, enable/disable, suspend, or delete panel clients.
-- Do not change inbounds or panel settings.
-- Do not call 3x-ui mutation endpoints.
-- Handle multiple inbounds and client identities carefully; do not assume that email alone uniquely identifies a client.
-- Never expose UUIDs, API credentials, private keys, or other secrets in public subscription URLs or logs.
+- Python + FastAPI
+- Server-rendered HTML; no separate frontend framework
+- SQLite for application settings
+- HTTPX for 3x-ui requests
+- Fernet encryption for the stored 3x-ui API token
 
-## Template handling
+## Security
 
-- Templates are downloaded from explicitly configured URLs and stored locally on the VPS.
-- The administrator can select any previously downloaded template when generating a configuration.
-- Preserve the template's user-authored rules, rule providers, proxy groups, DNS, TUN, sniffer, and other settings unless a specific field must be populated or adjusted for valid generated output.
-- Generated proxy entries must be personalized to the selected panel client.
-- Do not silently fall back to an empty configuration, DIRECT, or another user's proxies if panel data or generation fails.
+- Protect the administrative interface with HTTP Basic authentication and per-form CSRF tokens.
+- Encrypt the stored 3x-ui API token using `APP_ENCRYPTION_KEY`.
+- `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD` protect the web interface only; they are not 3x-ui credentials.
+- Keep the database and generated files outside the public/static directory, with restrictive permissions.
+- Never log credentials, subscription IDs, full subscription URLs, or generated YAML contents.
+- Use HTTPS at the public reverse-proxy boundary when deployed.
+- Do not publish partial output if a marker is missing or unknown.
 
-## Subscription delivery and compatibility
+## Explicitly out of scope
 
-Existing 3x-ui subscription behavior must remain intact:
+- Creating or modifying proxy entries.
+- Parsing client protocol settings or constructing Mihomo proxies.
+- Parsing or restructuring YAML.
+- Editing routing, DNS, TUN, Sniffer, proxy groups, rule-providers, rules, or their order.
+- Public personal subscription URLs or automatic subscription refresh.
+- Nginx/Caddy integration and production deployment.
+- Multiple-template management or downloading templates from arbitrary URLs.
+- Any 3x-ui mutation operation.
 
-- Standard subscription URL continues to serve the normal 3x-ui response for ordinary clients.
-- Existing explicit JSON and Clash/Mihomo URLs continue to work.
-- 3x-ui's **Auto-detect Clash/Mihomo clients** behavior is to be preserved: recognized Clash/Mihomo clients requesting the standard subscription URL should receive the generated personalized Mihomo YAML; browsers and other clients should continue receiving the formats they currently receive.
-- Integrate the generator with the existing subscription endpoint using a reverse proxy (Nginx or Caddy), routing only the appropriate requests to the generator. The exact routing mechanism must be designed and tested before deployment.
-- The generator's personal URL must be opaque and unguessable. Do not put panel UUIDs, emails, or API credentials in the URL.
-- Do not break or replace existing subscription paths.
+## Local development
 
-## Scope exclusions
+Python 3.11 or newer is recommended.
 
-The project is not intended to become a replacement for 3x-ui or a full user-management platform.
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+cp .env.example .env
+```
 
-Out of scope:
-- creating or deleting clients;
-- changing UUIDs, passwords, flows, or inbound settings;
-- provisioning, suspension, traffic/device limits, or billing;
-- managing 3x-ui users from this service;
-- a complex administration panel or unrelated proxy-management features.
+Generate an encryption key and put it in `.env`:
 
-## Security and reliability requirements
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-- Protect panel API credentials and stored personal subscription tokens.
-- Use HTTPS at the public reverse-proxy boundary.
-- Restrict administrative settings and generation actions to authorized administrators.
-- Apply request timeouts and validate downloaded templates.
-- Do not log credentials, UUIDs, private keys, or full generated subscription contents.
-- On panel/API or rendering errors, return a clear error and never publish a partial or unsafe YAML.
-- Keep generated subscriptions isolated per client.
-- Test supported 3x-ui response formats and VLESS/Reality/transport variants using fixtures before connecting to production.
+Set unique values for `APP_ADMIN_PASSWORD`, `APP_CSRF_SECRET`, and `APP_ENCRYPTION_KEY` in `.env`, then load the environment and start:
 
-## Architecture direction
+```bash
+set -a
+. ./.env
+set +a
+uvicorn app.main:app --reload
+```
 
-Initial logical components:
+Open `http://127.0.0.1:8000`. The admin interface uses HTTP Basic authentication.
 
-1. **Panel adapter** — read-only 3x-ui API client and response decoder.
-2. **Template manager** — downloads, validates, stores, and lists templates.
-3. **Client resolver** — maps a selected panel client to the exact inbound/client connection records.
-4. **Mihomo renderer** — converts supported 3x-ui connection settings into Mihomo proxy entries and merges them into the selected YAML template.
-5. **Subscription handler** — serves a generated YAML using an opaque personal URL.
-6. **Admin UI** — manages panel connections and templates, and provides the generation workflow.
+Run tests with `pytest -q`.
 
-Implementation language, framework, storage format, and deployment packaging are intentionally not fixed yet.
+Back up the encryption key securely. If it is lost, the stored 3x-ui API token cannot be decrypted.
 
-## Deployment principle
+## Deployment
 
-Develop and test locally or in an isolated environment first. Do not install, modify, or route production VPS traffic to the generator until the behavior, security, and compatibility tests pass and deployment is explicitly approved.
+Develop and test locally or in an isolated environment first. Do not install on the production VPS, change its reverse proxy, or route production traffic until local tests pass and deployment is explicitly approved.
+
+Current development branch: `feature/web-mvp`.
