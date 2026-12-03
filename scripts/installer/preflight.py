@@ -89,8 +89,20 @@ def check_target(domain: str | None, ip: str | None, resolver: Callable = socket
         except OSError:
             return Check("Access target DNS", False, "domain does not currently resolve")
         addresses = sorted({item[4][0] for item in answers})
-        return Check("Access target DNS", bool(addresses),
-                     f"resolves to {', '.join(addresses)}" if addresses else "no address records found")
+        public_addresses = []
+        for address in addresses:
+            try:
+                parsed = ipaddress.ip_address(address)
+            except ValueError:
+                continue
+            if parsed.is_global:
+                public_addresses.append(str(parsed))
+        return Check(
+            "Access target DNS",
+            bool(public_addresses),
+            f"resolves to public address(es): {', '.join(public_addresses)}"
+            if public_addresses else "domain has no public A/AAAA address records",
+        )
     return None
 
 
