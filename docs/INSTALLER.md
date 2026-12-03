@@ -54,7 +54,7 @@ Consequently, IP mode is conditional:
 Do not claim that IP mode is universally possible on every shared-IP Nginx host. The installer is universal in its detection and safe-failure behavior, not by forcing incompatible configurations.
 
 References:
-- Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/ six-day-and-ip-address-certificates
+- Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/shorter-certs-and-ip-address-certificates
 - Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
 - Certbot release notes: https://github.com/certbot/certbot/releases
 - Nginx HTTPS and default certificate selection: https://nginx.org/en/docs/http/configuring_https_servers.html
