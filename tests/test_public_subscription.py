@@ -95,7 +95,7 @@ def test_internal_mihomo_endpoint_does_not_require_admin_login(monkeypatch, tmp_
     monkeypatch.setenv("APP_INTERNAL_SUBSCRIPTION_SECRET", INTERNAL_SECRET)
     monkeypatch.setattr(main, "TEMPLATE_PATH", template_file(tmp_path))
     monkeypatch.setattr(main, "panel_data", lambda: (
-        {}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}],
+        {"base_url": "https://panel.example.net/"}, [{"email": "selected", "sub_id": "sub-1", "enabled": True}],
         {"subClashEnable": True, "subClashPath": "/clash/", "subPath": "/sub/"},
     ))
     monkeypatch.setattr(
