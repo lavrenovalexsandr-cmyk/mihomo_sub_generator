@@ -1,7 +1,7 @@
 """Read-only 3x-ui API adapter. POST is used only for the panel's read-only setting/all endpoint."""
 from __future__ import annotations
 
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
@@ -93,7 +93,7 @@ class ThreeXUI:
 
         custom_uri = str(settings.get("subClashURI") or "").strip()
         if custom_uri:
-            base = custom_uri.rstrip("/")
+            base = custom_uri
         else:
             panel_host = urlsplit(config["base_url"]).hostname
             host = str(settings.get("subDomain") or panel_host or "").strip()
@@ -102,14 +102,16 @@ class ThreeXUI:
             port = int(settings.get("subPort") or 2096)
             tls = bool(settings.get("subCertFile")) and bool(settings.get("subKeyFile"))
             scheme = "https" if tls else "http"
-            host_part = host if ":" in host and host.startswith("[") else host
+            host_part = f"[{host}]" if ":" in host and not host.startswith("[") else host
             default_port = 443 if tls else 80
             authority = host_part if port == default_port else f"{host_part}:{port}"
             path = str(settings.get("subClashPath") or "").strip()
             if not path:
                 raise PanelError("3x-ui has no Clash/Mihomo subscription path configured")
             base = f"{scheme}://{authority}/{path.strip('/')}"
+
         parsed = urlsplit(base)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
             raise PanelError("3x-ui returned an invalid Clash/Mihomo subscription URL")
-        return base.rstrip("/") + "/" + quote(sub_id, safe="")
+        path = parsed.path.rstrip("/") + "/" + quote(sub_id, safe="")
+        return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
