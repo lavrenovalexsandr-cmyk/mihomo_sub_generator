@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import base64
 import getpass
+import grp
 import os
 import platform
 import pwd
@@ -127,6 +128,11 @@ def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> 
 
 
 def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
+    # Let unattended-upgrades or another APT process finish instead of failing
+    # immediately on the dpkg frontend lock.
+    if command and command[0] == APT_GET:
+        print("Waiting up to 10 minutes for the APT/dpkg lock if another package operation is running.")
+        command = [command[0], "-o", "DPkg::Lock::Timeout=600", *command[1:]]
     return subprocess.run(command, check=True, text=True, timeout=timeout)
 
 
@@ -156,9 +162,9 @@ def _preflight_for_apply() -> None:
 
 def _ask_access_target() -> tuple[str, str]:
     while True:
-        mode = input("Administrative UI access mode [IP only; domain mode is not implemented]: ").strip()
-        if mode in {"2", "ip"}:
-            host = input("Public IP address: ").strip()
+        mode = input("Administrative UI access mode [IP] (enter IP): ").strip().casefold()
+        if mode in {"ip", "ip only"}:
+            host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
             result = check_target(None, host)
             if result and result.ok:
                 try:
@@ -168,7 +174,7 @@ def _ask_access_target() -> tuple[str, str]:
                     continue
             print(f"Invalid IP: {result.detail if result else 'not provided'}")
         else:
-            print("Choose IP.")
+            print("Invalid choice. Enter IP.")
 
 
 def _ask_credentials() -> tuple[str, str]:
@@ -330,8 +336,21 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             else:
                 path.unlink(missing_ok=True)
         if created_account:
-            subprocess.run(["/usr/sbin/userdel", SERVICE_USER], check=False, text=True, timeout=30)
-            subprocess.run(["/usr/sbin/groupdel", SERVICE_GROUP], check=False, text=True, timeout=30)
+            subprocess.run(
+                ["/usr/sbin/userdel", SERVICE_USER],
+                check=False, text=True, capture_output=True, timeout=30,
+            )
+            # userdel may already remove the private user group. Only try
+            # groupdel if the group still exists, avoiding a misleading error.
+            try:
+                grp.getgrnam(SERVICE_GROUP)
+            except KeyError:
+                pass
+            else:
+                subprocess.run(
+                    ["/usr/sbin/groupdel", SERVICE_GROUP],
+                    check=False, text=True, capture_output=True, timeout=30,
+                )
         raise
 
     print("Installation core deployed successfully.")
@@ -372,7 +391,7 @@ def main() -> int:
     print("This will create the application account, directories, Python venv and systemd service.")
     print("It may install python3-venv. In IP mode it may also install Nginx and configure its default HTTPS server; custom Nginx sites/TLS cause a safe refusal.")
     print("It will not change firewall rules or 3x-ui settings. IP certificate issuance requires inbound TCP 80 and public HTTPS access requires TCP 443.")
-    if input("Continue with initial installation? [y/N]: ").strip().lower() not in {"y", "yes"}:
+    if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
         return 0
     username, password = _ask_credentials()
