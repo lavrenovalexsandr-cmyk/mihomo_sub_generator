@@ -16,7 +16,7 @@ Template: `templates/by_Lavrenov.yaml`.
 | `__SUBSCRIPTION_UPDATE_INTERVAL__` | User-selected value in the web interface |
 | `__DERIVED_PROVIDER_NAME__` | Deterministic value derived from the full subscription URL |
 
-The provider name uses the lowercase hostname with dots replaced by hyphens, plus a short stable hash of the full URL. Same URL -> same name; different URLs on the same host -> different names.
+The provider name uses the lowercase hostname with dots replaced by hyphens, plus a short stable hash of the full personal Clash/Mihomo URL. Same URL -> same name; different URLs on the same host -> different names.
 
 Unknown or unresolved markers cause generation to fail.
 
@@ -28,7 +28,7 @@ Unknown or unresolved markers cause generation to fail.
 4. Select one of the local YAML templates from the `templates/` directory.
 5. Set the update interval in seconds.
 6. Replace exactly the three allowed markers in the selected template.
-7. Download the generated YAML or copy the selected client's personal subscription URL.
+7. Download the generated YAML or copy the selected client's ordinary 3x-ui subscription URL (the standard subscription format).
 
 The app never calls 3x-ui mutation endpoints. The `POST /panel/api/setting/all` endpoint is used only to read settings; the panel exposes that read operation as POST.
 
