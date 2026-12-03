@@ -249,6 +249,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     _check_fresh_nginx_topology(dump)
 
     removed_default = False
+    created_webroot = False
     certbot: Path | None = None
     try:
         for cert_path in (
@@ -263,11 +264,12 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             DEFAULT_LINK.unlink()
             removed_default = True
 
-        if WEBROOT.is_symlink():
-            raise RuntimeError("The ACME webroot path is a symlink; refusing to use it")
-        WEBROOT.mkdir(parents=True, exist_ok=True, mode=0o755)
+        if WEBROOT.exists() or WEBROOT.is_symlink():
+            raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
+        WEBROOT.mkdir(parents=True, exist_ok=False, mode=0o755)
+        created_webroot = True
         challenge = WEBROOT / ".well-known" / "acme-challenge"
-        challenge.mkdir(parents=True, exist_ok=True, mode=0o755)
+        challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
         for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
             if managed_path.exists() or managed_path.is_symlink():
                 raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
@@ -318,6 +320,8 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                 )
         for managed_path in (MANAGED_CONF, DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
             managed_path.unlink(missing_ok=True)
+        if created_webroot:
+            shutil.rmtree(WEBROOT, ignore_errors=True)
         if removed_default and DEFAULT_TARGET.exists():
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
