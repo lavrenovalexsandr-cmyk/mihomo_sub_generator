@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import venv
@@ -47,11 +48,22 @@ def _validate_app(port: int, ui_path: str) -> None:
         raise ValueError("Invalid administrative UI path")
 
 
-def render_http_config(domain: str) -> str:
+def ipv6_available() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
+            listener.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+def render_http_config(domain: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
+    ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
+{ipv6_listen}    server_name {domain};
     server_name {domain};
     access_log off;
 
@@ -68,13 +80,16 @@ server {{
 """
 
 
-def render_https_config(domain: str, port: int, ui_path: str) -> str:
+def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
     cert_dir = str(LE_CONFIG_DIR / "live" / domain)
+    http_ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
+    https_ipv6_listen = "    listen [::]:443 ssl;\\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
+{http_ipv6_listen}    server_name {domain};
     server_name {domain};
     access_log off;
 
@@ -91,7 +106,7 @@ server {{
 
 server {{
     listen 443 ssl;
-    server_name {domain};
+{https_ipv6_listen}    server_name {domain};
     access_log off;
 
     ssl_certificate {cert_dir}/fullchain.pem;
@@ -261,7 +276,8 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
         created_dirs.append(challenge.parent)
 
-        _write_atomic(MANAGED_CONF, render_http_config(domain))
+        ipv6 = ipv6_available()
+        _write_atomic(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
         created_files.append(MANAGED_CONF)
         _run([NGINX, "-t"])
         if nginx_was_active:
@@ -292,7 +308,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         if f"DNS:{domain}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
 
-        _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path))
+        _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         _run([
