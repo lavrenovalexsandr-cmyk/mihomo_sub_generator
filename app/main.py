@@ -105,6 +105,7 @@ def home(_: str = Depends(require_admin)):
 <p>Генератор заменяет только три разрешённых маркера. Остальной текст шаблона не меняется.</p>
 <h2>Подключение к 3x-ui</h2>
 <form method="post" action="/settings">
+{csrf_field()}
 <label>Базовый URL панели</label><input name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{html.escape(config['base_url']) if configured else ''}">
 <label>API path</label><input name="api_path" required value="{html.escape(config['api_path']) if configured else '/panel/api'}">
 <label>Логин</label><input name="username" required value="{html.escape(config['username']) if configured else ''}">
