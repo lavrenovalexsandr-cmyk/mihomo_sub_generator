@@ -162,19 +162,27 @@ def _preflight_for_apply() -> None:
 
 def _ask_access_target() -> tuple[str, str]:
     while True:
-        mode = input("Administrative UI access mode [IP] (enter IP): ").strip().casefold()
-        if mode in {"ip", "ip only"}:
-            host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
-            result = check_target(None, host)
-            if result and result.ok:
-                try:
-                    return "ip", validate_ipv4(host)
-                except ValueError as exc:
-                    print(f"Invalid IP: {exc}")
-                    continue
-            print(f"Invalid IP: {result.detail if result else 'not provided'}")
-        else:
-            print("Invalid choice. Enter IP.")
+        print("Administrative UI access mode:")
+        print("  1) IP address — available")
+        print("  2) Domain name — not implemented yet")
+        mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
+
+        if mode in {"2", "domain", "dns"}:
+            print("Domain access mode is not implemented yet. Choose option 1 (IP address).")
+            continue
+        if mode not in {"1", "ip", "ip only"}:
+            print("Invalid choice. Enter 1 for IP address or 2 for domain name.")
+            continue
+
+        host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
+        result = check_target(None, host)
+        if result and result.ok:
+            try:
+                return "ip", validate_ipv4(host)
+            except ValueError as exc:
+                print(f"Invalid IP: {exc}")
+                continue
+        print(f"Invalid IP: {result.detail if result else 'not provided'}")
 
 
 def _ask_credentials() -> tuple[str, str]:
