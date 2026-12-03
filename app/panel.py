@@ -1,7 +1,7 @@
-"""Read-only 3x-ui API adapter."""
+"""Read-only 3x-ui API adapter. POST is used only for the panel's read-only setting/all endpoint."""
 from __future__ import annotations
 
-from urllib.parse import urljoin
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -21,48 +21,95 @@ class ThreeXUI:
     def close(self):
         self.client.close()
 
+    def _api_url(self, endpoint: str) -> str:
+        return self.base_url + self.api_path.lstrip("/") + endpoint.lstrip("/")
+
     def login(self):
-        response = self.client.post(
-            urljoin(self.base_url, "login"),
-            data={"username": self.username, "password": self.password},
-        )
-        if response.status_code >= 400:
-            raise PanelError(f"3x-ui login failed (HTTP {response.status_code})")
         try:
+            response = self.client.post(
+                self.base_url + "login",
+                data={"username": self.username, "password": self.password},
+            )
+            response.raise_for_status()
             payload = response.json()
-        except ValueError:
-            payload = {}
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PanelError("Could not authenticate with the 3x-ui panel") from exc
         if isinstance(payload, dict) and payload.get("success") is False:
             raise PanelError("3x-ui rejected the login credentials")
 
     def _get(self, endpoint: str):
-        response = self.client.get(urljoin(self.base_url, self.api_path.lstrip("/") + endpoint.lstrip("/")))
-        if response.status_code >= 400:
-            raise PanelError(f"3x-ui API request failed (HTTP {response.status_code})")
         try:
+            response = self.client.get(self._api_url(endpoint))
+            response.raise_for_status()
             payload = response.json()
-        except ValueError as exc:
-            raise PanelError("3x-ui returned an invalid JSON response") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PanelError("3x-ui read request failed") from exc
         if isinstance(payload, dict) and payload.get("success") is False:
-            raise PanelError("3x-ui API returned an unsuccessful response")
+            raise PanelError("3x-ui returned an unsuccessful response")
         return payload.get("obj") if isinstance(payload, dict) and "obj" in payload else payload
 
-    def clients(self) -> list[dict]:
+    def _post_read(self, endpoint: str):
+        # 3x-ui exposes setting/all as POST, but this controller only reads settings.
+        try:
+            response = self.client.post(self._api_url(endpoint), data={})
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PanelError("3x-ui settings read request failed") from exc
+        if isinstance(payload, dict) and payload.get("success") is False:
+            raise PanelError("3x-ui returned an unsuccessful settings response")
+        return payload.get("obj") if isinstance(payload, dict) and "obj" in payload else payload
+
+    def load_data(self) -> tuple[list[dict], dict]:
         self.login()
-        payload = self._get("clients/list")
-        if isinstance(payload, dict) and isinstance(payload.get("clients"), list):
-            payload = payload["clients"]
-        if not isinstance(payload, list):
+        raw_clients = self._get("clients/list")
+        if isinstance(raw_clients, dict) and isinstance(raw_clients.get("clients"), list):
+            raw_clients = raw_clients["clients"]
+        if not isinstance(raw_clients, list):
             raise PanelError("Unexpected 3x-ui clients response format")
-        # Only expose fields needed by the UI. Never return credentials or IDs other than the
-        # opaque subscription identifier required later by the URL builder.
-        result = []
-        for item in payload:
+
+        settings = self._post_read("setting/all")
+        if not isinstance(settings, dict):
+            raise PanelError("Unexpected 3x-ui settings response format")
+
+        clients = []
+        for item in raw_clients:
             if not isinstance(item, dict):
                 continue
-            result.append({
+            clients.append({
                 "email": str(item.get("email") or item.get("comment") or "unnamed"),
                 "sub_id": str(item.get("subId") or ""),
                 "enabled": bool(item.get("enable", False)),
             })
-        return result
+        return clients, settings
+
+    @staticmethod
+    def subscription_url(config: dict, settings: dict, sub_id: str) -> str:
+        if not sub_id:
+            raise PanelError("Selected client has no subscription ID")
+        enabled = settings.get("subClashEnable")
+        if str(enabled).lower() not in {"true", "1"}:
+            raise PanelError("Clash/Mihomo subscription is disabled in 3x-ui")
+
+        custom_uri = str(settings.get("subClashURI") or "").strip()
+        if custom_uri:
+            base = custom_uri.rstrip("/")
+        else:
+            panel_host = urlsplit(config["base_url"]).hostname
+            host = str(settings.get("subDomain") or panel_host or "").strip()
+            if not host:
+                raise PanelError("Cannot determine the public subscription hostname")
+            port = int(settings.get("subPort") or 2096)
+            tls = bool(settings.get("subCertFile")) and bool(settings.get("subKeyFile"))
+            scheme = "https" if tls else "http"
+            host_part = host if ":" in host and host.startswith("[") else host
+            default_port = 443 if tls else 80
+            authority = host_part if port == default_port else f"{host_part}:{port}"
+            path = str(settings.get("subClashPath") or "").strip()
+            if not path:
+                raise PanelError("3x-ui has no Clash/Mihomo subscription path configured")
+            base = f"{scheme}://{authority}/{path.strip('/')}"
+        parsed = urlsplit(base)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise PanelError("3x-ui returned an invalid Clash/Mihomo subscription URL")
+        return base.rstrip("/") + "/" + quote(sub_id, safe="")
