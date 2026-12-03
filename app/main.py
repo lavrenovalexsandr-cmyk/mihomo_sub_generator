@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -361,6 +361,56 @@ def generate(
         target,
         media_type="application/yaml",
         filename=f"mihomo-{name}.yaml",
+    )
+
+
+@app.get("/_internal/subscription/mihomo/{sub_id}")
+def public_mihomo_subscription(sub_id: str, request: Request):
+    """Serve the shared subscription's Mihomo response to the local Nginx proxy only."""
+    expected_token = os.getenv("APP_INTERNAL_SUBSCRIPTION_SECRET", "")
+    supplied_token = request.headers.get("X-Generator-Internal-Token", "")
+    if not expected_token or not secrets.compare_digest(supplied_token, expected_token):
+        # Do not reveal whether this internal-only endpoint exists.
+        raise HTTPException(404, "Not found")
+
+    if not sub_id or len(sub_id) > 512 or any(char in sub_id for char in ("/", "\\x00", "\\r", "\\n")):
+        raise HTTPException(404, "Subscription unavailable")
+
+    try:
+        config, entries, settings = panel_data()
+        matches = [item for item in entries if item["sub_id"] == sub_id]
+        if len(matches) != 1 or not matches[0]["enabled"]:
+            raise HTTPException(404, "Subscription unavailable")
+
+        subscription = ThreeXUI.subscription_url(config, settings, sub_id)
+        template_path = TEMPLATE_PATH
+        if not template_path.is_absolute():
+            template_path = Path.cwd() / template_path
+        if not template_path.is_file():
+            raise HTTPException(503, "Subscription template is unavailable")
+
+        try:
+            interval = int(os.getenv("APP_PUBLIC_SUBSCRIPTION_INTERVAL", "3600"))
+        except ValueError as exc:
+            raise HTTPException(503, "Subscription service is not configured") from exc
+
+        template = template_path.read_text(encoding="utf-8")
+        output = render_template(template, subscription, interval)
+    except HTTPException:
+        raise
+    except (PanelError, GenerationError, OSError, ValueError) as exc:
+        # Keep panel errors, subscription identifiers, and filesystem details out
+        # of public responses. Detailed diagnostics belong in protected admin logs.
+        raise HTTPException(503, "Subscription temporarily unavailable") from exc
+
+    return Response(
+        content=output,
+        media_type="application/yaml",
+        headers={
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
