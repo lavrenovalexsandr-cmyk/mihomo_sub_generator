@@ -46,6 +46,8 @@ class InstallState:
         if self.access_mode not in {"domain", "ip"}:
             raise ValueError("Access mode must be 'domain' or 'ip'")
 
+        if not isinstance(self.access_host, str):
+            raise ValueError("Access host must be a string")
         host = self.access_host.strip()
         if not host or host != self.access_host:
             raise ValueError("Access host must be a non-empty normalized value")
@@ -66,26 +68,29 @@ class InstallState:
             if len(labels) < 2 or any(not _DOMAIN_LABEL.fullmatch(label) for label in labels):
                 raise ValueError("Domain name must be a valid fully qualified hostname")
 
-        if isinstance(self.internal_port, bool) or not 1024 <= self.internal_port <= 65535:
+        if not isinstance(self.internal_port, int) or isinstance(self.internal_port, bool) or not 1024 <= self.internal_port <= 65535:
             raise ValueError("Internal application port must be between 1024 and 65535")
 
-        if not _UI_PATH.fullmatch(self.ui_path):
+        if not isinstance(self.ui_path, str) or not _UI_PATH.fullmatch(self.ui_path):
             raise ValueError("UI path must be a high-entropy single path segment")
 
         try:
+            if not isinstance(self.created_at, str):
+                raise ValueError
             datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
         except (AttributeError, ValueError) as exc:
             raise ValueError("created_at must be an ISO-8601 timestamp") from exc
 
         for field_name in ("nginx_server_file", "nginx_include_file"):
             value = getattr(self, field_name)
-            if value is not None and not Path(value).is_absolute():
+            if value is not None and (not isinstance(value, str) or not Path(value).is_absolute()):
                 raise ValueError(f"{field_name} must be an absolute path")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path
             if (
-                not value.startswith("/")
+                not isinstance(value, str)
+                or not value.startswith("/")
                 or "?" in value
                 or "#" in value
                 or ".." in value.split("/")
