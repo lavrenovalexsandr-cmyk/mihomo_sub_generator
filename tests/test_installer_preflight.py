@@ -135,11 +135,17 @@ def test_check_target_validates_public_ip_and_resolves_domain():
     assert not check_target(None, "not-an-ip").ok
 
     def resolver(*args, **kwargs):
-        return [(None, None, None, None, ("203.0.113.10", 443))]
+        return [(None, None, None, None, ("8.8.8.8", 443))]
 
     resolved = check_target("panel.example.com", None, resolver)
     assert resolved.ok
-    assert "203.0.113.10" in resolved.detail
+    assert "8.8.8.8" in resolved.detail
+
+    private_resolved = check_target(
+        "panel.example.com", None,
+        lambda *args, **kwargs: [(None, None, None, None, ("192.168.1.10", 443))],
+    )
+    assert not private_resolved.ok
 
 
 def test_check_target_rejects_invalid_domain_and_conflicting_arguments():
