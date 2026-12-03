@@ -86,22 +86,19 @@ class ThreeXUI:
         if not panel_host:
             raise PanelError("Cannot determine the standard subscription hostname")
         try:
-            standard_port = int(settings.get("subPort") or 2096)
             parsed = urlsplit(subscription_url)
-            provider_port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        except (TypeError, ValueError) as exc:
+        except ValueError as exc:
             raise PanelError("Cannot validate the personal subscription URL") from exc
 
         standard_prefix = "/" + standard_path.strip("/") + "/"
         provider_path = parsed.path.rstrip("/") + "/"
-        same_origin = parsed.hostname is not None and parsed.hostname.lower() == panel_host
-        same_port = provider_port == standard_port
+        same_host = parsed.hostname is not None and parsed.hostname.lower() == panel_host
         overlaps_standard_path = (
             standard_prefix == "/"
             or provider_path == standard_prefix
             or provider_path.startswith(standard_prefix)
         )
-        if same_origin and same_port and overlaps_standard_path:
+        if same_host and overlaps_standard_path:
             raise PanelError("Personal Clash/Mihomo URL overlaps the standard subscription path")
 
     @staticmethod
