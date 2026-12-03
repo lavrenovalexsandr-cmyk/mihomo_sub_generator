@@ -24,7 +24,43 @@ Production deployment is a separate, explicitly approved action. Development and
 - Set `APP_COOKIE_SECURE=true` for HTTPS deployments.
 - Preserve all deployment state on application updates.
 
-### Public access
+### Core application deployment
+
+The first deployment stage is implemented in `scripts/installer/core.py`.
+
+Run it from the repository root:
+
+```bash
+python3 -m scripts.installer.core
+```
+
+The default invocation is a read-only plan. To perform the initial deployment, run:
+
+```bash
+sudo python3 -m scripts.installer.core --apply
+```
+
+The apply mode asks for explicit confirmation, then prompts for the administrative username, password (without terminal echo), and UI access mode/host. The password is never accepted as a command-line argument.
+
+The core stage:
+- refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
+- creates the dedicated `mihomo-sub-generator` system user/group;
+- deploys application code under `/opt/mihomo-sub-generator`;
+- creates a Python virtual environment and installs the pinned application requirements there, without changing system Python;
+- creates mutable data under `/var/lib/mihomo-sub-generator`;
+- creates root-managed configuration under `/etc/mihomo-sub-generator`;
+- generates independent session, CSRF, Fernet encryption, and internal subscription-proxy secrets;
+- writes the admin credentials and secrets to a root-owned, group-readable-only-by-the-service environment file (`0640`), and keeps non-secret installation metadata in a separate `0600` state file;
+- chooses an available high loopback port and generates a random UI path;
+- creates a hardened systemd service bound only to `127.0.0.1`, enables it, and verifies that systemd reports it active.
+
+If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
+
+This stage deliberately does **not** configure Nginx, issue certificates, change firewall rules, or modify 3x-ui. The UI is not publicly reachable until the later reverse-proxy/HTTPS stage is completed. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+
+The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
+
+## Public access
 
 The installer asks whether the administrative UI will use a DNS domain or an IP address. The UI host and the 3x-ui standard subscription host are not assumed to be the same: the installer derives the latter from the effective `subURI` (or its fallback) and may need to integrate two separate existing Nginx server blocks. Both access modes use:
 
