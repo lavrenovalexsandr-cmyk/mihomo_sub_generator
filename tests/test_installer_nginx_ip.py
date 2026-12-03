@@ -7,6 +7,7 @@ import pytest
 from scripts.installer import nginx_ip
 from scripts.installer.nginx_ip import (
     _check_fresh_nginx_topology,
+    render_deploy_hook,
     render_http_config,
     render_https_config,
     validate_ipv4,
@@ -24,7 +25,7 @@ def test_http_config_serves_only_acme_challenges():
     config = render_http_config()
     assert "listen 80 default_server;" in config
     assert "location ^~ /.well-known/acme-challenge/" in config
-    assert "root /var/lib/letsencrypt;" in config
+    assert "root /var/lib/mihomo-sub-generator-acme;" in config
     assert "return 404;" in config
 
 
@@ -147,3 +148,9 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
         nginx_ip.configure_ip_tls("89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/")
 
     assert sentinel.read_text() == "pre-existing"
+
+def test_deploy_hook_is_a_valid_multiline_shell_script():
+    hook = render_deploy_hook()
+    assert hook.startswith("#!/bin/sh\n")
+    assert "set -eu\n" in hook
+    assert hook.endswith("/usr/bin/systemctl reload nginx\n")
