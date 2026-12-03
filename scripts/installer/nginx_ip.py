@@ -241,6 +241,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         certbot = _install_certbot()
+        _write_atomic(DEPLOY_HOOK, "#!/bin/sh\\nset -eu\\n/usr/sbin/nginx -t\\n/usr/bin/systemctl reload nginx\\n", 0o750)
         _run([
             str(certbot), "certonly", "--non-interactive",
             "--agree-tos", "--register-unsafely-without-email",
