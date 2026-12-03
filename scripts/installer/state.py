@@ -94,7 +94,7 @@ class InstallState:
                 or "?" in value
                 or "#" in value
                 or ".." in value.split("/")
-                or "\\x00" in value
+                or "\x00" in value
             ):
                 raise ValueError("Standard subscription path is invalid")
 
