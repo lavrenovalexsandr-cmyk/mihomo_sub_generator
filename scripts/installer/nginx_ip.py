@@ -264,10 +264,18 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             "--ip-address", ip,
             "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        # Exercise the full HTTP-01 path against staging before consuming a
-        # production issuance. The production request then replaces the test cert.
-        _run([*certbot_args, "--staging"], timeout=900)
+        # Exercise HTTP-01 against staging under a separate certificate name,
+        # then request the production certificate under the final IP name.
+        _run([
+            *certbot_args,
+            "--cert-name", "mihomo-ip-staging",
+            "--staging",
+        ], timeout=900)
         _run(certbot_args, timeout=900)
+        subprocess.run(
+            [str(certbot), "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
+            check=False, capture_output=True, text=True, timeout=120,
+        )
         cert = Path(f"/etc/letsencrypt/live/{ip}/fullchain.pem")
         key = Path(f"/etc/letsencrypt/live/{ip}/privkey.pem")
         if not cert.is_file() or not key.is_file():
