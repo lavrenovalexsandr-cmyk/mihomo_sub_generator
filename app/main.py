@@ -205,6 +205,7 @@ def login(
             name="login.html",
             context={
                 "request": request,
+                "base_path": APP_BASE_PATH,
                 "csrf_token": make_csrf_token(),
                 "next_url": _safe_next(next),
                 "error": "Неверный логин или пароль",
