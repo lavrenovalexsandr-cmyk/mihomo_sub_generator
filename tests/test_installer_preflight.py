@@ -36,8 +36,11 @@ def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path):
     commands = {name: f"/usr/bin/{name}" for name in ("systemctl", "nginx", "openssl", "curl")}
 
     def fake_run(command, **kwargs):
-        assert command == ["/usr/bin/nginx", "-t"]
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="nginx: configuration file test is successful")
+        if command == ["/usr/bin/nginx", "-t"]:
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="nginx: configuration file test is successful")
+        if command == ["/usr/bin/systemctl", "is-active", "--quiet", "nginx"]:
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        raise AssertionError(f"unexpected command: {command}")
 
     checks = collect_checks(
         os_release_path=os_release,
