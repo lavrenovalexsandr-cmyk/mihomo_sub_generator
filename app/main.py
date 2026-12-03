@@ -170,14 +170,15 @@ def login(
         password, configured_password
     )
     if not valid:
-        return _render(
-            request, "login.html", csrf_token=make_csrf_token(),
-            next_url=_safe_next(next), error="Неверный логин или пароль",
-        ).__class__(
-            content=templates.get_template("login.html").render(
-                request=request, csrf_token=make_csrf_token(),
-                next_url=_safe_next(next), error="Неверный логин или пароль",
-            ),
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context={
+                "request": request,
+                "csrf_token": make_csrf_token(),
+                "next_url": _safe_next(next),
+                "error": "Неверный логин или пароль",
+            },
             status_code=401,
         )
     response = RedirectResponse(_safe_next(next), status_code=303)
