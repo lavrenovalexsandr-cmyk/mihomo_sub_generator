@@ -266,6 +266,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     nginx_was_active = subprocess.run(
         [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
     ).returncode == 0
+    nginx_was_enabled = subprocess.run(
+        [SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False
+    ).returncode == 0
 
     removed_default = False
     created_webroot = False
@@ -362,5 +365,10 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
         subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
-        subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
+        if not nginx_was_active:
+            subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True)
+        elif nginx_was_active:
+            subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
+        if not nginx_was_enabled:
+            subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True)
         raise
