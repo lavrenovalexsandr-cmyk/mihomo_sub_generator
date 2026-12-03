@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import configure_ip_tls
+from .nginx_ip import configure_ip_tls, validate_ipv4
 from .state import InstallState, save_state
 
 
@@ -167,7 +167,11 @@ def _ask_access_target() -> tuple[str, str]:
             host = input("Public IP address: ").strip()
             result = check_target(None, host)
             if result and result.ok:
-                return "ip", host
+                try:
+                    return "ip", validate_ipv4(host)
+                except ValueError as exc:
+                    print(f"Invalid IP: {exc}")
+                    continue
             print(f"Invalid IP: {result.detail if result else 'not provided'}")
         else:
             print("Choose domain or IP.")
