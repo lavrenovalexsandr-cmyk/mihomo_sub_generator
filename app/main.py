@@ -1,38 +1,55 @@
 from __future__ import annotations
 
-import html
+import base64
+import hashlib
 import hmac
+import json
 import os
 import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, HTTPException, status
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
 
 from .generator import GenerationError, provider_name, render_template
 from .panel import PanelError, ThreeXUI
 from .storage import get_panel, save_panel
 
 app = FastAPI(title="Mihomo Subscription Generator")
-security = HTTPBasic()
+APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
 OUTPUT_DIR = Path(os.getenv("APP_OUTPUT_DIR", "data/generated"))
+SESSION_COOKIE = "mihomo_session"
+SESSION_TTL = 12 * 60 * 60
+
+templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
+app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+
+
+def _admin_credentials() -> tuple[str, str]:
+    return os.getenv("APP_ADMIN_USERNAME", ""), os.getenv("APP_ADMIN_PASSWORD", "")
+
+
+def _signing_secret() -> bytes:
+    secret = (
+        os.getenv("APP_SESSION_SECRET")
+        or os.getenv("APP_CSRF_SECRET")
+        or os.getenv("APP_ADMIN_PASSWORD", "")
+    )
+    return secret.encode("utf-8")
 
 
 def make_csrf_token() -> str:
     timestamp = str(int(time.time()))
-    username = os.getenv("APP_ADMIN_USERNAME", "")
+    username, _ = _admin_credentials()
     secret = os.getenv("APP_CSRF_SECRET") or os.getenv("APP_ADMIN_PASSWORD", "")
     message = f"{username}:{timestamp}".encode("utf-8")
-    signature = hmac.new(secret.encode("utf-8"), message, "sha256").hexdigest()
+    signature = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
     return f"{timestamp}.{signature}"
-
-
-def csrf_field() -> str:
-    return f'<input type="hidden" name="csrf_token" value="{make_csrf_token()}">'
 
 
 def verify_csrf(token: str) -> None:
@@ -44,43 +61,73 @@ def verify_csrf(token: str) -> None:
     now = int(time.time())
     if timestamp > now + 60 or now - timestamp > 3600:
         raise HTTPException(403, "Form token expired; reload the page")
-    username = os.getenv("APP_ADMIN_USERNAME", "")
+    username, _ = _admin_credentials()
     secret = os.getenv("APP_CSRF_SECRET") or os.getenv("APP_ADMIN_PASSWORD", "")
     message = f"{username}:{timestamp_text}".encode("utf-8")
-    expected = hmac.new(secret.encode("utf-8"), message, "sha256").hexdigest()
+    expected = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
     if not secrets.compare_digest(supplied, expected):
         raise HTTPException(403, "Invalid form token")
 
 
-def require_admin(credentials: HTTPBasicCredentials = Depends(security)):
-    expected_user = os.getenv("APP_ADMIN_USERNAME", "")
-    expected_password = os.getenv("APP_ADMIN_PASSWORD", "")
-    if not expected_user or not expected_password:
+def _session_cookie_value(username: str) -> str:
+    payload = json.dumps(
+        {"username": username, "issued": int(time.time()), "nonce": secrets.token_urlsafe(16)},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    signature = hmac.new(_signing_secret(), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{encoded}.{signature}"
+
+
+def _session_username(value: str | None) -> str | None:
+    if not value or not _signing_secret():
+        return None
+    try:
+        encoded, supplied = value.split(".", 1)
+        expected = hmac.new(_signing_secret(), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+        if not secrets.compare_digest(supplied, expected):
+            return None
+        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        session = json.loads(payload)
+        username = session["username"]
+        issued = int(session["issued"])
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return None
+    now = int(time.time())
+    expected_username, _ = _admin_credentials()
+    if not expected_username or username != expected_username:
+        return None
+    if issued > now + 60 or now - issued > SESSION_TTL:
+        return None
+    return username
+
+
+def require_admin(request: Request) -> str:
+    username, password = _admin_credentials()
+    if not username or not password:
         raise HTTPException(status_code=503, detail="Admin credentials are not configured")
-    valid = secrets.compare_digest(credentials.username, expected_user) and secrets.compare_digest(
-        credentials.password, expected_password
-    )
-    if not valid:
+    authenticated = _session_username(request.cookies.get(SESSION_COOKIE))
+    if authenticated is None:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid admin credentials",
-            headers={"WWW-Authenticate": "Basic"},
+            status_code=303,
+            detail="Authentication required",
+            headers={"Location": "/login"},
         )
-    return credentials.username
+    return authenticated
 
 
-def page(body: str, message: str = "") -> str:
-    alert = f'<p class="notice">{html.escape(message)}</p>' if message else ""
-    return f"""<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mihomo Subscription Generator</title>
-<style>
-body{{font:16px system-ui,sans-serif;max-width:780px;margin:40px auto;padding:0 18px;background:#f5f7fb;color:#182235}}
-main{{background:white;padding:28px;border:1px solid #dce3ee;border-radius:12px}}
-label{{display:block;margin:16px 0 6px;font-weight:600}}input,select{{box-sizing:border-box;width:100%;padding:10px;border:1px solid #b9c5d5;border-radius:6px}}
-button{{margin-top:20px;padding:10px 16px;border:0;border-radius:6px;background:#1769aa;color:white;cursor:pointer}}
-.notice{{padding:10px;background:#eef5ff;border-radius:6px}}small{{color:#526174}}
-</style></head><body><main><h1>Mihomo Subscription Generator</h1>{alert}{body}</main></body></html>"""
+def _safe_next(value: str | None) -> str:
+    if value and value.startswith("/") and not value.startswith("//") and not urlsplit(value).netloc:
+        return value
+    return "/"
+
+
+def _render(request: Request, name: str, **context) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request=request,
+        name=name,
+        context={"request": request, **context},
+    )
 
 
 def panel_data():
@@ -97,29 +144,76 @@ def panel_data():
         panel.close()
 
 
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next: str = "/"):
+    username, password = _admin_credentials()
+    if not username or not password:
+        raise HTTPException(status_code=503, detail="Admin credentials are not configured")
+    if _session_username(request.cookies.get(SESSION_COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    return _render(request, "login.html", csrf_token=make_csrf_token(), next_url=_safe_next(next), error=None)
+
+
+@app.post("/login", response_class=HTMLResponse)
+def login(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    csrf_token: str = Form(...),
+    next: str = Form("/"),
+):
+    configured_user, configured_password = _admin_credentials()
+    if not configured_user or not configured_password:
+        raise HTTPException(status_code=503, detail="Admin credentials are not configured")
+    verify_csrf(csrf_token)
+    valid = secrets.compare_digest(username, configured_user) and secrets.compare_digest(
+        password, configured_password
+    )
+    if not valid:
+        return _render(
+            request, "login.html", csrf_token=make_csrf_token(),
+            next_url=_safe_next(next), error="Неверный логин или пароль",
+        ).__class__(
+            content=templates.get_template("login.html").render(
+                request=request, csrf_token=make_csrf_token(),
+                next_url=_safe_next(next), error="Неверный логин или пароль",
+            ),
+            status_code=401,
+        )
+    response = RedirectResponse(_safe_next(next), status_code=303)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=_session_cookie_value(configured_user),
+        max_age=SESSION_TTL,
+        httponly=True,
+        secure=os.getenv("APP_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes"},
+        samesite="lax",
+        path="/",
+    )
+    return response
+
+
+@app.post("/logout")
+def logout(_: str = Depends(require_admin), csrf_token: str = Form(...)):
+    verify_csrf(csrf_token)
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
 @app.get("/", response_class=HTMLResponse)
-def home(_: str = Depends(require_admin)):
+def home(request: Request, _: str = Depends(require_admin), message: str | None = None):
     config = get_panel()
-    has_config = config is not None
-    configured = bool(config and config.get("api_token"))
-    body = f"""
-<p>Генератор заменяет только три разрешённых маркера. Остальной текст шаблона не меняется.</p>
-<h2>Подключение к 3x-ui</h2>
-<form method="post" action="/settings">
-{csrf_field()}
-<label>Базовый URL панели</label><input name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{html.escape(config['base_url']) if has_config else ''}">
-<label>API path</label><input name="api_path" required value="{html.escape(config['api_path']) if has_config else '/panel/api'}">
-<label>API Token 3x-ui</label><input name="api_token" type="password" autocomplete="new-password" placeholder="Введите API Token">
-<small>Токен хранится в зашифрованном виде. Если он уже сохранён, оставьте поле пустым.</small>
-<button type="submit">Сохранить настройки</button></form>
-"""
-    if configured:
-        body += '<h2>Генерация</h2><form method="get" action="/clients"><button type="submit">Загрузить клиентов из 3x-ui</button></form>'
-    return page(body)
+    return _render(
+        request, "home.html", config=config,
+        configured=bool(config and config.get("api_token")),
+        csrf_token=make_csrf_token(), message=message,
+    )
 
 
 @app.post("/settings", response_class=HTMLResponse)
 def settings(
+    request: Request,
     base_url: str = Form(...), api_path: str = Form(...),
     api_token: str = Form(""), csrf_token: str = Form(...),
     _: str = Depends(require_admin),
@@ -139,33 +233,27 @@ def settings(
         "api_path": api_path,
         "api_token": token,
     })
-    return page('<p>Настройки сохранены.</p><p><a href="/">Вернуться</a></p>')
+    config = get_panel()
+    return _render(
+        request, "home.html", config=config, configured=bool(config and config.get("api_token")),
+        csrf_token=make_csrf_token(), message="Настройки сохранены.",
+    )
 
 
 @app.get("/clients", response_class=HTMLResponse)
-def clients(_: str = Depends(require_admin)):
+def clients(request: Request, _: str = Depends(require_admin)):
     _, entries, settings = panel_data()
     eligible = [item for item in entries if item["enabled"] and item["sub_id"]]
     if not eligible:
-        return page('<p>Не найдено включённых клиентов с subId.</p><p><a href="/">Назад</a></p>')
-    options = "".join(
-        f'<option value="{html.escape(item["email"], quote=True)}">{html.escape(item["email"])}</option>'
-        for item in eligible
-    )
-    path = html.escape(str(settings.get("subClashPath") or "не задан"))
+        raise HTTPException(400, "Не найдено включённых клиентов с subId")
     clash_enabled = str(settings.get("subClashEnable")).lower() in {"true", "1"}
-    state = "включена" if clash_enabled else "выключена"
-    body = f"""
-<p>Получено клиентов: {len(entries)}. Доступных для генерации: {len(eligible)}.</p>
-<p>Clash/Mihomo-подписка в панели: <b>{state}</b>; путь: <code>{path}</code>.</p>
-<form method="post" action="/generate">
-{csrf_field()}
-<label>Клиент</label><select name="client_email" required>{options}</select>
-<label>Интервал обновления подписки (секунды)</label><input name="interval" type="number" min="60" max="604800" step="60" value="3600" required>
-<button type="submit">Сгенерировать и скачать YAML</button></form>
-<p><a href="/">Назад к настройкам</a></p>
-"""
-    return page(body)
+    return _render(
+        request, "clients.html",
+        total_clients=len(entries), eligible=eligible,
+        clash_path=str(settings.get("subClashPath") or "не задан"),
+        clash_state="включена" if clash_enabled else "выключена",
+        csrf_token=make_csrf_token(),
+    )
 
 
 @app.post("/generate")
