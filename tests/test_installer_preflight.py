@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 from scripts.installer.preflight import (
     collect_checks,
     parse_os_release,
     supported_architecture,
+    supported_distribution,
 )
 
 
@@ -21,6 +21,13 @@ def test_parse_os_release_handles_quotes_and_comments():
     }
 
 
+def test_supported_distribution_matrix():
+    assert supported_distribution({"ID": "ubuntu", "VERSION_ID": "24.04"})
+    assert supported_distribution({"ID": "debian", "VERSION_ID": "12"})
+    assert not supported_distribution({"ID": "ubuntu", "VERSION_ID": "22.04"})
+    assert not supported_distribution({"ID": "linuxmint", "VERSION_ID": "22"})
+
+
 def test_supported_architecture_is_limited_to_amd64_and_arm64():
     assert supported_architecture("x86_64") == "amd64"
     assert supported_architecture("aarch64") == "arm64"
@@ -33,13 +40,24 @@ def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path):
         'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n',
         encoding="utf-8",
     )
-    commands = {name: f"/usr/bin/{name}" for name in ("systemctl", "nginx", "openssl", "curl")}
+    commands = {
+        name: f"/usr/bin/{name}"
+        for name in ("apt-get", "systemctl", "nginx", "openssl", "curl")
+    }
 
     def fake_run(command, **kwargs):
         if command == ["/usr/bin/nginx", "-t"]:
-            return subprocess.CompletedProcess(command, 0, stdout="", stderr="nginx: configuration file test is successful")
+            return subprocess.CompletedProcess(
+                command, 0, stdout="", stderr="nginx: configuration file test is successful"
+            )
         if command == ["/usr/bin/systemctl", "is-active", "--quiet", "nginx"]:
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        if command == ["/usr/bin/nginx", "-T"]:
+            return subprocess.CompletedProcess(
+                command, 0,
+                stdout="server {\n listen 80;\n server_name example.test;\n}\n",
+                stderr="",
+            )
         raise AssertionError(f"unexpected command: {command}")
 
     checks = collect_checks(
@@ -53,13 +71,49 @@ def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path):
     by_name = {item.name: item for item in checks}
     assert by_name["Operating system"].ok
     assert by_name["Architecture"].ok
+    assert by_name["apt-get"].ok
     assert by_name["Nginx configuration"].ok
+    assert by_name["Nginx service"].ok
+    assert by_name["Nginx topology"].ok
     assert by_name["systemd"].ok
 
 
-def test_collect_checks_rejects_unsupported_os_and_architecture(tmp_path):
+def test_collect_checks_accepts_debian_12_and_arm64(tmp_path):
     os_release = tmp_path / "os-release"
-    os_release.write_text("ID=debian\nVERSION_ID=12\n", encoding="utf-8")
+    os_release.write_text(
+        'ID=debian\nVERSION_ID="12"\nPRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\n',
+        encoding="utf-8",
+    )
+    proc_net = tmp_path / "proc-net"
+    proc_net.mkdir()
+    (proc_net / "tcp").write_text("sl local_address rem_address st\n", encoding="ascii")
+    (proc_net / "tcp6").write_text("sl local_address rem_address st\n", encoding="ascii")
+    commands = {
+        "apt-get": "/usr/bin/apt-get",
+        "systemctl": "/usr/bin/systemctl",
+        "openssl": "/usr/bin/openssl",
+        "curl": "/usr/bin/curl",
+    }
+    checks = collect_checks(
+        os_release_path=os_release,
+        root_path=tmp_path,
+        machine="aarch64",
+        command_exists=lambda name: commands.get(name),
+        systemd_path=tmp_path / "missing",
+        proc_net=proc_net,
+    )
+    by_name = {item.name: item for item in checks}
+    assert by_name["Operating system"].ok
+    assert by_name["Architecture"].ok
+    assert not by_name["nginx"].ok
+    assert not by_name["nginx"].required
+    assert by_name["Access target"].ok
+    assert not by_name["Access target"].required
+
+
+def test_collect_checks_rejects_unsupported_release_and_architecture(tmp_path):
+    os_release = tmp_path / "os-release"
+    os_release.write_text("ID=ubuntu\nVERSION_ID=22.04\n", encoding="utf-8")
 
     checks = collect_checks(
         os_release_path=os_release,
