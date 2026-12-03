@@ -97,7 +97,7 @@ server {{
     ssl_certificate {cert_dir}/fullchain.pem;
     ssl_certificate_key {cert_dir}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_cache shared:SSL:10m;
+    ssl_session_cache shared:MihomoDomainSSL:10m;
     ssl_session_timeout 1d;
 
     location = / {{
@@ -152,7 +152,10 @@ def _check_domain_available(dump: str, domain: str) -> None:
         raise RuntimeError(f"Managed Nginx path already exists: {MANAGED_CONF}")
     for directive in re.findall(r"(?m)^\s*server_name\s+([^;]+);", uncommented):
         names = directive.split()
-        if domain in names or f".{domain}" in names:
+        if domain in names or any(
+            name.startswith(".") and (domain == name[1:] or domain.endswith(name))
+            for name in names
+        ):
             raise RuntimeError(f"Nginx already has a virtual host for {domain}; refusing to take it over")
     # Wildcard names can also claim this hostname.
     if any(name.startswith("*.") and domain.endswith(name[1:]) for line in re.findall(
@@ -190,7 +193,7 @@ def _install_certbot() -> Path:
     return certbot
 
 
-def _install_renewal_units(certbot: Path) -> None:
+def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     service = f"""[Unit]
 Description=Renew Mihomo Subscription Generator TLS certificate
 
@@ -210,7 +213,9 @@ Persistent=true
 WantedBy=timers.target
 """
     _write_atomic(RENEW_SERVICE, service)
+    created_files.append(RENEW_SERVICE)
     _write_atomic(RENEW_TIMER, timer)
+    created_files.append(RENEW_TIMER)
     _run([SYSTEMCTL, "daemon-reload"])
     _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
 
@@ -240,6 +245,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             raise RuntimeError(f"Refusing to overwrite existing renewal path: {path}")
 
     nginx_was_active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
+    nginx_was_enabled = subprocess.run([SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False).returncode == 0
     created_dirs: list[Path] = []
     created_files: list[Path] = []
     certbot: Path | None = None
@@ -296,7 +302,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             f"https://{domain}{ui_path}login",
         ], timeout=20)
         timer_attempted = True
-        _install_renewal_units(certbot)
+        _install_renewal_units(certbot, created_files)
     except Exception:
         if timer_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
@@ -319,6 +325,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             else:
                 subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
                                capture_output=True, text=True)
-                subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
-                               capture_output=True, text=True)
+                if not nginx_was_enabled:
+                    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
+                                   capture_output=True, text=True)
         raise
