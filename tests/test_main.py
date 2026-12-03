@@ -194,8 +194,7 @@ def test_settings_rejects_missing_or_invalid_csrf_token(monkeypatch):
         data={
             "base_url": "https://panel.example.net/",
             "api_path": "/panel/api",
-            "username": "admin",
-            "password": "secret",
+            "api_token": "panel-api-token",
             "csrf_token": "invalid",
         },
         auth=("tester", "admin-password"),
