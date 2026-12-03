@@ -95,7 +95,7 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
-The universal VPS installer and management CLI are under development. The agreed target is Ubuntu Server 24.04 LTS (amd64/arm64), using the existing Nginx service, a random loopback-only application port, and HTTPS on public port 443. It supports a domain or IP access mode where the existing TLS topology permits safe integration. IP-mode HTTPS has a no-SNI/default-certificate constraint; see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64, using the existing Nginx service, a random loopback-only application port, and HTTPS on public port 443. It supports a domain or IP access mode where the existing TLS topology permits safe integration. IP-mode HTTPS has a no-SNI/default-certificate constraint; see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
@@ -107,7 +107,15 @@ Run the current read-only preflight checks on a supported VPS with:
 sudo python3 scripts/installer/preflight.py --check
 ```
 
-This preflight does not install packages or change files, services, firewall rules, or Nginx configuration. The complete installer is not yet available.
+Optionally validate a planned public UI address before installation:
+
+```bash
+sudo python3 scripts/installer/preflight.py --check --domain panel.example.com
+# or
+sudo python3 scripts/installer/preflight.py --check --ip 203.0.113.10
+```
+
+This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain mode currently verifies syntax and DNS resolution; matching DNS records to the VPS public address remains a later installer step. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
 
 ## Development
 
