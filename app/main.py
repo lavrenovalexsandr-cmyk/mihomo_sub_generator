@@ -345,7 +345,11 @@ def subscription_url(
     _: str = Depends(require_admin),
 ):
     verify_csrf(csrf_token)
-    _, _, _, subscription = _selected_subscription(client_email)
+    config, client, settings, _ = _selected_subscription(client_email)
+    try:
+        subscription = ThreeXUI.standard_subscription_url(config, settings, client["sub_id"])
+    except PanelError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return JSONResponse(
         {"url": subscription},
         headers={"Cache-Control": "no-store"},
@@ -413,7 +417,10 @@ def public_mihomo_subscription(sub_id: str, request: Request):
             raise HTTPException(404, "Subscription unavailable")
 
         subscription = ThreeXUI.subscription_url(config, settings, sub_id)
-        ThreeXUI.validate_non_recursive_subscription_url(config, settings, subscription)
+        standard_subscription = ThreeXUI.standard_subscription_url(config, settings, sub_id)
+        ThreeXUI.validate_non_recursive_subscription_url(
+            config, settings, subscription, standard_subscription
+        )
         template_path = TEMPLATE_PATH
         if not template_path.is_absolute():
             template_path = Path.cwd() / template_path
