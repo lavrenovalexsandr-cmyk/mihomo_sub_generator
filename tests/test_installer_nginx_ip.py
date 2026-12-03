@@ -34,7 +34,8 @@ def test_https_config_uses_ip_default_certificate_and_loopback_proxy():
     assert "listen 443 ssl default_server;" in config
     assert "/etc/mihomo-sub-generator/letsencrypt/live/89.125.129.24/fullchain.pem" in config
     assert "/etc/mihomo-sub-generator/letsencrypt/live/89.125.129.24/privkey.pem" in config
-    assert "proxy_pass http://127.0.0.1:38127/;" in config
+    assert "proxy_pass http://127.0.0.1:38127;" in config
+    assert "proxy_pass http://127.0.0.1:38127/;" not in config
     assert "location ^~ /abcdefghijklmnopqrstuvwxyz123456/" in config
     assert "access_log off;" in config
 
