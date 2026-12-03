@@ -169,19 +169,8 @@ def _check_fresh_nginx_topology(
         if target != default_target:
             raise RuntimeError("The enabled Nginx default site is not the distro stock site")
 
-    # Count every active server block in the fully expanded nginx -T output.
-    # A fresh host has either the single enabled distro default vhost or none;
-    # any additional block may be an HTTP-only/custom vhost from another include.
+    # Strip comments before examining directives so examples never count.
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
-    active_server_blocks = re.findall(
-        r"(?<![A-Za-z0-9_])server\s*\{",
-        uncommented,
-    )
-    expected_server_blocks = 1 if enabled else 0
-    if len(active_server_blocks) != expected_server_blocks:
-        raise RuntimeError(
-            "Unexpected Nginx server blocks exist outside the stock default site; refusing to replace listeners"
-        )
 
     # An existing TLS listener means the no-SNI certificate selection is not
     # ours to change. Directives may share a line with a block opener.
@@ -191,6 +180,19 @@ def _check_fresh_nginx_topology(
     )
     if active_tls_listeners:
         raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
+
+    # Count every active server block in the fully expanded nginx -T output.
+    # A fresh host has either the single enabled distro default vhost or none;
+    # any additional block may be an HTTP-only/custom vhost from another include.
+    active_server_blocks = re.findall(
+        r"(?<![A-Za-z0-9_])server\s*\{",
+        uncommented,
+    )
+    expected_server_blocks = 1 if enabled else 0
+    if len(active_server_blocks) != expected_server_blocks:
+        raise RuntimeError(
+            "Unexpected Nginx server blocks exist outside the stock default site; refusing to replace listeners"
+        )
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
