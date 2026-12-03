@@ -90,7 +90,7 @@ button:disabled { opacity: .65; cursor: wait; }
   background: transparent;
   border-color: var(--color-control-border);
 }
-.header-action, .form-actions {
+.header-action, .form-actions, .result-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -98,7 +98,8 @@ button:disabled { opacity: .65; cursor: wait; }
 }
 .header-action form { margin: 0; }
 .header-action button, .header-action .button { margin: 0; }
-.form-actions button { margin-top: var(--space-2); }
+.form-actions button, .result-actions button { margin-top: var(--space-2); }
+.result-actions { margin-top: var(--space-1); }
 .icon {
   width: 18px;
   height: 18px;
@@ -118,6 +119,6 @@ a:not(.button) { color: var(--color-primary); }
   .page-shell { border-left: 0; border-right: 0; border-radius: 0; padding: var(--space-2); }
   .page-header { align-items: flex-start; }
   .header-action { justify-content: flex-end; }
-  .form-actions { align-items: stretch; }
-  .form-actions button { flex: 1 1 100%; }
+  .form-actions, .result-actions { align-items: stretch; }
+  .form-actions button, .result-actions button { flex: 1 1 100%; }
 }
