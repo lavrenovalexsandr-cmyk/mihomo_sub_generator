@@ -1,0 +1,92 @@
+/*
+ * Единственная точка управления стилем приложения.
+ * На этапе структурной настройки оставляем нейтральное оформление.
+ */
+:root {
+  --font-family: system-ui, sans-serif;
+  --font-size: 16px;
+  --line-height: 1.5;
+  --page-width: 780px;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --radius: 8px;
+  --color-page: #f5f7fb;
+  --color-surface: #ffffff;
+  --color-text: #182235;
+  --color-muted: #526174;
+  --color-border: #dce3ee;
+  --color-control-border: #b9c5d5;
+  --color-primary: #1769aa;
+  --color-primary-text: #ffffff;
+  --color-error-bg: #fff0f0;
+  --color-error-text: #8b1e1e;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: var(--space-4) var(--space-2);
+  background: var(--color-page);
+  color: var(--color-text);
+  font: var(--font-size)/var(--line-height) var(--font-family);
+}
+.page-shell {
+  width: min(100%, var(--page-width));
+  margin: 0 auto;
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+.auth-panel { width: min(100%, 420px); margin: 8vh auto; }
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+h1, h2 { margin-top: 0; line-height: 1.25; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.2rem; margin-bottom: var(--space-2); }
+p { margin: 0 0 var(--space-2); }
+.muted, .help-text { color: var(--color-muted); }
+.content-section { margin-top: var(--space-3); }
+.form-stack { display: flex; flex-direction: column; gap: var(--space-1); }
+label { margin-top: var(--space-1); font-weight: 600; }
+input, select, button { font: inherit; }
+input, select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  color: inherit;
+  background: var(--color-surface);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius);
+}
+button {
+  min-height: 42px;
+  margin-top: var(--space-2);
+  padding: 8px 16px;
+  color: var(--color-primary-text);
+  background: var(--color-primary);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+button:hover { filter: brightness(.95); }
+.button-secondary { color: var(--color-text); background: transparent; border: 1px solid var(--color-control-border); }
+.header-action { display: flex; align-items: center; gap: var(--space-2); }
+.header-action form { margin: 0; }
+.header-action button { margin: 0; }
+a { color: var(--color-primary); }
+.alert { padding: var(--space-2); border-radius: var(--radius); }
+.alert-error { color: var(--color-error-text); background: var(--color-error-bg); }
+.help-text { font-size: .9rem; }
+@media (max-width: 560px) {
+  body { padding: var(--space-2) 0; }
+  .page-shell { border-left: 0; border-right: 0; border-radius: 0; padding: var(--space-2); }
+  .page-header { align-items: flex-start; }
+}
