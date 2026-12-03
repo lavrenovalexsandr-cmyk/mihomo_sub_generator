@@ -100,7 +100,7 @@ def panel_data():
 @app.get("/", response_class=HTMLResponse)
 def home(_: str = Depends(require_admin)):
     config = get_panel()
-    configured = config is not None
+    configured = bool(config and config.get("api_token"))
     body = f"""
 <p>Генератор заменяет только три разрешённых маркера. Остальной текст шаблона не меняется.</p>
 <h2>Подключение к 3x-ui</h2>
@@ -108,8 +108,8 @@ def home(_: str = Depends(require_admin)):
 {csrf_field()}
 <label>Базовый URL панели</label><input name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{html.escape(config['base_url']) if configured else ''}">
 <label>API path</label><input name="api_path" required value="{html.escape(config['api_path']) if configured else '/panel/api'}">
-<label>Логин</label><input name="username" required value="{html.escape(config['username']) if configured else ''}">
-<label>Пароль панели</label><input name="password" type="password" required autocomplete="new-password" placeholder="Введите пароль панели">
+<label>API Token 3x-ui</label><input name="api_token" type="password" autocomplete="new-password" placeholder="Введите API Token">
+<small>Токен хранится в зашифрованном виде. Если он уже сохранён, оставьте поле пустым.</small>
 <button type="submit">Сохранить настройки</button></form>
 """
     if configured:
@@ -119,8 +119,9 @@ def home(_: str = Depends(require_admin)):
 
 @app.post("/settings", response_class=HTMLResponse)
 def settings(
-    base_url: str = Form(...), api_path: str = Form(...), username: str = Form(...),
-    password: str = Form(...), csrf_token: str = Form(...), _: str = Depends(require_admin),
+    base_url: str = Form(...), api_path: str = Form(...),
+    api_token: str = Form(""), csrf_token: str = Form(...),
+    _: str = Depends(require_admin),
 ):
     verify_csrf(csrf_token)
     parsed = urlsplit(base_url)
@@ -128,11 +129,14 @@ def settings(
         raise HTTPException(400, "Некорректный URL панели")
     if not api_path.startswith("/") or "://" in api_path or ".." in api_path:
         raise HTTPException(400, "Некорректный API path")
+    existing = get_panel()
+    token = api_token.strip() or (existing.get("api_token", "") if existing else "")
+    if not token:
+        raise HTTPException(400, "Укажите API Token 3x-ui")
     save_panel({
         "base_url": base_url.rstrip("/") + "/",
         "api_path": api_path,
-        "username": username,
-        "password": password,
+        "api_token": token,
     })
     return page('<p>Настройки сохранены.</p><p><a href="/">Вернуться</a></p>')
 
