@@ -27,6 +27,7 @@ from pathlib import Path
 
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import configure_ip_tls, validate_ipv4
+from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
 
 
@@ -163,13 +164,22 @@ def _preflight_for_apply() -> None:
 def _ask_access_target() -> tuple[str, str]:
     while True:
         print("Administrative UI access mode:")
-        print("  1) IP address — available")
-        print("  2) Domain name — not implemented yet")
+        print("  1) IP address")
+        print("  2) Domain name")
         mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
 
         if mode in {"2", "domain", "dns"}:
-            print("Domain access mode is not implemented yet. Choose option 1 (IP address).")
+            host = input("Public domain name (example: panel.example.com): ").strip()
+            result = check_target(host, None)
+            if result and result.ok:
+                try:
+                    return "domain", validate_domain(host)
+                except ValueError as exc:
+                    print(f"Invalid domain: {exc}")
+                    continue
+            print(f"Invalid domain: {result.detail if result else 'not provided'}")
             continue
+
         if mode not in {"1", "ip", "ip only"}:
             print("Invalid choice. Enter 1 for IP address or 2 for domain name.")
             continue
@@ -389,7 +399,7 @@ def main() -> int:
         print(f"Protected config: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
         print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Apply mode installs python3-venv; IP mode may also install Nginx and Certbot and configure the IPv4 default HTTPS server.")
+        print("Apply mode installs python3-venv; the selected IP/domain mode may also install Nginx and Certbot and configure a managed HTTPS virtual host.")
         print("Use --apply only on the intended VPS after reviewing this plan.")
         return 0
 
