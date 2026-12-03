@@ -330,6 +330,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     if access_mode == "ip":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
         print("IP certificate renewal is managed by a daily systemd timer.")
+        print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
     else:
         print("Nginx and HTTPS are not configured for domain mode yet.")
 
@@ -357,7 +358,8 @@ def main() -> int:
         print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
         return 2
     print("This will create the application account, directories, Python venv and systemd service.")
-    print("It may install the distro package python3-venv. It will not modify Nginx, certificates, firewall rules, or 3x-ui.")
+    print("It may install python3-venv. In IP mode it may also install Nginx and configure its default HTTPS server; custom Nginx sites/TLS cause a safe refusal.")
+    print("It will not change firewall rules or 3x-ui settings. IP certificate issuance requires inbound TCP 80 and public HTTPS access requires TCP 443.")
     if input("Continue with initial installation? [y/N]: ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
         return 0
