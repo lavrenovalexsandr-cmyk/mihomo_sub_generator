@@ -319,7 +319,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             "--cert-name", "mihomo-ip-staging",
             "--staging",
         ], timeout=900)
-        _run(certbot_args, timeout=900)
+        _run([*certbot_args, "--cert-name", ip], timeout=900)
         subprocess.run(
             [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
             check=False, capture_output=True, text=True, timeout=120,
