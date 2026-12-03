@@ -67,3 +67,23 @@ def test_install_refuses_unimplemented_domain_mode_before_preflight(monkeypatch,
     )
     with pytest.raises(RuntimeError, match="Domain access mode is not implemented"):
         install(tmp_path, "admin.user", "a sufficiently long password", "domain", "example.com")
+
+
+def test_failed_install_stops_and_disables_newly_installed_nginx(monkeypatch, tmp_path):
+    nginx = tmp_path / "nginx"
+    nginx.write_text("binary placeholder")
+    monkeypatch.setattr(core, "Path", lambda value: nginx if str(value) == "/usr/sbin/nginx" else __import__("pathlib").Path(value))
+    calls = []
+    monkeypatch.setattr(core.subprocess, "run", lambda command, **kwargs: calls.append(command))
+
+    core._restore_nginx_if_newly_installed(False)
+
+    assert calls == [
+        [core.SYSTEMCTL, "stop", "nginx"],
+        [core.SYSTEMCTL, "disable", "nginx"],
+    ]
+
+
+def test_failed_install_preserves_preexisting_nginx(monkeypatch):
+    monkeypatch.setattr(core.subprocess, "run", lambda *args, **kwargs: pytest.fail("must not change Nginx"))
+    core._restore_nginx_if_newly_installed(True)
