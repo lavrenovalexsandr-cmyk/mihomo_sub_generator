@@ -151,13 +151,17 @@ def collect_checks(
             nginx_ok = False
             detail = f"could not run nginx -t ({exc.__class__.__name__})"
         checks.append(Check("Nginx configuration", nginx_ok, detail, required=False))
-        try:
-            active = run(["systemctl", "is-active", "--quiet", "nginx"], check=False, timeout=10)
-            checks.append(Check("Nginx service", active.returncode == 0,
-                                "active" if active.returncode == 0 else "not active", required=False))
-        except (OSError, subprocess.SubprocessError) as exc:
-            checks.append(Check("Nginx service", False,
-                                f"could not inspect service ({exc.__class__.__name__})", required=False))
+        systemctl_path = command_exists("systemctl")
+        if systemctl_path:
+            try:
+                active = run([systemctl_path, "is-active", "--quiet", "nginx"], check=False, timeout=10)
+                checks.append(Check("Nginx service", active.returncode == 0,
+                                    "active" if active.returncode == 0 else "not active", required=False))
+            except (OSError, subprocess.SubprocessError) as exc:
+                checks.append(Check("Nginx service", False,
+                                    f"could not inspect service ({exc.__class__.__name__})", required=False))
+        else:
+            checks.append(Check("Nginx service", False, "systemctl not found", required=False))
         try:
             dump = run([nginx_path, "-T"], check=False, capture_output=True, text=True, timeout=20)
             if dump.returncode == 0:
