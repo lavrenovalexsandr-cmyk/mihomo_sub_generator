@@ -129,8 +129,6 @@ class ThreeXUI:
         try:
             personal = urlsplit(personal_url)
             standard = urlsplit(standard_url)
-            personal_port = personal.port or (443 if personal.scheme == "https" else 80)
-            standard_port = standard.port or (443 if standard.scheme == "https" else 80)
         except ValueError as exc:
             raise PanelError("Cannot validate the subscription URLs") from exc
 
@@ -139,11 +137,10 @@ class ThreeXUI:
         if configured_clash_path == "/" or configured_clash_path + "/" not in personal_path + "/":
             raise PanelError("Personal URL does not use the configured Clash/Mihomo path")
 
-        same_origin = (
+        same_host = (
             personal.hostname is not None
             and standard.hostname is not None
             and personal.hostname.lower() == standard.hostname.lower()
-            and personal_port == standard_port
         )
         standard_prefix = standard.path.rstrip("/") + "/"
         overlaps_standard_path = (
@@ -151,7 +148,7 @@ class ThreeXUI:
             or personal_path == standard.path.rstrip("/")
             or personal_path.startswith(standard_prefix)
         )
-        if same_origin and overlaps_standard_path:
+        if same_host and overlaps_standard_path:
             raise PanelError("Personal Clash/Mihomo URL overlaps the standard subscription path")
 
     @staticmethod
