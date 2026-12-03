@@ -18,16 +18,16 @@ from scripts.installer.core import (
 
 
 
-def test_access_mode_menu_shows_domain_unavailable_and_accepts_ip(monkeypatch, capsys):
-    answers = iter(["2", "1", "89.125.129.24"])
+def test_access_mode_menu_accepts_domain(monkeypatch, capsys):
+    answers = iter(["2", "panel.example.com"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "check_target", lambda domain, ip: type("Check", (), {"ok": True})())
     mode, host = core._ask_access_target()
     output = capsys.readouterr().out
-    assert "1) IP address — available" in output
-    assert "2) Domain name — not implemented yet" in output
-    assert "Domain access mode is not implemented yet" in output
-    assert mode == "ip"
-    assert host == "89.125.129.24"
+    assert "1) IP address" in output
+    assert "2) Domain name" in output
+    assert mode == "domain"
+    assert host == "panel.example.com"
 
 
 def test_access_mode_prompt_accepts_ip_literal(monkeypatch):
@@ -88,13 +88,13 @@ def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
     assert "ProtectSystem=strict" in unit
     assert "ReadWritePaths=/var/lib/mihomo-sub-generator" in unit
 
-def test_install_refuses_unimplemented_domain_mode_before_preflight(monkeypatch, tmp_path):
+def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core, "_preflight_for_apply",
-        lambda: pytest.fail("preflight must not run for unsupported domain mode"),
+        lambda: pytest.fail("preflight must not run for an invalid access mode"),
     )
-    with pytest.raises(RuntimeError, match="Domain access mode is not implemented"):
-        install(tmp_path, "admin.user", "a sufficiently long password", "domain", "example.com")
+    with pytest.raises(RuntimeError, match="Access mode must be ip or domain"):
+        install(tmp_path, "admin.user", "a sufficiently long password", "other", "example.com")
 
 
 def test_failed_install_stops_and_disables_newly_installed_nginx(monkeypatch, tmp_path):
