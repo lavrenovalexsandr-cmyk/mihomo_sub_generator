@@ -444,7 +444,7 @@ def test_subscription_url_endpoint_returns_only_selected_enabled_client_url(monk
             {"email": "selected", "sub_id": "sub-123", "enabled": True},
             {"email": "disabled", "sub_id": "sub-456", "enabled": False},
         ],
-        {"subClashEnable": True},
+        {"subEnable": True, "subClashEnable": False},
     ))
     monkeypatch.setattr(
         main.ThreeXUI,
