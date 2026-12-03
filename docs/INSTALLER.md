@@ -76,7 +76,10 @@ The installer generates independent random values for:
 - administrative web URL path;
 - session signing secret;
 - CSRF secret;
-- Fernet encryption key.
+- Fernet encryption key;
+- Nginx-to-application internal subscription proxy token.
+
+The installer also sets `APP_BASE_PATH` to the random administrative UI path. Local development may leave it empty.
 
 Do not reuse one secret for multiple purposes. Do not print secret values after setup.
 
@@ -152,7 +155,7 @@ All non-matching requests continue to the original 3x-ui subscription handler un
 - Unknown, disabled, missing, or duplicate Sub IDs fail closed; never guess a client.
 - It renders the selected local YAML template using only the existing explicit marker whitelist. YAML is not parsed or restructured.
 - It uses the client's personal Clash/Mihomo URL built from the panel's explicit `subClashPath` for the template's Proxy Provider. This must not point back to the intercepted standard `subPath`, avoiding recursion.
-- The public handler returns YAML with an appropriate content type and `Cache-Control: no-store`.
+- The public handler returns YAML with an appropriate content type and `Cache-Control: no-store`. The loopback endpoint requires a separate high-entropy `X-Generator-Internal-Token` header set by the managed Nginx location. Disable Uvicorn access logging and Nginx access logging for this subscription location so Sub IDs are not written to logs.
 - Do not log Sub IDs, tokens, full subscription URLs, User-Agent values if they contain identifiers, or generated YAML.
 - The web login remains required for every administrative page and action.
 
@@ -168,7 +171,7 @@ All non-matching requests continue to the original 3x-ui subscription handler un
 
 Updates must preserve:
 - admin username/password;
-- session, CSRF, and encryption secrets;
+- session, CSRF, encryption, and internal proxy secrets;
 - encrypted 3x-ui API token and SQLite database;
 - selected templates and local template files;
 - internal port and random UI path;
