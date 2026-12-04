@@ -1110,7 +1110,7 @@ def main() -> int:
             if present:
                 print("An existing installation was detected. Choose 'Reinstall' to select a data-preserving or clean reinstall.")
                 return 1
-            print("\\nA new installation will be performed.")
+            print("\nA new installation will be performed.")
             if input("Continue? [y/N]: ").strip().lower() not in {"y", "yes"}:
                 print("Cancelled.")
                 return 0
@@ -1151,10 +1151,10 @@ def main() -> int:
             if mode == "back":
                 continue
             if mode == "preserve":
-                print("\\nApplication code and virtual environment will be rebuilt.")
+                print("\nApplication code and virtual environment will be rebuilt.")
                 print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
             else:
-                print("\\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
+                print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
                 print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
             print("A new internal port and secret administrative URL path will be generated.")
             print("Any verified managed Nginx route will be updated to use the new values.")
