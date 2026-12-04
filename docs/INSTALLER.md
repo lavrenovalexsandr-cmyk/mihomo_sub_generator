@@ -242,7 +242,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Back up Nginx configuration and application state before changes.
 - Validate generated environment, systemd unit, existing TLS certificate SAN, Nginx configuration, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
-- Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
+- Do not automatically modify UFW/iptables/nftables. Report that public HTTPS access requires inbound TCP 443; this application does not require TCP 80 for certificate issuance.
 
 ## Running the test suite
 
