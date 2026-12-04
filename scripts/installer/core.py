@@ -25,6 +25,7 @@ import venv
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import configure_ip_tls, validate_ipv4
 from .nginx_domain import configure_domain_tls, validate_domain
@@ -129,12 +130,7 @@ def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> 
 
 
 def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
-    # Let unattended-upgrades or another APT process finish instead of failing
-    # immediately on the dpkg frontend lock.
-    if command and command[0] == APT_GET:
-        print("Waiting up to 10 minutes for the APT/dpkg lock if another package operation is running.")
-        command = [command[0], "-o", "DPkg::Lock::Timeout=600", *command[1:]]
-    return subprocess.run(command, check=True, text=True, timeout=timeout)
+    return run_command(command, timeout=timeout)
 
 
 def _preflight_for_apply() -> None:
