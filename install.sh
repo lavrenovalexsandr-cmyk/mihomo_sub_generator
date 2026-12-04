@@ -6,7 +6,8 @@ set -Eeuo pipefail
 # tag (or main after the PR is merged) before publishing the stable command.
 REPOSITORY="lavrenovalexsandr-cmyk/mihomo_sub_generator"
 INSTALL_REF="feature/vps-installer"
-COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits/${INSTALL_REF}"
+INSTALL_REF_API="${INSTALL_REF//\//%2F}"
+COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits/${INSTALL_REF_API}"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Run this installer as root." >&2
