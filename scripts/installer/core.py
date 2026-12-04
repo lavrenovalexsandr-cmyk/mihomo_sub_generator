@@ -1139,7 +1139,7 @@ def main() -> int:
         if action == "install":
             if present:
                 print("An existing installation was detected. Choose 'Reinstall' to select a data-preserving or clean reinstall.")
-                return 1
+                continue
             print("\nA new installation will be performed.")
             if input("Continue? [y/N]: ").strip().lower() not in {"y", "yes"}:
                 print("Cancelled.")
