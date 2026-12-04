@@ -187,6 +187,17 @@ def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, 
     assert "3) Reinstall" in output
 
 
+def test_reinstall_menu_offers_preserve_clean_and_back(monkeypatch, capsys):
+    answers = iter(["x", "1", "2", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_reinstall_mode() == "preserve"
+    assert core._ask_reinstall_mode() == "clean"
+    assert core._ask_reinstall_mode() == "back"
+    output = capsys.readouterr().out
+    assert "Reinstall while preserving data" in output
+    assert "Clean reinstall" in output
+
+
 def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
     answers = iter(["x", "1", "2", "0"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
