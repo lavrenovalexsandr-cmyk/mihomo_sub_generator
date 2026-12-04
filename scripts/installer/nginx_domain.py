@@ -16,7 +16,7 @@ def validate_domain(value: str) -> str:
     except UnicodeError as exc:
         raise ValueError("Invalid internationalized domain name") from exc
     if len(value) > 253 or not re.fullmatch(
-        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", value
+        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value
     ):
         raise ValueError("A fully qualified DNS domain name is required")
     return value
