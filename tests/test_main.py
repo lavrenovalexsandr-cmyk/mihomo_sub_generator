@@ -36,17 +36,16 @@ def client():
     return test_client
 
 
-def test_public_root_does_not_redirect_to_secret_admin_path(monkeypatch):
+def test_admin_pages_redirect_to_login_without_session(monkeypatch):
     auth_env(monkeypatch)
     response = TestClient(main.app, follow_redirects=False).get("/")
-    assert response.status_code == 404
-    assert "location" not in response.headers
-    assert "mshg-random-secret" not in response.text
-    assert response.headers["cache-control"] == "no-store"
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login"
     login_page = TestClient(main.app).get("/login")
     assert login_page.status_code == 200
     assert 'name="username"' in login_page.text
     assert 'name="password"' in login_page.text
+    assert "WWW-Authenticate" not in response.headers
 
 
 def test_root_opens_generation_page_and_settings_are_separate(monkeypatch):
