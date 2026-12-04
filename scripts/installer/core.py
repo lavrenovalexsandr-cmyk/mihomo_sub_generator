@@ -837,7 +837,7 @@ def reinstall(
                     if fallback in {"n", "no", "cancel"}:
                         raise RuntimeError("Reinstallation cancelled after automatic web integration failed") from exc
             elif web_choice == "cancel":
-                print("Web integration cancelled; the application will remain available on loopback only.")
+                raise RuntimeError("Reinstallation cancelled by user during web setup")
 
     except Exception as exc:
         try:
