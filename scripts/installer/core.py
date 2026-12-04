@@ -927,7 +927,7 @@ def reinstall(
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
-                    server_file, include_file = configure_nginx_route(
+                    _web_access_kind, server_file, include_file = _configure_automatic_web_access(
                         access_mode, access_host, new_port, new_path
                     )
                     route_created = True
