@@ -256,6 +256,22 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
 - Do not automatically modify UFW/iptables/nftables. Report that public HTTPS access requires inbound TCP 443; this application does not require TCP 80 for certificate issuance.
 
+## Interactive install, reinstall and removal
+
+The bootstrap command opens the lifecycle menu before installing packages or changing the host:
+
+1. Install — allowed only when no managed installation paths are present.
+2. Remove — opens a second menu:
+   - Full removal deletes the application, systemd unit, dedicated account/group, configuration, secrets, database and generated files.
+   - Remove while preserving data deletes the application code, virtual environment and systemd unit, but keeps the dedicated account, configuration, secrets, database, generated files and local templates. A later reinstall reuses the saved port, URL path and credentials.
+3. Reinstall — replaces application code and the virtual environment without changing the environment file, database, generated files, local templates, port, URL path or existing Nginx route.
+
+Removal and reinstall require explicit typed confirmation. Before either operation, the installer creates a root-only snapshot under `/var/backups/mihomo-sub-generator/`. The backup is retained after a successful operation; it contains sensitive configuration and must remain accessible only to root.
+
+Lifecycle actions validate installer state, environment-file ownership and permissions, the dedicated account, and the managed systemd unit before changing anything. A systemd unit with manual edits, unsafe symlinks, mismatched ownership, incomplete state, or an Nginx route that no longer exactly matches the installer-managed version causes the operation to stop rather than overwrite administrator changes. Nginx restoration is validated with `nginx -t` and reloaded before application files are deleted. If restoration fails, removal is aborted and the application is left in place.
+
+The bootstrap downloads the installer source into a temporary directory, so the lifecycle menu is available both for a first install and for later reinstall/removal operations. Use the same supported branch/release source when running it again.
+
 ## Running the test suite
 
 The test suite is a development task and is intentionally separate from the production VPS installer. Do not install pytest into the application's production virtual environment.
