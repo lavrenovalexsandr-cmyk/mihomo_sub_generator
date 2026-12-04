@@ -418,22 +418,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             os.chown(directory, owner, group)
             os.chmod(directory, mode)
 
-        shutil.copytree(source_dir / "app", INSTALL_DIR / "app", ignore=IGNORED_SOURCE)
-        shutil.copytree(source_dir / "templates", INSTALL_DIR / "templates", ignore=IGNORED_SOURCE)
-        shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
-        for path in (INSTALL_DIR / "app", INSTALL_DIR / "templates", INSTALL_DIR / "requirements.txt"):
-            if path.is_dir():
-                for child in path.rglob("*"):
-                    if child.is_file():
-                        os.chown(child, 0, 0)
-                        os.chmod(child, 0o644)
-                    elif child.is_dir():
-                        os.chown(child, 0, 0)
-                        os.chmod(child, 0o755)
-            else:
-                os.chown(path, 0, 0)
-                os.chmod(path, 0o644)
-
+        _copy_application_source(source_dir, replace_templates=True)
         _create_venv_and_install_requirements()
         _validate_service_entrypoint()
 
@@ -445,27 +430,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         _write_new_file(UNIT_FILE, render_service(port, ui_path.rstrip("/")), 0o644, 0, 0)
         created_paths.append(UNIT_FILE)
         unit_installed = True
-        _run([SYSTEMCTL, "daemon-reload"])
-        try:
-            _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
-            _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
-        except subprocess.CalledProcessError as exc:
-            _print_service_start_diagnostics()
-            raise RuntimeError(
-                f"systemd did not activate {SERVICE_NAME}.service; diagnostics are shown above"
-            ) from exc
-        health_url = f"http://127.0.0.1:{port}/health"
-        for attempt in range(10):
-            try:
-                with urllib.request.urlopen(health_url, timeout=3) as response:
-                    if response.status == 200:
-                        break
-            except (OSError, urllib.error.URLError):
-                if attempt == 9:
-                    raise RuntimeError("Service is active but the local /health endpoint did not respond")
-                time.sleep(1)
-        else:
-            raise RuntimeError("Local application health check failed")
+        _activate_and_check_service(port)
 
         web_choice = _ask_web_setup()
         if web_choice == "cancel":
@@ -721,34 +686,54 @@ def _fresh_environment(username: str, password: str, port: int, ui_path: str) ->
     }
 
 
-def _copy_runtime_source(source_dir: Path, *, clean: bool) -> None:
+def _set_root_owned_tree(path: Path) -> None:
+    """Apply the read-only ownership and permissions used for shipped app files."""
+    os.chown(path, 0, 0)
+    os.chmod(path, 0o755)
+    for child in path.rglob("*"):
+        if child.is_symlink():
+            raise RuntimeError(f"Refusing a symlink in the application source tree: {child}")
+        os.chown(child, 0, 0)
+        os.chmod(child, 0o755 if child.is_dir() else 0o644)
+
+
+def _copy_application_source(source_dir: Path, *, replace_templates: bool) -> None:
+    """Deploy the same application payload for first install and both reinstall modes.
+
+    Persistent state, environment secrets, and service metadata are deliberately
+    managed by the caller; this operation only replaces shipped application files.
+    """
     app_dir = INSTALL_DIR / "app"
     if app_dir.exists():
         shutil.rmtree(app_dir)
     shutil.copytree(source_dir / "app", app_dir, ignore=IGNORED_SOURCE)
-    for child in app_dir.rglob("*"):
-        if child.is_file():
-            os.chown(child, 0, 0)
-            os.chmod(child, 0o644)
-        elif child.is_dir():
-            os.chown(child, 0, 0)
-            os.chmod(child, 0o755)
-    if clean:
-        templates_dir = INSTALL_DIR / "templates"
+    _set_root_owned_tree(app_dir)
+
+    templates_dir = INSTALL_DIR / "templates"
+    if replace_templates:
         if templates_dir.exists():
             shutil.rmtree(templates_dir)
         shutil.copytree(source_dir / "templates", templates_dir, ignore=IGNORED_SOURCE)
-        for child in templates_dir.rglob("*"):
-            if child.is_file():
-                os.chown(child, 0, 0)
-                os.chmod(child, 0o644)
-            elif child.is_dir():
-                os.chown(child, 0, 0)
-                os.chmod(child, 0o755)
+        _set_root_owned_tree(templates_dir)
+
     requirements = INSTALL_DIR / "requirements.txt"
     shutil.copy2(source_dir / "requirements.txt", requirements)
     os.chown(requirements, 0, 0)
     os.chmod(requirements, 0o644)
+
+
+def _activate_and_check_service(port: int) -> None:
+    """Use one service activation and health-check path for install and reinstall."""
+    _run([SYSTEMCTL, "daemon-reload"])
+    try:
+        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+    except subprocess.CalledProcessError as exc:
+        _print_service_start_diagnostics()
+        raise RuntimeError(
+            f"systemd did not activate {SERVICE_NAME}.service; diagnostics are shown above"
+        ) from exc
+    _check_local_health(port)
 
 
 def _reset_persistent_data(uid: int, gid: int) -> None:
@@ -882,7 +867,7 @@ def reinstall(
     old_route_removed = False
 
     try:
-        _copy_runtime_source(source_dir, clean=not preserve_data)
+        _copy_application_source(source_dir, replace_templates=not preserve_data)
         venv_dir = INSTALL_DIR / ".venv"
         if venv_dir.exists():
             shutil.rmtree(venv_dir)
@@ -907,10 +892,7 @@ def reinstall(
 
         save_state(STATE_FILE, updated_state)
         _atomic_replace(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, 0, 0)
-        _run([SYSTEMCTL, "daemon-reload"])
-        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
-        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
-        _check_local_health(new_port)
+        _activate_and_check_service(new_port)
 
         if old_route and same_nginx_target:
             update_nginx_route(
