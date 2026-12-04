@@ -557,9 +557,6 @@ def _ask_removal_mode() -> str:
 def _validate_managed_unit(state: InstallState) -> None:
     if UNIT_FILE.is_symlink() or not UNIT_FILE.is_file():
         raise RuntimeError("systemd unit is missing or unsafe; refusing lifecycle operation")
-    info = UNIT_FILE.stat()
-    if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644:
-        raise RuntimeError("systemd unit ownership or permissions changed; refusing lifecycle operation")
     expected = render_service(state.internal_port, state.ui_path.rstrip("/"))
     legacy = expected.replace(f" --root-path {state.ui_path.rstrip('/')}", "")
     if UNIT_FILE.read_text(encoding="utf-8") not in {expected, legacy}:
@@ -581,6 +578,12 @@ def _validate_lifecycle_paths() -> InstallState:
         info = path.stat()
         if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != mode:
             raise RuntimeError(f"Installation file ownership or permissions changed: {path}")
+    if UNIT_FILE.is_symlink():
+        raise RuntimeError("systemd unit is a symlink; refusing lifecycle operation")
+    if UNIT_FILE.exists():
+        info = UNIT_FILE.stat()
+        if not UNIT_FILE.is_file() or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644:
+            raise RuntimeError("systemd unit ownership or permissions changed; refusing lifecycle operation")
     return load_state(STATE_FILE)
 
 
