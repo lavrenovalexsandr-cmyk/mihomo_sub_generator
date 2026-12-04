@@ -30,8 +30,8 @@ from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import validate_ipv4
-from .nginx_domain import validate_domain
+from .nginx_ip import configure_ip_tls, validate_ipv4
+from .nginx_domain import configure_domain_tls, validate_domain
 from .nginx_shared import BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
 
@@ -47,6 +47,7 @@ STATE_FILE = CONFIG_DIR / "install.json"
 ENV_FILE = CONFIG_DIR / "app.env"
 UNIT_FILE = Path("/etc/systemd/system") / f"{SERVICE_NAME}.service"
 SYSTEMCTL = "/usr/bin/systemctl"
+NGINX = "/usr/sbin/nginx"
 USERADD = "/usr/sbin/useradd"
 APT_GET = "/usr/bin/apt-get"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
@@ -281,6 +282,27 @@ def _ask_web_setup() -> str:
         print("Invalid choice. Enter 1, 2 or 3.")
 
 
+def _configure_automatic_web_access(
+    access_mode: str, access_host: str, port: int, ui_path: str,
+) -> tuple[str, str | None, str | None]:
+    """Provision TLS only when this installer installs Nginx on a fresh host.
+
+    An already-installed Nginx is treated as an administrator-managed service:
+    only the existing HTTPS route integration is attempted in that case.
+    """
+    if Path(NGINX).is_file():
+        server_file, include_file = configure_nginx_route(
+            access_mode, access_host, port, ui_path
+        )
+        return "existing", server_file, include_file
+
+    if access_mode == "ip":
+        configure_ip_tls(access_host, port, ui_path)
+    else:
+        configure_domain_tls(access_host, port, ui_path)
+    return "provisioned", None, None
+
+
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
     print("\nManual Nginx integration:")
     print("Paste the following locations directly inside the existing matching HTTPS server block.")
@@ -447,27 +469,32 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             raise RuntimeError("Installation cancelled by user")
         nginx_server_file = None
         nginx_include_file = None
+        web_access_kind = None
         if web_choice == "automatic":
             try:
-                nginx_server_file, nginx_include_file = configure_nginx_route(
+                web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
                     access_mode, access_host, port, ui_path
                 )
-                state = replace(
-                    state,
-                    nginx_server_file=nginx_server_file,
-                    nginx_include_file=nginx_include_file,
-                )
-                try:
-                    save_state(STATE_FILE, state)
-                except Exception:
-                    rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
-                    raise
+                if web_access_kind == "existing":
+                    state = replace(
+                        state,
+                        nginx_server_file=nginx_server_file,
+                        nginx_include_file=nginx_include_file,
+                    )
+                    try:
+                        save_state(STATE_FILE, state)
+                    except Exception:
+                        rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
+                        raise
             except Exception as exc:
-                print(f"Automatic Nginx integration was not applied: {exc}")
-                print("No existing website, certificate, or unrelated Nginx location should be changed.")
+                print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
+                if Path(NGINX).is_file():
+                    print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
+                else:
+                    print("The automatic setup will roll back its managed Nginx/TLS files where possible.")
                 fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
                 if fallback in {"n", "no", "cancel"}:
-                    raise RuntimeError("Installation cancelled after automatic web integration could not be completed") from exc
+                    raise RuntimeError("Installation cancelled after automatic web setup could not be completed") from exc
                 web_choice = "skip"
     except Exception:
         if unit_installed:
@@ -506,8 +533,12 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print("Credentials and generated secrets were written to a root-managed environment file.")
     if web_choice == "automatic":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("The existing HTTPS certificate and Nginx server block were reused.")
-        print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
+        if web_access_kind == "provisioned":
+            print("Nginx was installed by this installer and a dedicated HTTPS virtual host was configured.")
+            print("A Let's Encrypt certificate was issued and automatic renewal was enabled.")
+        else:
+            print("The existing HTTPS certificate and Nginx server block were reused.")
+            print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
     else:
         print("Web-server configuration: skipped.")
         print("The application is installed and running on loopback only; it is not publicly reachable yet.")
