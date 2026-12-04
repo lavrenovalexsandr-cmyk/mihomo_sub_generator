@@ -86,24 +86,33 @@ The random web UI path is not a substitute for authentication. The administrativ
 
 The generator UI path, public Mihomo subscription handling, 3x-ui standard `subPath`, and 3x-ui personal `subClashPath` are distinct concepts. Never rewrite or randomize the panel's existing subscription paths.
 
-### Existing HTTPS server requirements
+### Automatic Nginx and TLS provisioning
 
-The installer does not create a virtual host or obtain a certificate. Automatic integration is allowed only when all of the following can be verified:
+The installer has two mutually exclusive automatic HTTPS paths. Certificate provisioning is deliberately limited to a fresh Nginx installation performed by this installer.
 
-- Nginx is installed, its configuration passes `nginx -t`, and its service is already active. The installer never installs, starts, enables, or disables Nginx.
-- The full `nginx -T` output identifies exactly one matching HTTP HTTPS server block.
-- Domain mode requires an exact `server_name` match and an HTTPS listener on port 443. Wildcard-only or alias-only matches are not guessed.
-- IP mode requires the existing IPv4 `default_server` HTTPS listener because IP literals do not provide a usable TLS SNI name.
-- The selected block has one inspectable absolute `ssl_certificate` path, and OpenSSL confirms that the existing certificate SAN contains the requested DNS name or IP address.
-- The random UI path does not overlap an existing location.
+- If Nginx is already installed, automatic mode reuses exactly one matching active HTTPS server and its existing certificate. It never installs Certbot, issues or renews certificates, starts Nginx, or changes the host's certificate lifecycle. The selected server must pass the checks below.
+- If Nginx is not installed, automatic mode asks for explicit confirmation before installing the distribution's `nginx` package. Only after the user accepts does the installer configure Nginx and provision TLS with Certbot.
+- If the user skips web setup, neither Nginx nor Certbot is installed or configured. The application remains available only on loopback.
+- If Nginx installation is declined, or automatic provisioning fails, the user may continue with the application local-only or cancel installation.
+- The installer never modifies UFW, nftables, iptables, or provider firewall rules. Public certificate issuance and HTTPS access require inbound TCP 80 and 443 to be reachable.
 
-The installer backs up the selected server configuration before editing it. It adds a single managed `include` inside that server block and creates a separate route file containing only the exact secret-path redirect and reverse proxy to `127.0.0.1:<port>`. Existing root and unrelated locations are not replaced. File ownership and permissions are preserved during the atomic edit. Nginx is tested before reload; on failure, the exact backup is restored and the previous configuration is tested again.
+For a newly installed Nginx host:
 
-The route include is stored under `/etc/nginx/mihomo-sub-generator/route.conf`. The original server file backup is stored under `/etc/mihomo-sub-generator/nginx-server.conf.backup`. Existing paths cause a safe refusal.
+- Domain mode creates a dedicated HTTP-01 challenge and HTTPS virtual host for the requested FQDN. It refuses an exact hostname, alias, or wildcard conflict and does not edit unrelated virtual hosts.
+- IP mode is limited to a public global IPv4 address. Because an IP literal does not provide a usable TLS SNI name, the certificate is installed on the IPv4 default HTTPS server. This mode proceeds only on a demonstrably fresh Nginx topology: no custom `conf.d` files, no custom enabled sites, no existing HTTPS listener, and only the distribution's stock default site (or no enabled site). If the stock default site must be disabled, the installer restores it on failure.
+- Certbot runs in an isolated Python virtual environment. Certificate configuration, work files, logs, and the HTTP-01 webroot use application-specific paths rather than the host-wide Certbot store.
+- Domain mode performs a Let's Encrypt staging issuance before production issuance. IP mode requires Certbot 5.4 or newer and requests the Let's Encrypt `shortlived` profile with an IP SAN.
+- A deploy hook validates Nginx configuration before reload. A systemd timer checks renewal daily; the renewal service uses the same isolated Certbot configuration.
+- The application remains bound to `127.0.0.1`; Nginx is the only public listener. The generated UI route proxies only the random secret path.
 
-For an unsupported Nginx layout, a missing certificate SAN, an inactive/missing Nginx service, or an Apache/Caddy-only host, automatic mode refuses to make changes. The user can skip the web step and configure a reverse proxy manually later. Skip leaves the application installed and active on loopback; it is not an installation failure.
+For an already-installed Nginx host, automatic integration remains conservative:
 
-`/` and every path outside the generated secret URL continue to be handled by the pre-existing server configuration. The installer does not create HTTP listeners, HTTP redirects, ACME locations, TLS certificates, certificate renewal timers, or firewall rules.
+- Nginx must already be active and pass `nginx -t`.
+- Domain mode requires exactly one existing HTTPS server with an exact `server_name` match. IP mode requires the existing IPv4 `default_server` HTTPS block.
+- The selected block must have one inspectable certificate whose SAN contains the exact requested DNS name or IP address.
+- The installer backs up the selected server file, adds a managed include for the secret-path route, tests the configuration, reloads Nginx, and performs a local HTTPS health check. On failure it restores the exact backup.
+- It does not create vhosts, ACME challenge locations, listeners, redirects, certificates, renewal timers, or firewall rules in this existing-Nginx path.
+
 
 ## Installer questions
 
@@ -112,7 +121,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
-4. Choice of automatic existing-Nginx integration, skipping web setup, or cancelling the installation.
+4. Choice of automatic web setup (provision Nginx and TLS only when Nginx is absent; otherwise reuse an existing HTTPS site), skipping web setup, or cancelling the installation.
 6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:
@@ -145,7 +154,7 @@ Nginx is an existing shared service. The installer must:
 12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
 13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
-For both access modes, automatic integration edits only one matching existing HTTPS server block after verifying its certificate SAN. The installer does not create or take over a virtual host. If the target cannot be matched exactly and safely, the user can skip web integration or cancel.
+For both access modes, automatic integration edits only one matching existing HTTPS server block after verifying its certificate SAN. When Nginx already exists, the installer does not create or take over a virtual host. If the target cannot be matched exactly and safely, the user can skip web integration or cancel. On a host without Nginx, explicit consent to install it selects the dedicated provisioning flow described above.
 
 ## HTTPS and certificate lifecycle
 
@@ -211,7 +220,7 @@ Updates must preserve:
 - selected templates and local template files;
 - internal port and random UI path;
 - access mode, domain/IP, and Nginx integration metadata;
-- The existing certificate remains managed by the host's current certificate tooling; the installer does not copy or manage it.
+- Existing-host certificates remain managed by the host's current tooling. Certificates provisioned by the installer are renewed by its dedicated Certbot systemd timer.
 
 An update must not re-run first-install prompts, rotate secrets, choose a new port/path, overwrite user templates, or reset the database.
 
@@ -242,7 +251,7 @@ Initial supported targets:
 
 Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
 
-Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. No ACME client is installed or invoked by this installer. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
+Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. Certbot is installed and invoked only when the user explicitly authorizes installation of Nginx on a host where Nginx is absent and chooses automatic web setup. Existing-Nginx and skip paths do not invoke ACME tooling. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
 
 ## Safe execution and rollback
 
@@ -306,6 +315,6 @@ Then rerun the test helper. The production installer separately installs `python
 3. **Nginx route integration** — existing HTTPS server discovery, certificate SAN validation, managed secret-path include, safe refusal, and rollback.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12/13 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
+6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12/13 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. Both IP and domain TLS provisioning paths require clean-host runtime testing on disposable Ubuntu 24.04 and Debian 12/13 VMs before production use.
 
 No production VPS changes are part of repository development.
