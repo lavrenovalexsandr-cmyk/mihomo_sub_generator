@@ -107,7 +107,7 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
-The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access. IP mode requires a demonstrably fresh Nginx topology. Domain mode adds a dedicated vhost only when the hostname does not conflict with an existing exact or wildcard Nginx vhost; unrelated sites are left intact. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access through an optional route inside an existing Nginx HTTPS server. It reuses the already-configured certificate and never creates a vhost, changes the root path, or issues/renews certificates. If Nginx or its certificate cannot be reused safely, the installer offers to skip web integration or cancel. See [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
@@ -144,7 +144,7 @@ To explicitly start the initial host deployment:
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply flow prompts securely for admin credentials and the public UI host (IPv4 or DNS domain). It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It configures HTTPS with Nginx and Let's Encrypt for the selected access mode, but does not touch the firewall or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
+The apply flow prompts securely for admin credentials and the public UI host (IPv4 or DNS domain). It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It then offers automatic integration into a compatible existing Nginx HTTPS server, skip, or cancel. Automatic integration only adds the secret-path route and reuses the existing certificate; it does not change `/`, other locations, listeners, certificates, or firewall rules. Skip is a successful loopback-only installation. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
 
 ## Development
 
