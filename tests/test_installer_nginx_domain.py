@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import pytest
+from scripts.installer import nginx_domain
 
 from scripts.installer import nginx_domain
 from scripts.installer.nginx_domain import render_deploy_hook, render_https_config, validate_domain
@@ -31,3 +33,55 @@ def test_domain_deploy_hook_validates_and_reloads_nginx():
     assert hook.startswith("#!/bin/sh\nset -eu\n")
     assert "/usr/sbin/nginx -t" in hook
     assert "/usr/bin/systemctl reload nginx" in hook
+
+
+
+def test_acme_directories_ignore_restrictive_umask(tmp_path):
+    webroot = tmp_path / "acme"
+    created = []
+    previous = os.umask(0o077)
+    try:
+        challenge = nginx_domain._prepare_acme_webroot(webroot, created)
+    finally:
+        os.umask(previous)
+
+    assert challenge.is_dir()
+    assert created == [webroot, webroot / ".well-known", challenge]
+    assert [directory.stat().st_mode & 0o777 for directory in created] == [
+        0o755, 0o755, 0o755,
+    ]
+
+
+def test_acme_preflight_checks_nginx_response_and_removes_probe(tmp_path, monkeypatch):
+    challenge = tmp_path / "acme" / ".well-known" / "acme-challenge"
+    challenge.mkdir(parents=True)
+
+    class FakeResponse:
+        status = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return self.body
+
+    class FakeOpener:
+        def open(self, request, timeout):
+            assert request.get_header("Host") == "panel.example.com"
+            assert timeout == 5
+            probe = challenge / request.full_url.rsplit("/", 1)[-1]
+            return FakeResponse(probe.read_bytes())
+
+    monkeypatch.setattr(
+        nginx_domain.urllib.request,
+        "build_opener",
+        lambda *args: FakeOpener(),
+    )
+    nginx_domain._verify_acme_webroot("panel.example.com", challenge)
+    assert list(challenge.iterdir()) == []

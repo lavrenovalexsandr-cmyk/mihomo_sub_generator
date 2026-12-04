@@ -9,6 +9,8 @@ import socket
 import subprocess
 import tempfile
 import venv
+import secrets
+import urllib.request
 from pathlib import Path
 
 from .commands import run_command
@@ -136,6 +138,60 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
         raise RuntimeError(f"{Path(command[0]).name} failed: {detail}") from exc
 
 
+
+def _prepare_acme_webroot(webroot: Path, created_dirs: list[Path]) -> Path:
+    """Create every ACME path with explicit traversal/read permissions.
+
+    mkdir(mode=...) is filtered by the process umask, including intermediate
+    directories created by parents=True. Nginx must be able to traverse each
+    directory below /var/lib and read Certbot's HTTP-01 token files.
+    """
+    challenge = webroot / ".well-known" / "acme-challenge"
+    for directory in (webroot, challenge.parent, challenge):
+        directory.mkdir(mode=0o755, parents=False, exist_ok=False)
+        created_dirs.append(directory)
+        os.chmod(directory, 0o755)
+    return challenge
+
+
+def _verify_acme_webroot(host: str, challenge_dir: Path) -> None:
+    """Prove that the active Nginx vhost serves a readable ACME file."""
+    probe_name = f"mihomo-probe-{secrets.token_urlsafe(24)}"
+    probe = challenge_dir / probe_name
+    payload = f"mihomo-sub-generator-acme-check:{secrets.token_urlsafe(24)}".encode()
+    try:
+        probe.write_bytes(payload)
+        os.chmod(probe, 0o644)
+        request = urllib.request.Request(
+            f"http://127.0.0.1/.well-known/acme-challenge/{probe_name}",
+            headers={"Host": host},
+        )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(request, timeout=5) as response:
+            body = response.read()
+            status = response.status
+        if status != 200 or body != payload:
+            raise RuntimeError(
+                f"Nginx ACME preflight returned HTTP {status} or unexpected content"
+            )
+    except Exception as exc:
+        raise RuntimeError(
+            "ACME webroot preflight failed: Nginx cannot return the test challenge "
+            "file with HTTP 200. Certbot was not started."
+        ) from exc
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def _run_certbot(command: list[str], *, timeout: int = 900) -> subprocess.CompletedProcess:
+    """Run Certbot with readable 0644 challenge files, independent of caller umask."""
+    previous_umask = os.umask(0o022)
+    try:
+        return _run(command, timeout=timeout)
+    finally:
+        os.umask(previous_umask)
+
+
 def _nginx_dump() -> str:
     result = _run([NGINX, "-T"])
     return result.stdout + "\n" + result.stderr
@@ -204,6 +260,7 @@ Description=Renew Mihomo Subscription Generator TLS certificate
 
 [Service]
 Type=oneshot
+UMask=0022
 ExecStart={certbot} {" ".join(LE_ARGS)} renew --quiet
 """
     timer = """[Unit]
@@ -260,13 +317,11 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         # inspect the exact ACME failure using the same path for domain and IP TLS.
         LE_LOGS_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
         for directory, mode in (
-            (LE_CONFIG_DIR, 0o700), (LE_WORK_DIR, 0o700), (WEBROOT, 0o755),
+            (LE_CONFIG_DIR, 0o700), (LE_WORK_DIR, 0o700),
         ):
             directory.mkdir(mode=mode, parents=False, exist_ok=False)
             created_dirs.append(directory)
-        challenge = WEBROOT / ".well-known" / "acme-challenge"
-        challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
-        created_dirs.append(challenge.parent)
+        challenge = _prepare_acme_webroot(WEBROOT, created_dirs)
 
         ipv6 = ipv6_available()
         _write_atomic(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
@@ -277,6 +332,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         else:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
 
+        _verify_acme_webroot(domain, challenge)
         certbot = _install_certbot()
         _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
         created_files.append(DEPLOY_HOOK)
@@ -286,8 +342,8 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             "--webroot", "--webroot-path", str(WEBROOT),
             "--domain", domain, "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        _run([*cert_args, "--cert-name", "mihomo-domain-staging", "--staging"], timeout=900)
-        _run([*cert_args, "--cert-name", domain], timeout=900)
+        _run_certbot([*cert_args, "--cert-name", "mihomo-domain-staging", "--staging"], timeout=900)
+        _run_certbot([*cert_args, "--cert-name", domain], timeout=900)
         _run([str(certbot), *LE_ARGS, "delete", "--non-interactive",
               "--cert-name", "mihomo-domain-staging"], timeout=120)
 
