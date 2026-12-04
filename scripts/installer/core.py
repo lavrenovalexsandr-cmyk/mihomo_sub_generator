@@ -1190,7 +1190,7 @@ def main() -> int:
                 print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
             else:
                 print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
-                print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
+                print("A new public IP/domain target will be requested. Reinstallation never issues or replaces TLS certificates.")
             print("A new internal port and secret administrative URL path will be generated.")
             print("Any verified managed Nginx route will be updated to use the new values.")
             if mode == "clean":
