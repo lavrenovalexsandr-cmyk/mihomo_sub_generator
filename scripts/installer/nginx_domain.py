@@ -85,8 +85,8 @@ def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = Fa
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
     cert_dir = str(LE_CONFIG_DIR / "live" / domain)
-    http_ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
-    https_ipv6_listen = "    listen [::]:443 ssl;\\n" if ipv6 else ""
+    http_ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
+    https_ipv6_listen = "    listen [::]:443 ssl;\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
