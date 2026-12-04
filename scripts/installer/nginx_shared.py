@@ -315,7 +315,10 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         actual = block.source.read_text(encoding="utf-8")
     except OSError as exc:
         raise RuntimeError("Cannot read the selected Nginx configuration file") from exc
-    if actual != block.text:
+    if (
+        actual[:block.end] != block.text[:block.end]
+        or actual[block.end:].rstrip() != block.text[block.end:].rstrip()
+    ):
         raise RuntimeError("Nginx source file differs from nginx -T output; refusing an unsafe edit")
     _verify_certificate(block, mode, host)
     _check_path_conflict(block, ui_path)
