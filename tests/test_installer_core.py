@@ -345,7 +345,7 @@ def test_shared_application_deployment_preserves_templates_when_requested(monkey
     (source / "templates").mkdir()
     (source / "app" / "main.py").write_text("new app", encoding="utf-8")
     (source / "templates" / "new.yaml").write_text("new template", encoding="utf-8")
-    (source / "requirements.txt").write_text("example==1.0\\n", encoding="utf-8")
+    (source / "requirements.txt").write_text("example==1.0\n", encoding="utf-8")
 
     install_dir = tmp_path / "install"
     (install_dir / "templates").mkdir(parents=True)
@@ -358,7 +358,7 @@ def test_shared_application_deployment_preserves_templates_when_requested(monkey
     assert (install_dir / "app" / "main.py").read_text(encoding="utf-8") == "new app"
     assert (install_dir / "templates" / "local.yaml").read_text(encoding="utf-8") == "local template"
     assert not (install_dir / "templates" / "new.yaml").exists()
-    assert (install_dir / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\\n"
+    assert (install_dir / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\n"
 
 
 def test_shared_runtime_removal_keeps_templates_and_deletes_only_runtime(monkeypatch, tmp_path):
