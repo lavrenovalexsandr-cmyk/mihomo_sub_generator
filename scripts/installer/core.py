@@ -30,7 +30,7 @@ from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
-from .nginx_shared import configure_nginx_route
+from .nginx_shared import configure_nginx_route, rollback_nginx_route
 from .state import InstallState, save_state
 
 
@@ -387,7 +387,11 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                     nginx_server_file=nginx_server_file,
                     nginx_include_file=nginx_include_file,
                 )
-                save_state(STATE_FILE, state)
+                try:
+                    save_state(STATE_FILE, state)
+                except Exception:
+                    rollback_nginx_route(nginx_server_file, nginx_include_file)
+                    raise
             except Exception as exc:
                 print(f"Automatic Nginx integration was not applied: {exc}")
                 print("No existing website, certificate, or unrelated Nginx location should be changed.")
