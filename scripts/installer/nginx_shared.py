@@ -324,5 +324,24 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
     return str(block.source), str(ROUTE_FILE)
 
 
+
+def rollback_nginx_route(server_file: str, include_file: str) -> None:
+    """Remove only our own route include and restore the exact pre-install file."""
+    server = Path(server_file)
+    include = Path(include_file)
+    if include != ROUTE_FILE or not BACKUP_FILE.is_file() or not server.is_file():
+        raise RuntimeError("Managed Nginx backup or include is missing; refusing an unsafe rollback")
+    current = server.read_text(encoding="utf-8")
+    expected = f"{MARKER}\\n    include {ROUTE_FILE};"
+    if current.count(expected) != 1:
+        raise RuntimeError("The Nginx server file has changed since installation; refusing to overwrite manual edits")
+    shutil.copy2(BACKUP_FILE, server)
+    include.unlink(missing_ok=True)
+    NGINX_MANAGED_DIR.rmdir()
+    BACKUP_FILE.unlink()
+    run_command([NGINX, "-t"], timeout=30, capture_output=True)
+    run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+
+
 def stat_mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
