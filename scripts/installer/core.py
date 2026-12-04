@@ -91,7 +91,10 @@ def render_environment(values: dict[str, str]) -> str:
     return "".join(f"{key}={systemd_environment_value(value)}\n" for key, value in values.items())
 
 
-def render_service(port: int) -> str:
+def render_service(port: int, root_path: str) -> str:
+    """Render the systemd unit with Uvicorn's ASGI root_path configuration."""
+    if not re.fullmatch(r"/[A-Za-z0-9_-]{32}", root_path):
+        raise ValueError("Invalid application root path")
     return f"""[Unit]
 Description=Mihomo Subscription Generator
 After=network.target
@@ -102,7 +105,7 @@ User={SERVICE_USER}
 Group={SERVICE_GROUP}
 WorkingDirectory={INSTALL_DIR}
 EnvironmentFile={ENV_FILE}
-ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {port}
+ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {port} --root-path {root_path}
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -413,7 +416,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         save_state(STATE_FILE, state)
         created_paths.append(STATE_FILE)
 
-        _write_new_file(UNIT_FILE, render_service(port), 0o644, 0, 0)
+        _write_new_file(UNIT_FILE, render_service(port, ui_path.rstrip("/")), 0o644, 0, 0)
         created_paths.append(UNIT_FILE)
         unit_installed = True
         _run([SYSTEMCTL, "daemon-reload"])
