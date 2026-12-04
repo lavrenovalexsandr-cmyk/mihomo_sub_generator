@@ -107,6 +107,14 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
+For disposable testing of the current installer branch, use a root shell and run:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lavrenovalexsandr-cmyk/mihomo_sub_generator/feature/vps-installer/install.sh)
+```
+
+This downloads a temporary source archive; Git is not required. The branch URL is temporary and will be replaced by a stable release URL after testing.
+
 The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm) and Debian 13 (Trixie), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access through an optional route inside an existing Nginx HTTPS server. It reuses the already-configured certificate and never creates a vhost, changes the root path, or issues/renews certificates. If Nginx or its certificate cannot be reused safely, the installer offers to skip web integration or cancel. See [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
