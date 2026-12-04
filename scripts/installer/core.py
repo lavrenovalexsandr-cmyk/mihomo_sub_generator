@@ -32,7 +32,7 @@ from .preflight import check_target, supported_architecture, supported_distribut
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import configure_nginx_route, rollback_nginx_route
-from .state import InstallState, save_state
+from .state import InstallState, load_state, save_state
 
 
 APP_NAME = "mihomo-sub-generator"
@@ -544,88 +544,283 @@ def _remove_menu() -> str:
         print("Неверный выбор.")
 
 
+
+def _installation_present() -> bool:
+    return any(path.exists() or path.is_symlink() for path in
+               (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE))
+
+
+def _ask_action() -> str:
+    while True:
+        print("\nMihomo Subscription Generator — управление установкой")
+        print("  1) Установить")
+        print("  2) Удалить")
+        print("  3) Переустановить")
+        print("  0) Выход")
+        choice = input("Выберите действие [0-3]: ").strip().lower()
+        if choice == "1":
+            return "install"
+        if choice == "2":
+            return "remove"
+        if choice == "3":
+            return "reinstall"
+        if choice in {"0", "q", "quit", "exit"}:
+            return "exit"
+        print("Неверный выбор. Введите 0, 1, 2 или 3.")
+
+
+def _ask_removal_mode() -> str:
+    while True:
+        print("\nРежим удаления:")
+        print("  1) Полное удаление — приложение, настройки, база данных и сгенерированные файлы")
+        print("  2) С сохранением данных — удалить приложение, оставить настройки и данные")
+        print("  0) Назад")
+        choice = input("Выберите режим [0-2]: ").strip().lower()
+        if choice == "1":
+            return "full"
+        if choice == "2":
+            return "preserve"
+        if choice in {"0", "q", "back"}:
+            return "back"
+        print("Неверный выбор. Введите 0, 1 или 2.")
+
+
+def _validate_managed_unit(state: InstallState) -> None:
+    try:
+        unit = UNIT_FILE.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError("systemd unit is missing or unreadable; refusing lifecycle operation") from exc
+    expected = (
+        f"User={SERVICE_USER}",
+        f"Group={SERVICE_GROUP}",
+        f"WorkingDirectory={INSTALL_DIR}",
+        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {state.internal_port} --root-path {state.ui_path.rstrip('/')}",
+    )
+    if any(line not in unit.splitlines() for line in expected):
+        raise RuntimeError("systemd unit differs from the installer-managed version; refusing to overwrite manual changes")
+
+
+def _check_local_health(port: int) -> None:
+    url = f"http://127.0.0.1:{port}/health"
+    for attempt in range(10):
+        try:
+            with urllib.request.urlopen(url, timeout=3) as response:
+                if response.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            if attempt == 9:
+                break
+            time.sleep(1)
+    raise RuntimeError("Local application health check failed")
+
+
+def reinstall(source_dir: Path) -> None:
+    """Replace application code and venv while preserving deployment data."""
+    if not STATE_FILE.is_file() or not ENV_FILE.is_file() or not INSTALL_DIR.is_dir():
+        raise RuntimeError("A complete saved installation is required for reinstallation")
+    state = load_state(STATE_FILE)
+    _validate_managed_unit(state)
+    source_dir = source_dir.resolve()
+    if not (source_dir / "app" / "main.py").is_file() or not (source_dir / "requirements.txt").is_file():
+        raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
+    try:
+        pwd.getpwnam(SERVICE_USER)
+    except KeyError as exc:
+        raise RuntimeError("The saved service account is missing; refusing automatic repair") from exc
+
+    backup_root = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-reinstall-"))
+    backup_install = backup_root / APP_NAME
+    backup_unit = backup_root / UNIT_FILE.name
+    shutil.copytree(INSTALL_DIR, backup_install, symlinks=True)
+    shutil.copy2(UNIT_FILE, backup_unit)
+    try:
+        _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
+        app_dir = INSTALL_DIR / "app"
+        shutil.rmtree(app_dir)
+        shutil.copytree(source_dir / "app", app_dir, ignore=IGNORED_SOURCE)
+        for child in app_dir.rglob("*"):
+            if child.is_file():
+                os.chown(child, 0, 0)
+                os.chmod(child, 0o644)
+            elif child.is_dir():
+                os.chown(child, 0, 0)
+                os.chmod(child, 0o755)
+        shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
+        os.chown(INSTALL_DIR / "requirements.txt", 0, 0)
+        os.chmod(INSTALL_DIR / "requirements.txt", 0o644)
+        venv_dir = INSTALL_DIR / ".venv"
+        if venv_dir.exists():
+            shutil.rmtree(venv_dir)
+        _create_venv_and_install_requirements()
+        _validate_service_entrypoint()
+        UNIT_FILE.write_text(render_service(state.internal_port, state.ui_path.rstrip("/")), encoding="utf-8")
+        os.chown(UNIT_FILE, 0, 0)
+        os.chmod(UNIT_FILE, 0o644)
+        _run([SYSTEMCTL, "daemon-reload"])
+        _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=60)
+        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+        _check_local_health(state.internal_port)
+    except Exception as exc:
+        try:
+            subprocess.run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=30)
+            if INSTALL_DIR.exists():
+                shutil.rmtree(INSTALL_DIR)
+            shutil.copytree(backup_install, INSTALL_DIR, symlinks=True)
+            shutil.copy2(backup_unit, UNIT_FILE)
+            subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
+            subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+        except Exception as rollback_exc:
+            raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from exc
+        raise RuntimeError(f"Reinstallation failed; previous application files and service unit were restored: {exc}") from exc
+    finally:
+        shutil.rmtree(backup_root, ignore_errors=True)
+    print("Reinstallation completed successfully.")
+    print("Database, generated files, credentials, secrets, templates, URL path, port and Nginx integration were preserved.")
+
+
+def uninstall(preserve_data: bool) -> None:
+    """Remove verified installer files, optionally retaining persistent state."""
+    if not STATE_FILE.is_file() or not ENV_FILE.is_file() or not UNIT_FILE.is_file():
+        raise RuntimeError("Installation metadata, environment or systemd unit is missing; refusing unsafe removal")
+    state = load_state(STATE_FILE)
+    _validate_managed_unit(state)
+    account = pwd.getpwnam(SERVICE_USER)
+    group = grp.getgrnam(SERVICE_GROUP)
+    if account.pw_gid != group.gr_gid:
+        raise RuntimeError("Service account/group mismatch; refusing removal")
+
+    backup_root = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-uninstall-"))
+    for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
+        if path.exists():
+            shutil.copytree(path, backup_root / path.name, symlinks=True)
+    shutil.copy2(UNIT_FILE, backup_root / UNIT_FILE.name)
+    nginx_removed = False
+    try:
+        _run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+        if state.nginx_server_file or state.nginx_include_file:
+            if not state.nginx_server_file or not state.nginx_include_file:
+                raise RuntimeError("Incomplete Nginx integration metadata; refusing removal")
+            rollback_nginx_route(state.nginx_server_file, state.nginx_include_file,
+                                 state.internal_port, state.ui_path)
+            nginx_removed = True
+        UNIT_FILE.unlink()
+        _run([SYSTEMCTL, "daemon-reload"])
+        if INSTALL_DIR.exists():
+            shutil.rmtree(INSTALL_DIR)
+        if not preserve_data:
+            if STATE_DIR.exists():
+                shutil.rmtree(STATE_DIR)
+            if CONFIG_DIR.exists():
+                shutil.rmtree(CONFIG_DIR)
+            _run(["/usr/sbin/userdel", SERVICE_USER])
+            try:
+                grp.getgrnam(SERVICE_GROUP)
+            except KeyError:
+                pass
+            else:
+                _run(["/usr/sbin/groupdel", SERVICE_GROUP])
+    except Exception as exc:
+        try:
+            for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
+                saved = backup_root / path.name
+                if not path.exists() and saved.exists():
+                    shutil.copytree(saved, path, symlinks=True)
+            if not UNIT_FILE.exists() and (backup_root / UNIT_FILE.name).exists():
+                shutil.copy2(backup_root / UNIT_FILE.name, UNIT_FILE)
+            subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
+            if nginx_removed:
+                configure_nginx_route(state.access_mode, state.access_host, state.internal_port, state.ui_path)
+            subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+        except Exception as rollback_exc:
+            raise RuntimeError(f"Removal failed ({exc}); rollback also failed ({rollback_exc})") from exc
+        raise RuntimeError(f"Removal failed; restoration was attempted: {exc}") from exc
+    finally:
+        shutil.rmtree(backup_root, ignore_errors=True)
+
+    if preserve_data:
+        print("Application removed. Configuration, database, generated files, secrets and service account were preserved.")
+        print("Use 'Переустановить' to restore the application.")
+    else:
+        print("Full removal completed. Application, service, account, configuration, database and generated files were removed.")
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator installer")
-    parser.add_argument("--apply", action="store_true", help="legacy alias; opens the interactive lifecycle menu")
-    parser.add_argument("--source-dir", type=Path,
-                        default=Path(__file__).resolve().parents[2],
+    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator lifecycle installer")
+    parser.add_argument("--apply", action="store_true", help="open the interactive install/remove/reinstall menu")
+    parser.add_argument("--source-dir", type=Path, default=Path(__file__).resolve().parents[2],
                         help="repository checkout containing app/ and requirements.txt")
     args = parser.parse_args()
-
+    if not args.apply:
+        print("Read-only installation plan")
+        print(f"Target code: {INSTALL_DIR}")
+        print(f"Mutable data: {STATE_DIR}")
+        print(f"Protected config: {CONFIG_DIR}")
+        print(f"systemd unit: {UNIT_FILE}")
+        print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
+        print("Use --apply to open the install/remove/reinstall menu.")
+        return 0
     if os.geteuid() != 0:
-        print("Run the installer as root (for example, from a root shell).", file=sys.stderr)
+        print("--apply must be run as root.", file=sys.stderr)
         return 2
 
-    from .lifecycle import remove_installation, reinstall_installation
+    action = _ask_action()
+    if action == "exit":
+        print("Выход.")
+        return 0
+    present = _installation_present()
 
-    while True:
-        action = _main_menu()
-        if action == "0":
+    if action == "install":
+        if present:
+            print("Обнаружена существующая установка. Выберите «Переустановить» для обновления с сохранением данных.")
+            return 1
+        print("\nБудет выполнена новая установка.")
+        if input("Продолжить? [y/N]: ").strip().lower() not in {"y", "yes"}:
+            print("Отменено.")
             return 0
-        present = _installation_present()
+        username, password = _ask_credentials()
+        access_mode, access_host = _ask_access_target()
+        try:
+            install(args.source_dir, username, password, access_mode, access_host)
+        except Exception as exc:
+            print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
-        if action == "1":
-            if present:
-                print("Установка уже обнаружена. Для обновления файлов выберите «Переустановить».")
-                continue
-            print("Будут созданы системный пользователь, каталоги, виртуальное окружение и служба systemd.")
-            print("Публичная интеграция, если выбрана, добавит только секретный маршрут в существующий HTTPS server block Nginx.")
-            if input("Продолжить установку? [y/N]: ").strip().lower() not in {"y", "yes"}:
-                print("Отменено.")
-                continue
-            username, password = _ask_credentials()
-            access_mode, access_host = _ask_access_target()
-            try:
-                install(args.source_dir, username, password, access_mode, access_host)
-            except Exception as exc:
-                print(f"Установка не выполнена: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-                return 1
+    if action == "remove":
+        if not present:
+            print("Установка не обнаружена.")
+            return 1
+        mode = _ask_removal_mode()
+        if mode == "back":
             return 0
-
-        if action == "2":
-            if not present:
-                print("Установка не обнаружена.")
-                continue
-            removal = _remove_menu()
-            if removal == "0":
-                continue
-            keep_data = removal == "2"
-            description = ("Будут удалены код, venv, systemd-служба и системная учётная запись. "
-                           "База данных, настройки, секреты и сгенерированные файлы останутся."
-                           if keep_data else
-                           "Будут удалены приложение, служба, системная учётная запись, база данных, "
-                           "настройки, секреты и сгенерированные файлы.")
-            print(description)
-            print("Перед удалением будет создана защищённая резервная копия.")
-            if input("Для подтверждения введите DELETE: ").strip() != "DELETE":
-                print("Удаление отменено.")
-                continue
-            try:
-                remove_installation(keep_data=keep_data)
-            except Exception as exc:
-                print(f"Удаление прервано: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-                return 1
-            print("Удаление завершено.")
+        warning = ("ПОЛНОЕ УДАЛЕНИЕ вместе с базой данных и всеми данными"
+                   if mode == "full" else "удаление приложения с СОХРАНЕНИЕМ данных")
+        print(f"\nВНИМАНИЕ: {warning}.")
+        if input("Для подтверждения введите REMOVE: ").strip() != "REMOVE":
+            print("Удаление отменено.")
             return 0
+        try:
+            uninstall(preserve_data=(mode == "preserve"))
+        except Exception as exc:
+            print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
-        if action == "3":
-            if not present:
-                print("Установка не обнаружена. Сначала выберите «Установить».")
-                continue
-            print("Будут обновлены файлы приложения и виртуальное окружение.")
-            print("Настройки, учётные данные, секреты, база данных, порт, URL-путь и Nginx-маршрут сохраняются.")
-            print("Перед переустановкой будет создана защищённая резервная копия.")
-            if input("Для подтверждения введите REINSTALL: ").strip() != "REINSTALL":
-                print("Переустановка отменена.")
-                continue
-            try:
-                reinstall_installation(args.source_dir)
-            except Exception as exc:
-                print(f"Переустановка не выполнена: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-                return 1
-            print("Переустановка завершена; служба запущена.")
+    if action == "reinstall":
+        if not present:
+            print("Сохранённая установка не обнаружена. Сначала выберите «Установить».")
+            return 1
+        print("\nБудут обновлены код приложения и виртуальное окружение.")
+        print("База данных, секреты, учётные данные, шаблоны, URL-путь, порт и Nginx-маршрут сохраняются.")
+        if input("Продолжить переустановку? [y/N]: ").strip().lower() not in {"y", "yes"}:
+            print("Отменено.")
             return 0
-
+        try:
+            reinstall(args.source_dir)
+        except Exception as exc:
+            print(f"Reinstallation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())
