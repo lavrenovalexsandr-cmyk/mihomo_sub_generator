@@ -671,6 +671,12 @@ def uninstall(preserve_data: bool) -> None:
     """Remove verified installer files, optionally retaining persistent state."""
     if not STATE_FILE.is_file() or not ENV_FILE.is_file():
         raise RuntimeError("Installation metadata or environment is missing; refusing unsafe removal")
+    for directory in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise RuntimeError(f"Managed path is not a real directory: {directory}")
+    for file_path in (STATE_FILE, ENV_FILE, UNIT_FILE):
+        if file_path.is_symlink():
+            raise RuntimeError(f"Managed file is a symlink: {file_path}")
     state = load_state(STATE_FILE)
     unit_exists = UNIT_FILE.is_file()
     if unit_exists:
@@ -723,7 +729,14 @@ def uninstall(preserve_data: bool) -> None:
             except KeyError:
                 pass
             else:
-                _run(["/usr/sbin/groupdel", SERVICE_GROUP])
+                # A leftover empty private group is harmless; do not turn a
+                # completed user/data removal into a destructive rollback.
+                result = subprocess.run(
+                    ["/usr/sbin/groupdel", SERVICE_GROUP],
+                    check=False, capture_output=True, text=True, timeout=30,
+                )
+                if result.returncode != 0:
+                    print(f"Warning: could not remove the now-unused group {SERVICE_GROUP!r}.")
     except Exception as exc:
         try:
             for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
