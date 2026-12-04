@@ -470,6 +470,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_server_file = None
         nginx_include_file = None
         web_access_kind = None
+        nginx_preexisting = Path(NGINX).is_file()
         if web_choice == "automatic":
             try:
                 web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
@@ -488,7 +489,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                         raise
             except Exception as exc:
                 print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
-                if Path(NGINX).is_file():
+                if nginx_preexisting:
                     print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
                 else:
                     print("The automatic setup will roll back its managed Nginx/TLS files where possible.")
