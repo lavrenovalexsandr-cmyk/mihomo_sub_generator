@@ -26,29 +26,6 @@ MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
 RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
 RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
 DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
-FAILURE_LOG_DIR = Path("/var/log")
-
-
-def _preserve_failure_log() -> Path | None:
-    """Keep Certbot's detailed ACME diagnostics before temporary TLS paths are rolled back."""
-    source = LE_LOGS_DIR / "letsencrypt.log"
-    if not source.is_file():
-        return None
-    try:
-        fd, name = tempfile.mkstemp(
-            prefix="mihomo-sub-generator-certbot-failure-",
-            suffix=".log",
-            dir=FAILURE_LOG_DIR,
-        )
-        os.close(fd)
-        destination = Path(name)
-        shutil.copy2(source, destination)
-        os.chmod(destination, 0o600)
-        return destination
-    except OSError:
-        return None
-
-
 def render_deploy_hook() -> str:
     return """#!/bin/sh
 set -eu
@@ -279,9 +256,11 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
     certbot: Path | None = None
     timer_attempted = False
     try:
+        # Keep the diagnostic log directory after rollback so the user can
+        # inspect the exact ACME failure using the same path for domain and IP TLS.
+        LE_LOGS_DIR.mkdir(mode=0o700, parents=False, exist_ok=False)
         for directory, mode in (
-            (LE_CONFIG_DIR, 0o700), (LE_WORK_DIR, 0o700),
-            (LE_LOGS_DIR, 0o700), (WEBROOT, 0o755),
+            (LE_CONFIG_DIR, 0o700), (LE_WORK_DIR, 0o700), (WEBROOT, 0o755),
         ):
             directory.mkdir(mode=mode, parents=False, exist_ok=False)
             created_dirs.append(directory)
@@ -327,7 +306,6 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         timer_attempted = True
         _install_renewal_units(certbot, created_files)
     except Exception:
-        failure_log = _preserve_failure_log()
         if timer_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                            check=False, capture_output=True, text=True)
@@ -352,6 +330,4 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
                 if not nginx_was_enabled:
                     subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
                                    capture_output=True, text=True)
-        if failure_log is not None:
-            print(f"Certbot diagnostic log preserved: {failure_log}")
         raise
