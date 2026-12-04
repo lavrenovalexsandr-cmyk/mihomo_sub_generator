@@ -45,7 +45,7 @@ def _app_path(path: str) -> str:
     return f"{APP_BASE_PATH}{path}" if APP_BASE_PATH else path
 
 
-app = FastAPI(title="Mihomo Subscription Generator", root_path=APP_BASE_PATH)
+app = FastAPI(title="Mihomo Subscription Generator")
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
 TEMPLATE_DIR = APP_DIR.parent / "templates"
