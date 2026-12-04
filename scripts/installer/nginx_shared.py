@@ -423,7 +423,7 @@ def stat_mode(path: Path) -> int:
 
 def update_nginx_route(
     server_file: str, include_file: str, old_port: int, old_ui_path: str,
-    new_port: int, new_ui_path: str, host: str,
+    new_port: int, new_ui_path: str, host: str, *, check_public_health: bool = True,
 ) -> None:
     """Atomically update only this installer's existing route include."""
     server = Path(server_file)
@@ -464,12 +464,14 @@ def update_nginx_route(
     try:
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
-        run_command([
-            CURL, "--noproxy", "*", "--fail", "--silent", "--show-error",
-            "--output", "/dev/null", "--max-time", "15",
-            "--connect-to", f"{host}:443:127.0.0.1:443",
-            f"https://{host}{new_ui_path}login",
-        ], timeout=20, capture_output=True)
+        if check_public_health:
+            run_command([
+                CURL, "--noproxy", "*", "--fail", "--silent", "--show-error",
+                "--output", "/dev/null", "--max-time", "15",
+                "--connect-to", f"{host}:443:127.0.0.1:443",
+                f"https://{host}{new_ui_path}login",
+            ], timeout=20, capture_output=True)
+    
     except Exception as exc:
         try:
             _atomic_write(include, old_config, stat_mode(include),
