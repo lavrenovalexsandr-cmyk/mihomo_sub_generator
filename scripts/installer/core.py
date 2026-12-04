@@ -1132,7 +1132,7 @@ def main() -> int:
                 continue
             warning = ("FULL REMOVAL, including the database and all data"
                        if mode == "full" else "application removal while PRESERVING data")
-            print(f"\\nWARNING: {warning}.")
+            print(f"\nWARNING: {warning}.")
             if input("Type REMOVE to confirm: ").strip() != "REMOVE":
                 print("Removal cancelled.")
                 return 0
