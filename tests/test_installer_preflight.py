@@ -166,11 +166,11 @@ def test_detect_firewall_warns_when_no_active_filtering_exists():
 
     def fake_run(command, **kwargs):
         outputs = {
-            "/usr/sbin/ufw": (0, "Status: inactive\\n"),
+            "/usr/sbin/ufw": (0, "Status: inactive\n"),
             "/usr/bin/firewall-cmd": (1, ""),
             "/usr/sbin/nft": (0, ""),
-            "/usr/sbin/iptables": (0, "-P INPUT ACCEPT\\n-P FORWARD ACCEPT\\n"),
-            "/usr/sbin/ip6tables": (0, "-P INPUT ACCEPT\\n-P FORWARD ACCEPT\\n"),
+            "/usr/sbin/iptables": (0, "-P INPUT ACCEPT\n-P FORWARD ACCEPT\n"),
+            "/usr/sbin/ip6tables": (0, "-P INPUT ACCEPT\n-P FORWARD ACCEPT\n"),
         }
         code, stdout = outputs[command[0]]
         return subprocess.CompletedProcess(command, code, stdout=stdout, stderr="")
@@ -186,7 +186,7 @@ def test_detect_firewall_recognizes_active_ufw():
     commands = {"ufw": "/usr/sbin/ufw"}
 
     def fake_run(command, **kwargs):
-        return subprocess.CompletedProcess(command, 0, stdout="Status: active\\n", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="Status: active\n", stderr="")
 
     check = detect_firewall(command_exists=lambda name: commands.get(name), run=fake_run)
     assert check.ok
@@ -199,7 +199,7 @@ def test_detect_firewall_recognizes_restrictive_iptables_policy():
     def fake_run(command, **kwargs):
         return subprocess.CompletedProcess(
             command, 0,
-            stdout="-P INPUT DROP\\n-P FORWARD ACCEPT\\n",
+            stdout="-P INPUT DROP\n-P FORWARD ACCEPT\n",
             stderr="",
         )
 
