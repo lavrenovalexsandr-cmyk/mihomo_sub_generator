@@ -338,3 +338,59 @@ def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
     assert include == "/etc/nginx/route.conf"
     assert calls[0][0] == expected
     assert calls[1] == ("route", (mode, host, 38127, "/AbCdEf0123456789AbCdEf0123456789/"))
+
+def test_shared_application_deployment_preserves_templates_when_requested(monkeypatch, tmp_path):
+    source = tmp_path / "source"
+    (source / "app").mkdir(parents=True)
+    (source / "templates").mkdir()
+    (source / "app" / "main.py").write_text("new app", encoding="utf-8")
+    (source / "templates" / "new.yaml").write_text("new template", encoding="utf-8")
+    (source / "requirements.txt").write_text("example==1.0\\n", encoding="utf-8")
+
+    install_dir = tmp_path / "install"
+    (install_dir / "templates").mkdir(parents=True)
+    (install_dir / "templates" / "local.yaml").write_text("local template", encoding="utf-8")
+    monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
+    monkeypatch.setattr(core.os, "chown", lambda *args, **kwargs: None)
+
+    core._copy_application_source(source, replace_templates=False)
+
+    assert (install_dir / "app" / "main.py").read_text(encoding="utf-8") == "new app"
+    assert (install_dir / "templates" / "local.yaml").read_text(encoding="utf-8") == "local template"
+    assert not (install_dir / "templates" / "new.yaml").exists()
+    assert (install_dir / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\\n"
+
+
+def test_shared_runtime_removal_keeps_templates_and_deletes_only_runtime(monkeypatch, tmp_path):
+    install_dir = tmp_path / "install"
+    for name in ("app", ".venv"):
+        (install_dir / name).mkdir(parents=True)
+        (install_dir / name / "payload").write_text("x", encoding="utf-8")
+    (install_dir / "requirements.txt").write_text("example==1.0", encoding="utf-8")
+    (install_dir / "templates").mkdir()
+    (install_dir / "templates" / "local.yaml").write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
+
+    core._remove_runtime_payload()
+
+    assert not (install_dir / "app").exists()
+    assert not (install_dir / ".venv").exists()
+    assert not (install_dir / "requirements.txt").exists()
+    assert (install_dir / "templates" / "local.yaml").read_text(encoding="utf-8") == "keep"
+
+
+def test_install_and_reinstall_share_service_activation_and_health_check(monkeypatch):
+    calls = []
+    monkeypatch.setattr(core, "_run", lambda command, **kwargs: calls.append((command, kwargs)))
+    monkeypatch.setattr(core, "_check_local_health", lambda port: calls.append(("health", port)))
+
+    core._activate_and_check_service(38127)
+
+    assert [item[0] for item in calls] == [
+        [core.SYSTEMCTL, "daemon-reload"],
+        [core.SYSTEMCTL, "enable", "--now", f"{core.SERVICE_NAME}.service"],
+        [core.SYSTEMCTL, "is-active", "--quiet", f"{core.SERVICE_NAME}.service"],
+        "health",
+    ]
+    assert calls[-1] == ("health", 38127)
+
