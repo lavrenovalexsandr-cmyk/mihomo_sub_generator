@@ -83,8 +83,9 @@ def test_port_selection_returns_unused_loopback_port():
 
 
 def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
-    unit = render_service(38127)
+    unit = render_service(38127, "/AbCdEf0123456789_-AbCdEf0123456789")
     assert "--host 127.0.0.1 --port 38127" in unit
+    assert "--root-path /AbCdEf0123456789_-AbCdEf0123456789" in unit
     assert "User=mihomo-sub-generator" in unit
     assert "NoNewPrivileges=true" in unit
     assert "ProtectSystem=strict" in unit
@@ -165,3 +166,9 @@ def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_p
     )
     with pytest.raises(RuntimeError, match="Access mode must be ip or domain"):
         install(tmp_path, "admin.user", "a sufficiently long password", "other", "example.com")
+
+
+def test_render_service_rejects_unsafe_root_path():
+    for root_path in ("", "/", "/path with spaces", "/bad;command", "/short"):
+        with pytest.raises(ValueError, match="Invalid application root path"):
+            render_service(38127, root_path)
