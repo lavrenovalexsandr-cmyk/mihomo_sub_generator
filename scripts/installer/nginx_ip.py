@@ -141,6 +141,72 @@ def _prepare_acme_webroot(webroot: Path, created_dirs: list[Path]) -> Path:
     return challenge
 
 
+
+def _capture_acme_preflight_diagnostics(
+    host: str, challenge_dir: Path, probe: Path, error: Exception
+) -> Path | None:
+    """Persist the live Nginx/webroot state before the caller rolls it back."""
+    if not LE_LOGS_DIR.is_dir():
+        return None
+
+    stamp = __import__("datetime").datetime.now(
+        __import__("datetime").timezone.utc
+    ).strftime("%Y%m%dT%H%M%SZ")
+    report = LE_LOGS_DIR / f"acme-preflight-{stamp}-{secrets.token_hex(3)}.log"
+    sections = [
+        "Mihomo Subscription Generator ACME preflight diagnostics",
+        f"UTC timestamp: {stamp}",
+        f"Host header: {host}",
+        f"Challenge directory: {challenge_dir}",
+        f"Probe file: {probe}",
+        f"Preflight exception: {type(error).__name__}: {error}",
+        "",
+    ]
+
+    def capture(title: str, command: list[str]) -> None:
+        sections.append(f"===== {title} =====")
+        try:
+            result = subprocess.run(
+                command, check=False, capture_output=True, text=True, timeout=30
+            )
+            sections.append(f"exit status: {result.returncode}")
+            sections.append((result.stdout or "").rstrip())
+            if result.stderr:
+                sections.append("--- stderr ---")
+                sections.append(result.stderr.rstrip())
+        except Exception as exc:
+            sections.append(f"Could not run command: {type(exc).__name__}: {exc}")
+        sections.append("")
+
+    capture("ACTIVE NGINX CONFIGURATION (nginx -T)", [NGINX, "-T"])
+    capture("NGINX CONFIG TEST", [NGINX, "-t"])
+    capture(
+        "WEBROOT PATH PERMISSIONS (namei)",
+        ["/usr/bin/namei", "-l", str(probe)],
+    )
+    capture(
+        "WEBROOT DIRECTORY AND PROBE METADATA (stat)",
+        ["/usr/bin/stat", "-c", "%A %a %U:%G %n", str(WEBROOT),
+         str(WEBROOT / ".well-known"), str(challenge_dir), str(probe)],
+    )
+    capture(
+        "ENABLED NGINX SITE LINKS",
+        ["/usr/bin/find", "/etc/nginx/sites-enabled", "-maxdepth", "1",
+         "-mindepth", "1", "-ls"],
+    )
+    capture(
+        "NGINX SERVICE STATUS",
+        [SYSTEMCTL, "status", "nginx", "--no-pager", "-l"],
+    )
+    try:
+        report.write_text("\n".join(sections) + "\n", encoding="utf-8")
+        os.chmod(report, 0o600)
+        return report
+    except OSError:
+        return None
+
+
+
 def _verify_acme_webroot(host: str, challenge_dir: Path) -> None:
     """Prove that the active Nginx vhost serves a readable ACME file."""
     probe_name = f"mihomo-probe-{secrets.token_urlsafe(24)}"
@@ -162,9 +228,13 @@ def _verify_acme_webroot(host: str, challenge_dir: Path) -> None:
                 f"Nginx ACME preflight returned HTTP {status} or unexpected content"
             )
     except Exception as exc:
+        diagnostic = _capture_acme_preflight_diagnostics(
+            host, challenge_dir, probe, exc
+        )
+        detail = f" Diagnostic snapshot: {diagnostic}" if diagnostic else ""
         raise RuntimeError(
             "ACME webroot preflight failed: Nginx cannot return the test challenge "
-            "file with HTTP 200. Certbot was not started."
+            "file with HTTP 200. Certbot was not started." + detail
         ) from exc
     finally:
         probe.unlink(missing_ok=True)
