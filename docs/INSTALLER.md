@@ -4,7 +4,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 ## Goals
 
-Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
+Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12/13 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
 The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, and can add one secret-path route to a compatible existing Nginx HTTPS server. It reuses the server's existing certificate and never provisions or renews certificates. It must not install Nginx, Caddy, or Docker.
 
@@ -236,7 +236,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 
 - Require root for installation and system-level management actions.
 - Support a preflight/check mode that makes no changes.
-- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
+- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12/13 (Bookworm) and Debian 13 (Trixie), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
 - Back up Nginx configuration and application state before changes.
@@ -262,7 +262,7 @@ To recreate the environment:
 python3 scripts/run_tests.py --recreate -q
 ```
 
-On minimal Ubuntu 24.04 / Debian 12 images without venv support, install the OS prerequisite once:
+On minimal Ubuntu 24.04 / Debian 12/13 images without venv support, install the OS prerequisite once:
 
 ```bash
 sudo apt-get update
@@ -278,6 +278,6 @@ Then rerun the test helper. The production installer separately installs `python
 3. **Nginx route integration** — existing HTTPS server discovery, certificate SAN validation, managed secret-path include, safe refusal, and rollback.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
+6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12/13 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
 
 No production VPS changes are part of repository development.
