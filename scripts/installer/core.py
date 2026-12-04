@@ -648,9 +648,6 @@ def reinstall(source_dir: Path) -> None:
     backup_install = backup_root / INSTALL_DIR.as_posix().lstrip("/")
     backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
     had_unit = UNIT_FILE.is_file()
-    shutil.copytree(INSTALL_DIR, backup_install, symlinks=True)
-    if had_unit:
-        shutil.copy2(UNIT_FILE, backup_unit)
     try:
         if had_unit:
             _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
