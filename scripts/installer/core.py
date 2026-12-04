@@ -761,6 +761,7 @@ def _restore_lifecycle_tree(source: Path, target: Path, uid: int, gid: int) -> N
 def reinstall(
     source_dir: Path, *, preserve_data: bool,
     username: str | None = None, password: str | None = None,
+    access_mode: str | None = None, access_host: str | None = None,
 ) -> None:
     """Rebuild the runtime with a fresh port/path; optionally reset application data."""
     state = _validate_lifecycle_paths()
@@ -785,15 +786,38 @@ def reinstall(
     if not preserve_data:
         if username is None or password is None:
             raise RuntimeError("Clean reinstall requires new administrative credentials")
+        if access_mode not in {"ip", "domain"} or not access_host:
+            raise RuntimeError("Clean reinstall requires a new IP address or domain name")
         username = validate_admin_username(username)
         password = validate_admin_password(password)
+        if access_mode == "domain":
+            access_host = validate_domain(access_host)
+        else:
+            access_host = validate_ipv4(access_host)
+        target = check_target(
+            access_host if access_mode == "domain" else None,
+            access_host if access_mode == "ip" else None,
+        )
+        if target is None or not target.ok:
+            raise RuntimeError(target.detail if target else "Invalid access target")
+    else:
+        access_mode, access_host = state.access_mode, state.access_host
 
     had_unit = UNIT_FILE.is_file()
     old_route = bool(state.nginx_server_file and state.nginx_include_file)
     old_port, old_path = state.internal_port, state.ui_path
     new_port, new_path = choose_loopback_port(), generate_ui_path()
+    same_nginx_target = (
+        access_mode == state.access_mode and access_host == state.access_host
+    )
     updated_state = replace(
-        state, internal_port=new_port, ui_path=new_path,
+        state,
+        access_mode=access_mode,
+        access_host=access_host,
+        internal_port=new_port,
+        ui_path=new_path,
+        nginx_server_file=state.nginx_server_file if same_nginx_target else None,
+        nginx_include_file=state.nginx_include_file if same_nginx_target else None,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
     if had_unit:
@@ -819,6 +843,7 @@ def reinstall(
     backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
     route_created = False
     route_updated = False
+    old_route_removed = False
 
     try:
         _copy_runtime_source(source_dir, clean=not preserve_data)
@@ -851,18 +876,23 @@ def reinstall(
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
         _check_local_health(new_port)
 
-        if old_route:
+        if old_route and same_nginx_target:
             update_nginx_route(
                 state.nginx_server_file, state.nginx_include_file,
                 old_port, old_path, new_port, new_path, state.access_host,
             )
             route_updated = True
         else:
+            if old_route:
+                rollback_nginx_route(
+                    state.nginx_server_file, state.nginx_include_file, old_port, old_path
+                )
+                old_route_removed = True
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
                     server_file, include_file = configure_nginx_route(
-                        state.access_mode, state.access_host, new_port, new_path
+                        access_mode, access_host, new_port, new_path
                     )
                     route_created = True
                     updated_state = replace(
@@ -906,6 +936,16 @@ def reinstall(
             if had_unit:
                 _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
                 _check_local_health(old_port)
+            if old_route_removed:
+                restored_server, restored_include = configure_nginx_route(
+                    state.access_mode, state.access_host, old_port, old_path
+                )
+                original_state = load_state(STATE_FILE)
+                save_state(
+                    STATE_FILE,
+                    replace(original_state, nginx_server_file=restored_server,
+                            nginx_include_file=restored_include),
+                )
         except Exception as rollback_exc:
             raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from rollback_exc
         raise RuntimeError(
