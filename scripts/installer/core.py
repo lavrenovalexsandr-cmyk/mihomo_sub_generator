@@ -300,7 +300,10 @@ def _configure_automatic_web_access(
         configure_ip_tls(access_host, port, ui_path)
     else:
         configure_domain_tls(access_host, port, ui_path)
-    return "provisioned", None, None
+    server_file, include_file = configure_nginx_route(
+        access_mode, access_host, port, ui_path
+    )
+    return "provisioned", server_file, include_file
 
 
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
@@ -476,7 +479,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
                     access_mode, access_host, port, ui_path
                 )
-                if web_access_kind == "existing":
+                if nginx_server_file and nginx_include_file:
                     state = replace(
                         state,
                         nginx_server_file=nginx_server_file,
