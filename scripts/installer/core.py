@@ -788,17 +788,30 @@ def reinstall(
         username = validate_admin_username(username)
         password = validate_admin_password(password)
 
+    had_unit = UNIT_FILE.is_file()
+    old_route = bool(state.nginx_server_file and state.nginx_include_file)
+    old_port, old_path = state.internal_port, state.ui_path
+    if had_unit:
+        _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
+
     backup_paths = [INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE]
     if state.nginx_server_file:
         backup_paths.extend([Path(state.nginx_server_file), Path("/etc/nginx/mihomo-sub-generator")])
-    backup_root = _create_lifecycle_backup("reinstall", backup_paths)
+    try:
+        backup_root = _create_lifecycle_backup("reinstall", backup_paths)
+    except Exception as backup_exc:
+        if had_unit:
+            try:
+                _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
+            except Exception as restart_exc:
+                raise RuntimeError(
+                    f"Could not create the pre-reinstall backup ({backup_exc}); service restart also failed ({restart_exc})"
+                ) from restart_exc
+        raise
     backup_install = backup_root / INSTALL_DIR.as_posix().lstrip("/")
     backup_state = backup_root / STATE_DIR.as_posix().lstrip("/")
     backup_config = backup_root / CONFIG_DIR.as_posix().lstrip("/")
     backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
-    had_unit = UNIT_FILE.is_file()
-    old_route = bool(state.nginx_server_file and state.nginx_include_file)
-    old_port, old_path = state.internal_port, state.ui_path
     new_port, new_path = choose_loopback_port(), generate_ui_path()
     updated_state = replace(
         state, internal_port=new_port, ui_path=new_path,
@@ -808,8 +821,6 @@ def reinstall(
     route_updated = False
 
     try:
-        if had_unit:
-            _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
         _copy_runtime_source(source_dir, clean=not preserve_data)
         venv_dir = INSTALL_DIR / ".venv"
         if venv_dir.exists():
