@@ -407,7 +407,6 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             raise RuntimeError("Installation cancelled by user")
         nginx_server_file = None
         nginx_include_file = None
-        web_access_kind = None
         if web_choice == "automatic":
             try:
                 nginx_server_file, nginx_include_file = configure_nginx_route(
@@ -467,12 +466,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print("Credentials and generated secrets were written to a root-managed environment file.")
     if web_choice == "automatic":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        if web_access_kind == "provisioned":
-            print("Nginx was installed by this installer and a dedicated HTTPS virtual host was configured.")
-            print("A Let's Encrypt certificate was issued and automatic renewal was enabled.")
-        else:
-            print("The existing HTTPS certificate and Nginx server block were reused.")
-            print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
+        print("The existing HTTPS certificate and Nginx server block were reused.")
+        print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
     else:
         print("Web-server configuration: skipped.")
         print("The application is installed and running on loopback only; it is not publicly reachable yet.")
