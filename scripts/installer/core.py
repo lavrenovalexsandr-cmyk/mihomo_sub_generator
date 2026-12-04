@@ -51,6 +51,27 @@ NGINX = "/usr/sbin/nginx"
 USERADD = "/usr/sbin/useradd"
 APT_GET = "/usr/bin/apt-get"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
+def _print_tls_challenge_diagnostics(error: Exception) -> None:
+    """Show actionable TLS diagnostics only for an ACME challenge failure."""
+    if "some challenges have failed" not in str(error).casefold():
+        return
+    message = """TLS certificate validation failed (ACME HTTP-01 challenge).
+Certbot's summary does not identify the exact cause.
+
+Common causes include:
+  - inbound TCP port 80 is not reachable from the internet;
+  - the domain's DNS records do not point to this server;
+  - requests are not reaching this server's Nginx instance;
+  - the ACME challenge URL cannot be served publicly.
+
+Detailed Certbot log:
+  /var/log/mihomo-sub-generator-tls/letsencrypt.log
+
+Inspect it with:
+  sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log"""
+    print(f"\\033[38;5;208m{message}\\033[0m")
+
+
 IGNORED_SOURCE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
     "data", "backups", ".pytest_cache", ".mypy_cache",
@@ -457,6 +478,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                     break
                 except Exception as exc:
                     print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
+                    _print_tls_challenge_diagnostics(exc)
                     if nginx_preexisting:
                         print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
                     else:
@@ -932,6 +954,7 @@ def reinstall(
                         break
                     except Exception as exc:
                         print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
+                        _print_tls_challenge_diagnostics(exc)
                         print("No application route was applied; the previous installation will be restored if you cancel.")
                         web_choice = _ask_web_setup()
                         if web_choice == "automatic":
