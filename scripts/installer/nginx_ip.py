@@ -21,11 +21,11 @@ from .commands import run_command
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 APT_GET = "/usr/bin/apt-get"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
+CERTBOT_VENV = Path("/opt/mihomo-sub-generator-certbot")
 WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
+LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator-tls/letsencrypt")
+LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator-tls/letsencrypt-work")
+LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator-tls/letsencrypt-logs")
 LE_ARGS = ["--config-dir", str(LE_CONFIG_DIR), "--work-dir", str(LE_WORK_DIR), "--logs-dir", str(LE_LOGS_DIR)]
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
 RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
@@ -105,26 +105,11 @@ server {{
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
 
-    location = {ui_path.rstrip("/")} {{
-        return 301 https://{ip}{ui_path};
-    }}
-
-    location ^~ {ui_path} {{
-        proxy_pass http://127.0.0.1:{port};
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_redirect off;
-    }}
-
     location / {{
         return 404;
     }}
 }}
 """
-
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
     try:
