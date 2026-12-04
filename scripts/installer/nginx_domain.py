@@ -28,6 +28,14 @@ RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer
 DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
 
 
+def render_deploy_hook() -> str:
+    return """#!/bin/sh
+set -eu
+/usr/sbin/nginx -t
+/usr/bin/systemctl reload nginx
+"""
+
+
 def validate_domain(value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Domain must be a string")
