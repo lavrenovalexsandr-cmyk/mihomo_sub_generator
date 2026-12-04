@@ -8,6 +8,16 @@ Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04
 
 The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, and can add one secret-path route to a compatible existing Nginx HTTPS server. It reuses the server's existing certificate and never provisions or renews certificates. It must not install Nginx, Caddy, or Docker.
 
+### One-command bootstrap
+
+For disposable testing of the current pull-request branch, run the following from a root shell:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/lavrenovalexsandr-cmyk/mihomo_sub_generator/feature/vps-installer/install.sh)
+```
+
+The small `install.sh` bootstrap downloads the branch archive from GitHub, verifies that the expected application files are present, extracts it into a private temporary directory, and starts the interactive Python installer. It does not require Git and removes the temporary source directory on exit. This branch URL is for testing only; the stable public command will use a tagged release or `main` after the installer is approved.
+
 Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
 
 ## Fixed architecture
