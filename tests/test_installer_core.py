@@ -473,3 +473,17 @@ def test_shared_source_validation_requires_complete_deployment_payload(tmp_path)
     (source / "templates" / "by_Lavrenov.yaml").write_text("template", encoding="utf-8")
     assert core._validate_source_tree(source) == source.resolve()
 
+def test_tls_challenge_failure_prints_orange_actionable_diagnostics(capsys):
+    core._print_tls_challenge_diagnostics(RuntimeError("certbot failed: Some challenges have failed"))
+    output = capsys.readouterr().out
+    assert "\\x1b[38;5;208m" in output
+    assert "ACME HTTP-01 challenge" in output
+    assert "does not identify the exact cause" in output
+    assert "sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log" in output
+    assert "port 80" in output
+
+
+def test_tls_challenge_diagnostics_are_not_printed_for_other_errors(capsys):
+    core._print_tls_challenge_diagnostics(RuntimeError("nginx -t failed"))
+    assert capsys.readouterr().out == ""
+
