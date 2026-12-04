@@ -187,7 +187,7 @@ def _print_service_start_diagnostics() -> None:
         (["/usr/bin/journalctl", "-u", f"{SERVICE_NAME}.service", "-n", "50",
           "--no-pager", "-o", "short-precise"], "recent service journal"),
     )
-    print("\\nService startup diagnostics (captured before installer rollback):", file=sys.stderr)
+    print("\nService startup diagnostics (captured before installer rollback):", file=sys.stderr)
     for command, label in commands:
         try:
             result = subprocess.run(
@@ -197,7 +197,7 @@ def _print_service_start_diagnostics() -> None:
         except (OSError, subprocess.SubprocessError) as exc:
             output = f"Could not collect {label}: {exc.__class__.__name__}: {exc}"
         if output:
-            print(f"--- {label} ---\\n{output}", file=sys.stderr)
+            print(f"--- {label} ---\n{output}", file=sys.stderr)
 
 
 def _preflight_for_apply() -> None:
