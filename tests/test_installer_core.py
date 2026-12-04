@@ -476,7 +476,7 @@ def test_shared_source_validation_requires_complete_deployment_payload(tmp_path)
 def test_tls_challenge_failure_prints_orange_actionable_diagnostics(capsys):
     core._print_tls_challenge_diagnostics(RuntimeError("certbot failed: Some challenges have failed"))
     output = capsys.readouterr().out
-    assert "\\x1b[38;5;208m" in output
+    assert "\x1b[38;5;208m" in output
     assert "ACME HTTP-01 challenge" in output
     assert "does not identify the exact cause" in output
     assert "sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log" in output
