@@ -206,10 +206,21 @@ def _check_path_conflict(block: ServerBlock, ui_path: str) -> None:
             raise RuntimeError("The generated secret path conflicts with an existing Nginx location")
 
 
-def _atomic_write(path: Path, data: str, mode: int = 0o644) -> None:
+def _atomic_write(
+    path: Path,
+    data: str,
+    mode: int = 0o644,
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> None:
     fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temporary = Path(temporary_name)
     try:
+        if path.exists():
+            shutil.copystat(path, temporary)
+        if uid is not None and gid is not None:
+            os.fchown(fd, uid, gid)
         os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(data)
@@ -306,7 +317,11 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         backup_created = True
         insertion = f"\n    {MARKER}\n    include {ROUTE_FILE};\n"
         updated = actual[:block.end] + insertion + actual[block.end:]
-        _atomic_write(block.source, updated, stat_mode(block.source))
+        metadata = block.source.stat()
+        _atomic_write(
+            block.source, updated, stat_mode(block.source),
+            uid=metadata.st_uid, gid=metadata.st_gid,
+        )
         server_modified = True
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
