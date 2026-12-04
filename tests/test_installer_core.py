@@ -182,9 +182,9 @@ def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, 
     assert core._ask_action() == "reinstall"
     assert core._ask_action() == "exit"
     output = capsys.readouterr().out
-    assert "1) Установить" in output
-    assert "2) Удалить" in output
-    assert "3) Переустановить" in output
+    assert "1) Install" in output
+    assert "2) Remove" in output
+    assert "3) Reinstall" in output
 
 
 def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
@@ -194,8 +194,8 @@ def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
     assert core._ask_removal_mode() == "preserve"
     assert core._ask_removal_mode() == "back"
     output = capsys.readouterr().out
-    assert "Полное удаление" in output
-    assert "С сохранением данных" in output
+    assert "Full removal" in output
+    assert "Remove while preserving data" in output
 
 
 def test_installation_presence_checks_all_managed_paths(monkeypatch, tmp_path):
