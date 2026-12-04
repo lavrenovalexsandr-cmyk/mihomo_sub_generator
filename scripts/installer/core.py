@@ -1156,7 +1156,7 @@ def main() -> int:
         if action == "remove":
             if not present:
                 print("No installation was detected.")
-                return 1
+                continue
             mode = _ask_removal_mode()
             if mode == "back":
                 continue
