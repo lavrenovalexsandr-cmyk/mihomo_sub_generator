@@ -286,9 +286,15 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     renewal_timer_enable_attempted = False
     certbot: Path | None = None
     try:
-        for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
+        # Keep Certbot diagnostics across failed attempts. The log directory is
+        # deliberately reusable; certificate state, work state and webroot are not.
+        for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, WEBROOT):
             if cert_path.exists() or cert_path.is_symlink():
                 raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
+        if LE_LOGS_DIR.is_symlink() or (LE_LOGS_DIR.exists() and not LE_LOGS_DIR.is_dir()):
+            raise RuntimeError(f"Certbot log path is not a directory: {LE_LOGS_DIR}")
+        LE_LOGS_DIR.mkdir(mode=0o700, parents=False, exist_ok=True)
+        os.chmod(LE_LOGS_DIR, 0o700)
         if DEFAULT_LINK.is_symlink():
             answer = input(
                 "The enabled Nginx default-site file will be disabled so the IP certificate "
@@ -306,7 +312,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         for directory, mode in (
             (LE_CONFIG_DIR, 0o700),
             (LE_WORK_DIR, 0o700),
-            (LE_LOGS_DIR, 0o700),
             (WEBROOT, 0o755),
         ):
             directory.mkdir(mode=mode, parents=False, exist_ok=False)
