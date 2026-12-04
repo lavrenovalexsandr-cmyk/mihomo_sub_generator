@@ -19,7 +19,6 @@ import socket
 import subprocess
 import stat
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
