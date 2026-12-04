@@ -459,7 +459,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 try:
                     save_state(STATE_FILE, state)
                 except Exception:
-                    rollback_nginx_route(nginx_server_file, nginx_include_file)
+                    rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
                     raise
             except Exception as exc:
                 print(f"Automatic Nginx integration was not applied: {exc}")
