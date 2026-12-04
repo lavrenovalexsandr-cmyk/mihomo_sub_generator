@@ -961,12 +961,12 @@ def reinstall(
         print("Database, generated files, local templates, credentials and application secrets were reset.")
     print(f"New internal listener: 127.0.0.1:{new_port}")
     print(f"New administrative URL path: {new_path}")
-    if old_route or route_created:
-        print(f"Administrative URL: https://{state.access_host}{new_path}")
+    if route_updated or route_created:
+        print(f"Administrative URL: https://{access_host}{new_path}")
         print("The managed Nginx route now uses the new port and secret URL path.")
     else:
         print("No managed Nginx route is configured. The application is available on loopback only.")
-        print(f"Planned URL after manual integration: https://{state.access_host}{new_path}")
+        print(f"Planned URL after manual integration: https://{access_host}{new_path}")
         _manual_proxy_instructions(new_port, new_path)
 
 
@@ -1148,19 +1148,21 @@ def main() -> int:
             print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
         else:
             print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
-            print("The saved domain/IP and existing HTTPS certificate will be retained.")
+            print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
         print("A new internal port and secret administrative URL path will be generated.")
         print("Any verified managed Nginx route will be updated to use the new values.")
         if input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return 0
-        username = password = None
+        username = password = access_mode = access_host = None
         if mode == "clean":
             username, password = _ask_credentials()
+            access_mode, access_host = _ask_access_target()
         try:
             reinstall(
                 args.source_dir, preserve_data=(mode == "preserve"),
                 username=username, password=password,
+                access_mode=access_mode, access_host=access_host,
             )
         except Exception as exc:
             print(f"Reinstallation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
