@@ -285,3 +285,53 @@ def test_managed_unit_accepts_current_and_legacy_installer_versions(monkeypatch,
     core._validate_managed_unit(state)
     unit_path.write_text(expected.replace(f" --root-path {state.ui_path.rstrip('/')}", ""), encoding="utf-8")
     core._validate_managed_unit(state)
+
+
+
+def test_automatic_web_access_reuses_existing_nginx_without_certbot(monkeypatch, tmp_path):
+    nginx = tmp_path / "nginx"
+    nginx.write_text("binary", encoding="utf-8")
+    monkeypatch.setattr(core, "NGINX", str(nginx))
+    calls = []
+    monkeypatch.setattr(
+        core, "configure_nginx_route",
+        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
+    )
+    monkeypatch.setattr(core, "configure_ip_tls", lambda *args: pytest.fail("IP Certbot flow must not run"))
+    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: pytest.fail("domain Certbot flow must not run"))
+
+    kind, server, include = core._configure_automatic_web_access(
+        "domain", "panel.example.com", 38127, "/AbCdEf0123456789AbCdEf0123456789/"
+    )
+
+    assert kind == "existing"
+    assert server == "/etc/nginx/site.conf"
+    assert include == "/etc/nginx/route.conf"
+    assert calls == [("route", ("domain", "panel.example.com", 38127, "/AbCdEf0123456789AbCdEf0123456789/"))]
+
+
+@pytest.mark.parametrize(
+    ("mode", "host", "expected"),
+    [
+        ("ip", "89.125.129.24", "ip"),
+        ("domain", "panel.example.com", "domain"),
+    ],
+)
+def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
+    monkeypatch, tmp_path, mode, host, expected
+):
+    monkeypatch.setattr(core, "NGINX", str(tmp_path / "nginx-not-installed"))
+    calls = []
+    monkeypatch.setattr(core, "configure_nginx_route", lambda *args: pytest.fail("existing-Nginx route flow must not run"))
+    monkeypatch.setattr(core, "configure_ip_tls", lambda *args: calls.append(("ip", args)))
+    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: calls.append(("domain", args)))
+
+    kind, server, include = core._configure_automatic_web_access(
+        mode, host, 38127, "/AbCdEf0123456789AbCdEf0123456789/"
+    )
+
+    assert kind == "provisioned"
+    assert server is None
+    assert include is None
+    assert len(calls) == 1
+    assert calls[0][0] == expected
