@@ -371,12 +371,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         if renewal_timer_enable_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                            check=False, capture_output=True, text=True)
-        if certbot is not None:
-            for cert_name in (ip, "mihomo-ip-staging"):
-                subprocess.run(
-                    [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
-                    check=False, capture_output=True, text=True, timeout=120,
-                )
+        # The complete temporary Certbot config directory is removed below.
+        # Do not run "certbot delete" here: it can overwrite the original
+        # challenge failure in letsencrypt.log with a secondary missing-cert error.
         for created_file in reversed(created_files):
             created_file.unlink(missing_ok=True)
         for directory in reversed(created_directories):
