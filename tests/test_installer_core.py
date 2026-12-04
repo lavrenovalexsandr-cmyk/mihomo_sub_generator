@@ -187,6 +187,21 @@ def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, 
     assert "3) Reinstall" in output
 
 
+def test_reinstall_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
+    answers = iter(["3", "0"])
+    monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(core, "_installation_present", lambda: False)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core.main() == 0
+
+    output = capsys.readouterr().out
+    assert "No saved installation was detected. Choose 'Install' first." in output
+    assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
+    assert "Exiting." in output
+
+
 def test_reinstall_menu_offers_preserve_clean_and_back(monkeypatch, capsys):
     answers = iter(["x", "1", "2", "0"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
@@ -317,6 +332,27 @@ def test_automatic_web_access_reuses_existing_nginx_without_certbot(monkeypatch,
         ("domain", "panel.example.com", "domain"),
     ],
 )
+def test_automatic_web_access_can_retry_tls_after_nginx_was_installed(monkeypatch, tmp_path):
+    nginx = tmp_path / "nginx"
+    nginx.write_text("installed by previous failed attempt", encoding="utf-8")
+    monkeypatch.setattr(core, "NGINX", str(nginx))
+    calls = []
+    monkeypatch.setattr(
+        core, "configure_nginx_route",
+        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
+    )
+    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: calls.append(("tls", args)))
+
+    kind, _server, _include = core._configure_automatic_web_access(
+        "domain", "panel.example.com", 38127,
+        "/AbCdEf0123456789AbCdEf0123456789/", provision_tls=True,
+    )
+
+    assert kind == "provisioned"
+    assert calls[0][0] == "tls"
+    assert calls[1][0] == "route"
+
+
 def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
     monkeypatch, tmp_path, mode, host, expected
 ):
