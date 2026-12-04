@@ -1097,86 +1097,89 @@ def main() -> int:
         print("--apply must be run as root.", file=sys.stderr)
         return 2
 
-    action = _ask_action()
-    if action == "exit":
-        print("Exiting.")
-        return 0
-    present = _installation_present()
+    # Back from a submenu returns to this lifecycle menu without terminating
+    # the installer or recursively invoking main().
+    while True:
+        action = _ask_action()
+        if action == "exit":
+            print("Exiting.")
+            return 0
+        present = _installation_present()
 
-    if action == "install":
-        if present:
-            print("An existing installation was detected. Choose 'Reinstall' to select a data-preserving or clean reinstall.")
-            return 1
-        print("\nA new installation will be performed.")
-        if input("Continue? [y/N]: ").strip().lower() not in {"y", "yes"}:
-            print("Cancelled.")
-            return 0
-        username, password = _ask_credentials()
-        access_mode, access_host = _ask_access_target()
-        try:
-            install(args.source_dir, username, password, access_mode, access_host)
-        except Exception as exc:
-            print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-            return 1
-        return 0
-
-    if action == "remove":
-        if not present:
-            print("No installation was detected.")
-            return 1
-        mode = _ask_removal_mode()
-        if mode == "back":
-            return 0
-        warning = ("FULL REMOVAL, including the database and all data"
-                   if mode == "full" else "application removal while PRESERVING data")
-        print(f"\nWARNING: {warning}.")
-        if input("Type REMOVE to confirm: ").strip() != "REMOVE":
-            print("Removal cancelled.")
-            return 0
-        try:
-            uninstall(preserve_data=(mode == "preserve"))
-        except Exception as exc:
-            print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-            return 1
-        return 0
-
-    if action == "reinstall":
-        if not present:
-            print("No saved installation was detected. Choose 'Install' first.")
-            return 1
-        mode = _ask_reinstall_mode()
-        if mode == "back":
-            return 0
-        if mode == "preserve":
-            print("\nApplication code and virtual environment will be rebuilt.")
-            print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
-        else:
-            print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
-            print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
-        print("A new internal port and secret administrative URL path will be generated.")
-        print("Any verified managed Nginx route will be updated to use the new values.")
-        if mode == "clean":
-            if input("Type CLEAN to confirm the destructive clean reinstall: ").strip() != "CLEAN":
-                print("Clean reinstallation cancelled.")
+        if action == "install":
+            if present:
+                print("An existing installation was detected. Choose 'Reinstall' to select a data-preserving or clean reinstall.")
+                return 1
+            print("\\nA new installation will be performed.")
+            if input("Continue? [y/N]: ").strip().lower() not in {"y", "yes"}:
+                print("Cancelled.")
                 return 0
-        elif input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
-            print("Cancelled.")
-            return 0
-        username = password = access_mode = access_host = None
-        if mode == "clean":
             username, password = _ask_credentials()
             access_mode, access_host = _ask_access_target()
-        try:
-            reinstall(
-                args.source_dir, preserve_data=(mode == "preserve"),
-                username=username, password=password,
-                access_mode=access_mode, access_host=access_host,
-            )
-        except Exception as exc:
-            print(f"Reinstallation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-            return 1
-        return 0
-    return 2
+            try:
+                install(args.source_dir, username, password, access_mode, access_host)
+            except Exception as exc:
+                print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            return 0
+
+        if action == "remove":
+            if not present:
+                print("No installation was detected.")
+                return 1
+            mode = _ask_removal_mode()
+            if mode == "back":
+                continue
+            warning = ("FULL REMOVAL, including the database and all data"
+                       if mode == "full" else "application removal while PRESERVING data")
+            print(f"\\nWARNING: {warning}.")
+            if input("Type REMOVE to confirm: ").strip() != "REMOVE":
+                print("Removal cancelled.")
+                return 0
+            try:
+                uninstall(preserve_data=(mode == "preserve"))
+            except Exception as exc:
+                print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            return 0
+
+        if action == "reinstall":
+            if not present:
+                print("No saved installation was detected. Choose 'Install' first.")
+                return 1
+            mode = _ask_reinstall_mode()
+            if mode == "back":
+                continue
+            if mode == "preserve":
+                print("\\nApplication code and virtual environment will be rebuilt.")
+                print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
+            else:
+                print("\\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
+                print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
+            print("A new internal port and secret administrative URL path will be generated.")
+            print("Any verified managed Nginx route will be updated to use the new values.")
+            if mode == "clean":
+                if input("Type CLEAN to confirm the destructive clean reinstall: ").strip() != "CLEAN":
+                    print("Clean reinstallation cancelled.")
+                    return 0
+            elif input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
+                print("Cancelled.")
+                return 0
+            username = password = access_mode = access_host = None
+            if mode == "clean":
+                username, password = _ask_credentials()
+                access_mode, access_host = _ask_access_target()
+            try:
+                reinstall(
+                    args.source_dir, preserve_data=(mode == "preserve"),
+                    username=username, password=password,
+                    access_mode=access_mode, access_host=access_host,
+                )
+            except Exception as exc:
+                print(f"Reinstallation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            return 0
+        return 2
 
 if __name__ == "__main__":
     raise SystemExit(main())
