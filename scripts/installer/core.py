@@ -700,15 +700,9 @@ def reinstall(source_dir: Path) -> None:
 
 def uninstall(preserve_data: bool) -> None:
     """Remove verified installer files, optionally retaining persistent state."""
-    if not STATE_FILE.is_file() or not ENV_FILE.is_file():
-        raise RuntimeError("Installation metadata or environment is missing; refusing unsafe removal")
-    for directory in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
-        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
-            raise RuntimeError(f"Managed path is not a real directory: {directory}")
-    for file_path in (STATE_FILE, ENV_FILE, UNIT_FILE):
-        if file_path.is_symlink():
-            raise RuntimeError(f"Managed file is a symlink: {file_path}")
-    state = load_state(STATE_FILE)
+    state = _validate_lifecycle_paths()
+    if UNIT_FILE.is_symlink():
+        raise RuntimeError("systemd unit is a symlink; refusing removal")
     if UNIT_FILE.is_symlink():
         raise RuntimeError("systemd unit is a symlink; refusing removal")
     unit_exists = UNIT_FILE.is_file()
