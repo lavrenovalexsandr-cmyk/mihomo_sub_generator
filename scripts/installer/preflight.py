@@ -41,7 +41,7 @@ def parse_os_release(content: str) -> dict[str, str]:
 def supported_distribution(os_info: dict[str, str]) -> bool:
     distro = os_info.get("ID", "").lower()
     version = os_info.get("VERSION_ID", "")
-    return (distro == "ubuntu" and version == "24.04") or (distro == "debian" and version == "12")
+    return (distro == "ubuntu" and version == "24.04") or (distro == "debian" and version in {"12", "13"})
 
 
 def supported_architecture(machine: str) -> str | None:
