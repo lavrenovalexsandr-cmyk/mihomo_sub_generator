@@ -332,7 +332,7 @@ def rollback_nginx_route(server_file: str, include_file: str) -> None:
     if include != ROUTE_FILE or not BACKUP_FILE.is_file() or not server.is_file():
         raise RuntimeError("Managed Nginx backup or include is missing; refusing an unsafe rollback")
     current = server.read_text(encoding="utf-8")
-    expected = f"{MARKER}\\n    include {ROUTE_FILE};"
+    expected = f"{MARKER}\n    include {ROUTE_FILE};"
     if current.count(expected) != 1:
         raise RuntimeError("The Nginx server file has changed since installation; refusing to overwrite manual edits")
     shutil.copy2(BACKUP_FILE, server)
