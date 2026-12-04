@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+import stat
 
 import pytest
 
@@ -87,6 +89,62 @@ def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
     assert "NoNewPrivileges=true" in unit
     assert "ProtectSystem=strict" in unit
     assert "ReadWritePaths=/var/lib/mihomo-sub-generator" in unit
+
+
+
+def test_service_entrypoint_rejects_directories_not_traversable_by_service_user(monkeypatch, tmp_path):
+    install_dir = tmp_path / "app"
+    venv_dir = install_dir / ".venv"
+    bin_dir = venv_dir / "bin"
+    bin_dir.mkdir(parents=True)
+    entrypoint = bin_dir / "uvicorn"
+    entrypoint.write_text("#!/usr/bin/python3\n", encoding="utf-8")
+    entrypoint.chmod(0o755)
+    for path in (install_dir, venv_dir, bin_dir):
+        path.chmod(0o755)
+    monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
+
+    assert core._validate_service_entrypoint() == entrypoint
+
+    venv_dir.chmod(0o700)
+    with pytest.raises(RuntimeError, match="cannot traverse"):
+        core._validate_service_entrypoint()
+
+
+def test_venv_creation_temporarily_uses_safe_permissions_and_restores_umask(monkeypatch, tmp_path):
+    install_dir = tmp_path / "app"
+    install_dir.mkdir()
+    (install_dir / "requirements.txt").write_text("example==1.0\n", encoding="utf-8")
+    monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
+
+    class FakeEnvBuilder:
+        def __init__(self, **kwargs):
+            assert kwargs == {"with_pip": True, "clear": False, "symlinks": True}
+
+        def create(self, path):
+            (path / "bin").mkdir(parents=True)
+            pip = path / "bin" / "pip"
+            pip.write_text("#!/bin/sh\n", encoding="utf-8")
+            pip.chmod(0o755)
+            uvicorn = path / "bin" / "uvicorn"
+            uvicorn.write_text("#!/bin/sh\n", encoding="utf-8")
+            uvicorn.chmod(0o755)
+
+    monkeypatch.setattr(core.venv, "EnvBuilder", FakeEnvBuilder)
+    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: None)
+
+    old_umask = os.umask(0o077)
+    try:
+        core._create_venv_and_install_requirements()
+        current_umask = os.umask(0)
+        os.umask(current_umask)
+        assert current_umask == 0o077
+    finally:
+        os.umask(old_umask)
+
+    assert stat.S_IMODE((install_dir / ".venv").stat().st_mode) == 0o755
+    assert stat.S_IMODE((install_dir / ".venv" / "bin").stat().st_mode) == 0o755
+    assert core._validate_service_entrypoint().is_file()
 
 def test_web_setup_menu_defaults_to_skip(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: "")
