@@ -100,7 +100,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
-5. Choice of automatic existing-Nginx integration, skipping web setup, or cancelling the installation.
+4. Choice of automatic existing-Nginx integration, skipping web setup, or cancelling the installation.
 6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:
