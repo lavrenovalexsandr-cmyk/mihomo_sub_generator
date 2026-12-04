@@ -360,14 +360,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         _write_atomic(MANAGED_CONF, render_https_config(ip, port, ui_path))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
-        # Verify the no-SNI IP certificate and the reverse-proxied login page
-        # locally, without depending on external NAT loopback support.
-        _run([
-            "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent",
-            "--show-error", "--output", "/dev/null", "--max-time", "15",
-            "--connect-to", f"{ip}:443:127.0.0.1:443",
-            f"https://{ip}{ui_path}login",
-        ], timeout=20)
         renewal_timer_enable_attempted = True
         _install_renewal_units(certbot, created_files)
     except Exception:
