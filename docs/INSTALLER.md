@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It must not install Caddy or Docker.
+The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, and can add one secret-path route to a compatible existing Nginx HTTPS server. It reuses the server's existing certificate and never provisions or renews certificates. It must not install Nginx, Caddy, or Docker.
 
 Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
 
@@ -56,7 +56,7 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain a Let's Encrypt certificate, verify the certificate and proxied login endpoint, and install a daily renewal timer. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+After the local health check, the installer offers three choices: configure automatically, skip web-server configuration, or cancel the installation. Automatic mode only reuses one unambiguous existing HTTPS server block and its existing certificate. It adds a managed include for the random UI path, runs `nginx -t`, and reloads Nginx only after validation succeeds. It does not create vhosts, change listeners, alter the root location, issue certificates, or install renewal timers. If the existing Nginx layout or certificate cannot be verified safely, the installer offers skip or cancel. Skip is a successful installation: the service remains active on loopback and manual proxy instructions are printed. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
@@ -65,7 +65,7 @@ The generated service environment contains credentials and secrets. Do not copy 
 The installer accepts either a public IPv4 address or a DNS domain for the administrative UI. The UI host and the 3x-ui standard subscription host are separate integration targets: the subscription integration must derive the latter from the effective `subURI` (or its fallback) rather than assuming it matches the UI host. Both modes use:
 
 - Nginx as the public reverse proxy.
-- HTTPS on public TCP port 443.
+- HTTPS on public TCP port 443, using the certificate already configured for the selected hostname or IP.
 - A random private application port on loopback.
 - A separately generated random web-interface path. The path is persisted and remains unchanged across updates.
 - No direct firewall exposure of the application port.
@@ -109,7 +109,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
-5. Confirmation before any potentially disruptive Nginx default-server certificate change.
+5. Choice of automatic existing-Nginx integration, skipping web setup, or cancelling the installation.
 6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:
@@ -128,44 +128,32 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 Nginx is an existing shared service. The installer must:
 
-1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
+1. Verify Nginx exists, is already active, and passes its configuration test. Never install, start, enable, disable, or replace a web server.
 2. Capture and inspect `nginx -T`, including included files and active server blocks.
 3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
 4. Back up every file before modifying it, preserving ownership and permissions.
 5. Use clearly marked managed snippets/includes for this application.
 6. Never create a second conflicting server block for an already configured hostname.
-7. For a domain, reuse the existing matching server block when safe; otherwise create a dedicated block only after proving that it does not conflict.
+7. For a domain, reuse exactly one existing HTTPS server block with an exact `server_name` match; never create a dedicated block.
 8. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
 9. For IP mode, account for the no-SNI/default-certificate behavior described above.
-10. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
+10. Do not configure ACME challenges or make any changes to port 80.
 11. Run `nginx -t` before reload. Reload only after a successful test.
 12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
 13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
-For IP mode, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
+For both access modes, automatic integration edits only one matching existing HTTPS server block after verifying its certificate SAN. The installer does not create or take over a virtual host. If the target cannot be matched exactly and safely, the user can skip web integration or cancel.
 
 ## HTTPS and certificate lifecycle
 
-### Domain mode
+### Existing certificate reuse
 
-- Normalize and validate the fully qualified domain name (including IDN-to-ASCII conversion) and require it to resolve in DNS.
-- Add an isolated HTTP vhost for that exact hostname to serve ACME HTTP-01 challenges; unrelated Nginx vhosts remain untouched.
-- Refuse to proceed if an exact hostname, `.domain` alias, or matching wildcard hostname is already configured in Nginx.
-- Obtain a publicly trusted Let's Encrypt certificate using Certbot webroot validation and verify that the certificate contains the requested DNS SAN.
-- Configure a dedicated HTTPS vhost for the domain, proxy the random UI path to the loopback app, and redirect HTTP to HTTPS.
-- Verify the login endpoint locally through the domain's TLS SNI and enable a daily renewal timer with a deploy hook that validates Nginx configuration before reload.
-- DNS resolution is checked before deployment; the ACME HTTP-01 request verifies that public DNS and inbound TCP 80 actually reach this VPS. The installer does not change firewall rules. Remove or correctly configure stale AAAA records if IPv6 does not reach this VPS.
+- Domain mode requires one existing HTTPS server block with an exact `server_name` match and an existing certificate containing the requested DNS SAN.
+- IP mode requires the existing IPv4 `default_server` HTTPS block because IP connections do not provide a usable SNI hostname. Its certificate must contain the requested IP SAN.
+- The installer adds only the random secret-path route to the selected server block. It does not configure HTTP, ACME challenges, certificate issuance, renewal, or firewall rules.
+- If the required block or certificate cannot be verified, automatic integration is refused and the user may skip or cancel.
 
-### IP mode
-
-- Validate a public global IPv4 address. The ACME request itself is the final reachability check; TCP 80 must be reachable from the public Internet.
-- Require Certbot 5.4+; it is installed in a dedicated Python virtual environment and its version is checked before use.
-- Request the Let's Encrypt `shortlived` profile (about 160 hours).
-- Configure Nginx certificate paths explicitly; do not assume Certbot's Nginx installer plugin supports IP certificates.
-- Verify automated renewal well before expiry and install a deploy hook that runs `nginx -t` before reload.
-- If port 80 / HTTP-01 is unavailable and no supported challenge method is configured, stop instead of weakening TLS or opening unexpected ports.
-
-Certificate renewal must be monitored and visible from the management CLI.
+The existing web-server configuration remains responsible for certificate issuance and renewal.
 
 ## 3x-ui and subscription integration
 
