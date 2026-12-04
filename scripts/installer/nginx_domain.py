@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import venv
 from pathlib import Path
+
+from .commands import run_command
 
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -47,12 +50,22 @@ def _validate_app(port: int, ui_path: str) -> None:
         raise ValueError("Invalid administrative UI path")
 
 
-def render_http_config(domain: str) -> str:
+def ipv6_available() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
+            listener.bind(("::1", 0))
+        return True
+    except OSError:
+        return False
+
+
+def render_http_config(domain: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
+    ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
-    server_name {domain};
+{ipv6_listen}    server_name {domain};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -68,14 +81,16 @@ server {{
 """
 
 
-def render_https_config(domain: str, port: int, ui_path: str) -> str:
+def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
     cert_dir = str(LE_CONFIG_DIR / "live" / domain)
+    http_ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
+    https_ipv6_listen = "    listen [::]:443 ssl;\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
-    server_name {domain};
+{http_ipv6_listen}    server_name {domain};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -91,13 +106,13 @@ server {{
 
 server {{
     listen 443 ssl;
-    server_name {domain};
+{https_ipv6_listen}    server_name {domain};
     access_log off;
 
     ssl_certificate {cert_dir}/fullchain.pem;
     ssl_certificate_key {cert_dir}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_cache shared:SSL:10m;
+    ssl_session_cache shared:MihomoDomainSSL:10m;
     ssl_session_timeout 1d;
 
     location = / {{
@@ -131,7 +146,7 @@ def render_deploy_hook() -> str:
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+        return run_command(command, timeout=timeout, capture_output=True)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
         detail = "; ".join(detail.splitlines()[-3:]) if detail else f"exit status {exc.returncode}"
@@ -150,14 +165,24 @@ def _check_domain_available(dump: str, domain: str) -> None:
         raise RuntimeError("Nginx does not include /etc/nginx/conf.d/*.conf; refusing to guess an insertion point")
     if MANAGED_CONF.exists() or MANAGED_CONF.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {MANAGED_CONF}")
-    for directive in re.findall(r"(?m)^\s*server_name\s+([^;]+);", uncommented):
-        names = directive.split()
-        if domain in names or f".{domain}" in names:
+    for directive in re.findall(r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented):
+        names = [name.lower() for name in directive.split()]
+        if domain in names or any(
+            name.startswith(".") and (
+                domain == name[1:] or (
+                    domain.endswith(name) and "." not in domain[:-len(name)]
+                )
+            )
+            for name in names
+        ):
             raise RuntimeError(f"Nginx already has a virtual host for {domain}; refusing to take it over")
     # Wildcard names can also claim this hostname.
-    if any(name.startswith("*.") and domain.endswith(name[1:]) for line in re.findall(
-        r"(?m)^\s*server_name\s+([^;]+);", uncommented
-    ) for name in line.split()):
+    if any(
+        name.startswith("*.") and domain.endswith(name[1:])
+        and "." not in domain[:-len(name[1:])]
+        for line in re.findall(r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented)
+        for name in line.lower().split()
+    ):
         raise RuntimeError(f"An existing wildcard Nginx virtual host may match {domain}; refusing to take it over")
 
 
@@ -190,7 +215,7 @@ def _install_certbot() -> Path:
     return certbot
 
 
-def _install_renewal_units(certbot: Path) -> None:
+def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     service = f"""[Unit]
 Description=Renew Mihomo Subscription Generator TLS certificate
 
@@ -210,7 +235,9 @@ Persistent=true
 WantedBy=timers.target
 """
     _write_atomic(RENEW_SERVICE, service)
+    created_files.append(RENEW_SERVICE)
     _write_atomic(RENEW_TIMER, timer)
+    created_files.append(RENEW_TIMER)
     _run([SYSTEMCTL, "daemon-reload"])
     _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
 
@@ -240,6 +267,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             raise RuntimeError(f"Refusing to overwrite existing renewal path: {path}")
 
     nginx_was_active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
+    nginx_was_enabled = subprocess.run([SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False).returncode == 0
     created_dirs: list[Path] = []
     created_files: list[Path] = []
     certbot: Path | None = None
@@ -255,7 +283,8 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
         created_dirs.append(challenge.parent)
 
-        _write_atomic(MANAGED_CONF, render_http_config(domain))
+        ipv6 = ipv6_available()
+        _write_atomic(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
         created_files.append(MANAGED_CONF)
         _run([NGINX, "-t"])
         if nginx_was_active:
@@ -286,7 +315,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         if f"DNS:{domain}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
 
-        _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path))
+        _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         _run([
@@ -296,7 +325,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             f"https://{domain}{ui_path}login",
         ], timeout=20)
         timer_attempted = True
-        _install_renewal_units(certbot)
+        _install_renewal_units(certbot, created_files)
     except Exception:
         if timer_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
@@ -319,6 +348,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
             else:
                 subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
                                capture_output=True, text=True)
-                subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
-                               capture_output=True, text=True)
+                if not nginx_was_enabled:
+                    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
+                                   capture_output=True, text=True)
         raise
