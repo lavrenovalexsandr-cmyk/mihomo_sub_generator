@@ -80,11 +80,10 @@ def _tokens(text: str) -> list[Token]:
 def _server_blocks(source: Path, text: str) -> list[ServerBlock]:
     tokens = _tokens(text)
     blocks: list[ServerBlock] = []
-    depth = 0
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if depth == 0 and token.value == "server" and i + 1 < len(tokens) and tokens[i + 1].value == "{":
+        if token.value == "server" and i + 1 < len(tokens) and tokens[i + 1].value == "{":
             open_index = i + 1
             level = 1
             j = open_index + 1
@@ -103,7 +102,14 @@ def _server_blocks(source: Path, text: str) -> list[ServerBlock]:
             current: list[str] = []
             while cursor < close_index:
                 value = tokens[cursor].value
-                if value == "{":
+                if value == "{" and nested == 0:
+                    if current:
+                        directives.append(tuple(current))
+                    current = []
+                    nested += 1
+                    cursor += 1
+                    continue
+                elif value == "{":
                     nested += 1
                 elif value == "}":
                     nested -= 1
@@ -125,10 +131,6 @@ def _server_blocks(source: Path, text: str) -> list[ServerBlock]:
             ))
             i = j
             continue
-        if token.value == "{":
-            depth += 1
-        elif token.value == "}":
-            depth -= 1
         i += 1
     return blocks
 
@@ -141,7 +143,7 @@ def _config_sources(dump: str) -> list[tuple[Path, str]]:
         end = matches[index + 1].start() if index + 1 < len(matches) else len(dump)
         path_text = match.group(1).strip()
         try:
-            path = Path(path_text)
+            path = Path(path_text).resolve(strict=True)
         except (OSError, ValueError):
             continue
         section = dump[match.end():end]
