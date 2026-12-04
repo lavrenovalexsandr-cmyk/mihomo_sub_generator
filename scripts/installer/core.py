@@ -348,6 +348,22 @@ def _create_account() -> tuple[int, int]:
     return account.pw_uid, account.pw_gid
 
 
+def _validate_source_tree(source_dir: Path) -> Path:
+    """Resolve and validate the exact source payload shared by install and reinstall."""
+    source_dir = source_dir.resolve()
+    required = (
+        source_dir / "app" / "main.py",
+        source_dir / "requirements.txt",
+        source_dir / "templates" / "by_Lavrenov.yaml",
+    )
+    if not all(path.is_file() for path in required):
+        raise RuntimeError(
+            "Source directory must contain app/main.py, requirements.txt, "
+            "and templates/by_Lavrenov.yaml"
+        )
+    return source_dir
+
+
 
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
     """Perform a first install. Existing product paths are never overwritten."""
@@ -358,11 +374,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     username = validate_admin_username(username)
     password = validate_admin_password(password)
     _preflight_for_apply()
-    source_dir = source_dir.resolve()
-    if (not (source_dir / "app" / "main.py").is_file()
-            or not (source_dir / "requirements.txt").is_file()
-            or not (source_dir / "templates" / "by_Lavrenov.yaml").is_file()):
-        raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
+    source_dir = _validate_source_tree(source_dir)
     target = check_target(access_host if access_mode == "domain" else None,
                           access_host if access_mode == "ip" else None)
     if target is None or not target.ok:
@@ -370,24 +382,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
 
     port = choose_loopback_port()
     ui_path = generate_ui_path()
-    secrets_map = {
-        "APP_SESSION_SECRET": secrets.token_urlsafe(48),
-        "APP_CSRF_SECRET": secrets.token_urlsafe(48),
-        "APP_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
-        "APP_INTERNAL_SUBSCRIPTION_SECRET": secrets.token_urlsafe(48),
-    }
-    environment = {
-        **secrets_map,
-        "APP_ADMIN_USERNAME": username,
-        "APP_ADMIN_PASSWORD": password,
-        "APP_BASE_PATH": ui_path.rstrip("/"),
-        "APP_COOKIE_SECURE": "true",
-        "PYTHONDONTWRITEBYTECODE": "1",
-        "APP_DATABASE_PATH": str(STATE_DIR / "app.sqlite3"),
-        "APP_OUTPUT_DIR": str(STATE_DIR / "generated"),
-        "APP_TEMPLATE_PATH": str(INSTALL_DIR / "templates" / "by_Lavrenov.yaml"),
-        "APP_PUBLIC_SUBSCRIPTION_INTERVAL": "3600",
-    }
+    environment = _fresh_environment(username, password, port, ui_path)
     state = InstallState(
         schema_version=1,
         access_mode=access_mode,
@@ -802,11 +797,7 @@ def reinstall(
         raise RuntimeError("The systemd unit is missing while application files remain; refusing an unsafe repair")
     if bool(state.nginx_server_file) != bool(state.nginx_include_file):
         raise RuntimeError("Incomplete Nginx integration metadata; refusing reinstallation")
-    source_dir = source_dir.resolve()
-    if (not (source_dir / "app" / "main.py").is_file()
-            or not (source_dir / "requirements.txt").is_file()
-            or not (source_dir / "templates" / "by_Lavrenov.yaml").is_file()):
-        raise RuntimeError("Source directory must contain app/main.py, requirements.txt, and templates/by_Lavrenov.yaml")
+    source_dir = _validate_source_tree(source_dir)
     try:
         account = pwd.getpwnam(SERVICE_USER)
         group = grp.getgrnam(SERVICE_GROUP)
