@@ -1154,7 +1154,11 @@ def main() -> int:
             print("A new public IP/domain target will be requested. Existing host-managed certificates will not be changed.")
         print("A new internal port and secret administrative URL path will be generated.")
         print("Any verified managed Nginx route will be updated to use the new values.")
-        if input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
+        if mode == "clean":
+            if input("Type CLEAN to confirm the destructive clean reinstall: ").strip() != "CLEAN":
+                print("Clean reinstallation cancelled.")
+                return 0
+        elif input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return 0
         username = password = access_mode = access_host = None
