@@ -187,6 +187,21 @@ def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, 
     assert "3) Reinstall" in output
 
 
+def test_remove_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
+    answers = iter(["2", "0"])
+    monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(core, "_installation_present", lambda: False)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core.main() == 0
+
+    output = capsys.readouterr().out
+    assert "No installation was detected." in output
+    assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
+    assert "Exiting." in output
+
+
 def test_reinstall_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
     answers = iter(["3", "0"])
     monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
