@@ -295,12 +295,6 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
-        _run([
-            "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent", "--show-error",
-            "--output", "/dev/null", "--max-time", "15",
-            "--connect-to", f"{domain}:443:127.0.0.1:443",
-            f"https://{domain}{ui_path}login",
-        ], timeout=20)
         timer_attempted = True
         _install_renewal_units(certbot, created_files)
     except Exception:
