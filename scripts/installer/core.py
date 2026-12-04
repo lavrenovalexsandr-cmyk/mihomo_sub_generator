@@ -32,7 +32,7 @@ from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
-from .nginx_shared import configure_nginx_route, rollback_nginx_route, update_nginx_route
+from .nginx_shared import BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
 
 
@@ -937,6 +937,9 @@ def reinstall(
                 _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
                 _check_local_health(old_port)
             if old_route_removed:
+                # The snapshot restored the previous managed backup file; create a fresh
+                # backup from the now-restored original server configuration.
+                BACKUP_FILE.unlink(missing_ok=True)
                 restored_server, restored_include = configure_nginx_route(
                     state.access_mode, state.access_host, old_port, old_path
                 )
