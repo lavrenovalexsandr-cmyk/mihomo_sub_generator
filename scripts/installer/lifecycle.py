@@ -82,6 +82,9 @@ def _restore_nginx_if_managed(state) -> None:
     if not state.nginx_server_file or state.nginx_include_file != str(core_nginx.ROUTE_FILE):
         raise RuntimeError("Nginx metadata is incomplete or points outside the managed route; refusing removal")
     server = Path(state.nginx_server_file)
+    nginx_root = Path("/etc/nginx").resolve()
+    if not server.is_absolute() or not server.resolve().is_relative_to(nginx_root):
+        raise RuntimeError("Recorded Nginx server file is outside /etc/nginx; refusing removal")
     backup = core_nginx.BACKUP_FILE
     route = core_nginx.ROUTE_FILE
     if server.is_symlink() or not server.is_file() or backup.is_symlink() or not backup.is_file():
@@ -144,11 +147,19 @@ def remove_installation(*, keep_data: bool) -> Path:
     """Remove managed runtime only after backup and all safety checks pass."""
     state, _account, _group = _load_verified_state()
     backup_paths = [core.INSTALL_DIR, core.STATE_DIR, core.CONFIG_DIR, core.UNIT_FILE]
+    if state.nginx_server_file:
+        backup_paths.extend([Path(state.nginx_server_file), core_nginx.NGINX_MANAGED_DIR])
     backup = _backup_paths(backup_paths, "uninstall")
-    # Restore the public route first. If that cannot be done safely, leave the
-    # service and all application files untouched.
-    _restore_nginx_if_managed(state)
-    _run([core.SYSTEMCTL, "disable", "--now", f"{core.SERVICE_NAME}.service"], 60)
+    _run([core.SYSTEMCTL, "stop", f"{core.SERVICE_NAME}.service"], 60)
+    try:
+        # If Nginx cannot be restored safely, restart the app and leave its
+        # files, unit, account and persistent data intact.
+        _restore_nginx_if_managed(state)
+    except Exception:
+        subprocess.run([core.SYSTEMCTL, "start", f"{core.SERVICE_NAME}.service"],
+                       check=False, capture_output=True, text=True, timeout=60)
+        raise
+    _run([core.SYSTEMCTL, "disable", f"{core.SERVICE_NAME}.service"], 60)
     _run([core.SYSTEMCTL, "daemon-reload"])
     core.UNIT_FILE.unlink()
     shutil.rmtree(core.INSTALL_DIR)
@@ -170,15 +181,16 @@ def reinstall_installation(source_dir: Path) -> Path:
     backup = _backup_paths([core.INSTALL_DIR, core.STATE_DIR, core.CONFIG_DIR, core.UNIT_FILE], "reinstall")
     _run([core.SYSTEMCTL, "stop", f"{core.SERVICE_NAME}.service"], 60)
     try:
-        for name in ("app", "templates"):
+        # User-managed templates are persistent configuration and are never
+        # replaced during a reinstall.
+        for name in ("app",):
             destination = core.INSTALL_DIR / name
             if destination.is_symlink() or not destination.is_dir():
                 raise RuntimeError(f"Unsafe managed application path: {destination}")
             shutil.rmtree(destination)
         shutil.copytree(source_dir / "app", core.INSTALL_DIR / "app", ignore=core.IGNORED_SOURCE)
-        shutil.copytree(source_dir / "templates", core.INSTALL_DIR / "templates", ignore=core.IGNORED_SOURCE)
         shutil.copy2(source_dir / "requirements.txt", core.INSTALL_DIR / "requirements.txt")
-        for path in (core.INSTALL_DIR / "app", core.INSTALL_DIR / "templates", core.INSTALL_DIR / "requirements.txt"):
+        for path in (core.INSTALL_DIR / "app", core.INSTALL_DIR / "requirements.txt"):
             if path.is_dir():
                 for child in path.rglob("*"):
                     if child.is_symlink():
