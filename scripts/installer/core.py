@@ -635,8 +635,10 @@ def reinstall(source_dir: Path) -> None:
     backup_root = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-reinstall-"))
     backup_install = backup_root / APP_NAME
     backup_unit = backup_root / UNIT_FILE.name
+    had_unit = UNIT_FILE.is_file()
     shutil.copytree(INSTALL_DIR, backup_install, symlinks=True)
-    shutil.copy2(UNIT_FILE, backup_unit)
+    if had_unit:
+        shutil.copy2(UNIT_FILE, backup_unit)
     try:
         _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
         app_dir = INSTALL_DIR / "app"
@@ -671,9 +673,13 @@ def reinstall(source_dir: Path) -> None:
             if INSTALL_DIR.exists():
                 shutil.rmtree(INSTALL_DIR)
             shutil.copytree(backup_install, INSTALL_DIR, symlinks=True)
-            shutil.copy2(backup_unit, UNIT_FILE)
+            if had_unit:
+                shutil.copy2(backup_unit, UNIT_FILE)
+            else:
+                UNIT_FILE.unlink(missing_ok=True)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
-            subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+            if had_unit:
+                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
         except Exception as rollback_exc:
             raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from exc
         raise RuntimeError(f"Reinstallation failed; previous application files and service unit were restored: {exc}") from exc
