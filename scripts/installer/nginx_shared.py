@@ -16,6 +16,7 @@ from .commands import run_command
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 OPENSSL = "/usr/bin/openssl"
+CURL = "/usr/bin/curl"
 NGINX_MANAGED_DIR = Path("/etc/nginx/mihomo-sub-generator")
 ROUTE_FILE = NGINX_MANAGED_DIR / "route.conf"
 BACKUP_FILE = Path("/etc/mihomo-sub-generator/nginx-server.conf.backup")
@@ -335,6 +336,12 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         server_modified = True
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+        run_command([
+            CURL, "--noproxy", "*", "--fail", "--silent", "--show-error",
+            "--output", "/dev/null", "--max-time", "15",
+            "--connect-to", f"{host}:443:127.0.0.1:443",
+            f"https://{host}{ui_path}login",
+        ], timeout=20, capture_output=True)
     except Exception as exc:
         if server_modified and backup_created:
             shutil.copy2(BACKUP_FILE, block.source)
