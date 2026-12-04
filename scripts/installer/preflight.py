@@ -106,6 +106,102 @@ def check_target(domain: str | None, ip: str | None, resolver: Callable = socket
     return None
 
 
+
+def detect_firewall(
+    *,
+    command_exists: Callable[[str], str | None] = shutil.which,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> Check:
+    """Detect an active host firewall without changing its configuration."""
+    detected_managers: list[str] = []
+    observations: list[str] = []
+
+    def inspect(command: str, args: list[str]) -> str | None:
+        path = command_exists(command)
+        if not path:
+            return None
+        try:
+            result = run(
+                [path, *args],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if result.returncode != 0:
+            return ""
+        return (result.stdout or "") + "\n" + (result.stderr or "")
+
+    ufw = inspect("ufw", ["status"])
+    if ufw is not None:
+        if re.search(r"(?im)^\s*status:\s*active\s*$", ufw):
+            detected_managers.append("UFW")
+        elif re.search(r"(?im)^\s*status:\s*inactive\s*$", ufw):
+            observations.append("UFW is installed but inactive")
+
+    firewalld = inspect("firewall-cmd", ["--state"])
+    if firewalld is not None:
+        if firewalld.strip().lower() == "running":
+            detected_managers.append("firewalld")
+        elif firewalld:
+            observations.append("firewalld is not running")
+
+    nft = inspect("nft", ["list", "ruleset"])
+    if nft:
+        lines = nft.splitlines()
+        has_input_hook = any(
+            re.search(r"\bhook\s+(input|forward)\b", line)
+            for line in lines
+        )
+        has_restrictive_policy = any(
+            re.search(r"\bpolicy\s+(drop|reject)\b", line, re.IGNORECASE)
+            for line in lines
+        )
+        has_restrictive_rule = any(
+            re.search(r"\b(drop|reject)\b", line, re.IGNORECASE)
+            for line in lines
+        )
+        if has_input_hook and (has_restrictive_policy or has_restrictive_rule):
+            detected_managers.append("nftables")
+        elif "table " in nft:
+            observations.append("nftables ruleset has no detected INPUT/FORWARD drop or reject policy")
+
+    iptables_protected = False
+    iptables_found = False
+    for command in ("iptables", "ip6tables"):
+        rules = inspect(command, ["-S"])
+        if rules is None:
+            continue
+        iptables_found = True
+        if re.search(r"(?im)^-P\s+(INPUT|FORWARD)\s+(DROP|REJECT)\s*$", rules):
+            iptables_protected = True
+        if re.search(
+            r"(?im)^-A\s+(INPUT|FORWARD)\b.*\s-j\s+(DROP|REJECT)\b",
+            rules,
+        ):
+            iptables_protected = True
+
+    if iptables_protected:
+        detected_managers.append("iptables/ip6tables")
+    elif iptables_found:
+        observations.append("iptables/ip6tables found, but INPUT/FORWARD have no detected DROP/REJECT policy or rules")
+
+    if detected_managers:
+        return Check(
+            "Firewall protection",
+            True,
+            "active filtering detected: " + ", ".join(dict.fromkeys(detected_managers)),
+            required=False,
+        )
+
+    detail = "No active firewall protection was detected."
+    if observations:
+        detail += " " + "; ".join(observations) + "."
+    detail += " Install and configure a firewall manually (for example, UFW)."
+    return Check("Firewall protection", False, detail, required=False)
+
 def collect_checks(
     *,
     os_release_path: Path = Path("/etc/os-release"),
@@ -147,6 +243,8 @@ def collect_checks(
         path = command_exists(command)
         required = command != "nginx"
         checks.append(Check(command, path is not None, path or "not found", required=required))
+
+    checks.append(detect_firewall(command_exists=command_exists, run=run))
 
     has_systemd = systemd_path.exists() and command_exists("systemctl") is not None
     checks.append(Check("systemd", has_systemd,
@@ -241,7 +339,13 @@ def main() -> int:
     print("Read-only: no files, packages, services, firewall rules, or Nginx settings will be changed.\n")
     for item in checks:
         status = "OK" if item.ok else ("WARN" if not item.required else "FAIL")
-        print(f"[{status}] {item.name}: {item.detail}")
+        if item.name == "Firewall protection" and not item.ok:
+            red_bold = "\\033[1;31m"
+            reset = "\\033[0m"
+            print(f"{red_bold}!!! FIREWALL NOT DETECTED !!!{reset}")
+            print(f"{red_bold}{item.detail}{reset}")
+        else:
+            print(f"[{status}] {item.name}: {item.detail}")
 
     failures = [item for item in checks if item.required and not item.ok]
     warnings = [item for item in checks if not item.required and not item.ok]
