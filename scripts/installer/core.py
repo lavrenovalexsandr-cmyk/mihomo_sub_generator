@@ -514,42 +514,117 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         _manual_proxy_instructions(port, ui_path)
 
 
+def _installation_present() -> bool:
+    return any(path.exists() or path.is_symlink() for path in
+               (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE))
+
+
+def _main_menu() -> str:
+    while True:
+        print("\\nУстановщик Mihomo Subscription Generator\\n")
+        print("1. Установить")
+        print("2. Удалить")
+        print("3. Переустановить")
+        print("0. Выход")
+        choice = input("Выберите действие: ").strip()
+        if choice in {"0", "1", "2", "3"}:
+            return choice
+        print("Неверный выбор.")
+
+
+def _remove_menu() -> str:
+    while True:
+        print("\\nУдаление Mihomo Subscription Generator\\n")
+        print("1. Полное удаление")
+        print("2. Удаление с сохранением данных")
+        print("0. Назад")
+        choice = input("Выберите вариант: ").strip()
+        if choice in {"0", "1", "2"}:
+            return choice
+        print("Неверный выбор.")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator core installer")
-    parser.add_argument("--apply", action="store_true", help="perform the initial system deployment")
+    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator installer")
+    parser.add_argument("--apply", action="store_true", help="legacy alias; opens the interactive lifecycle menu")
     parser.add_argument("--source-dir", type=Path,
                         default=Path(__file__).resolve().parents[2],
                         help="repository checkout containing app/ and requirements.txt")
     args = parser.parse_args()
 
-    if not args.apply:
-        print("Read-only installation plan")
-        print(f"Target code: {INSTALL_DIR}")
-        print(f"Mutable data: {STATE_DIR}")
-        print(f"Protected config: {CONFIG_DIR}")
-        print(f"systemd unit: {UNIT_FILE}")
-        print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Apply mode installs python3-venv and the application. Optional automatic web integration reuses a matching existing Nginx HTTPS server; it never installs Nginx or Certbot.")
-        print("Use --apply only on the intended VPS after reviewing this plan.")
-        return 0
-
     if os.geteuid() != 0:
-        print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
+        print("Run the installer as root (for example, from a root shell).", file=sys.stderr)
         return 2
-    print("This will create the application account, directories, Python venv and systemd service.")
-    print("It installs python3-venv and the application. Automatic web integration, if selected, only adds a route inside a matching existing Nginx HTTPS server block; it does not install Nginx/Certbot or issue certificates.")
-    print("It will not change firewall rules or 3x-ui settings. Public HTTPS access requires inbound TCP 443; certificate issuance and renewal remain the responsibility of the existing web-server setup.")
-    if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
-        print("Cancelled.")
-        return 0
-    username, password = _ask_credentials()
-    access_mode, access_host = _ask_access_target()
-    try:
-        install(args.source_dir, username, password, access_mode, access_host)
-    except Exception as exc:
-        print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-        return 1
-    return 0
+
+    from .lifecycle import remove_installation, reinstall_installation
+
+    while True:
+        action = _main_menu()
+        if action == "0":
+            return 0
+        present = _installation_present()
+
+        if action == "1":
+            if present:
+                print("Установка уже обнаружена. Для обновления файлов выберите «Переустановить».")
+                continue
+            print("Будут созданы системный пользователь, каталоги, виртуальное окружение и служба systemd.")
+            print("Публичная интеграция, если выбрана, добавит только секретный маршрут в существующий HTTPS server block Nginx.")
+            if input("Продолжить установку? [y/N]: ").strip().lower() not in {"y", "yes"}:
+                print("Отменено.")
+                continue
+            username, password = _ask_credentials()
+            access_mode, access_host = _ask_access_target()
+            try:
+                install(args.source_dir, username, password, access_mode, access_host)
+            except Exception as exc:
+                print(f"Установка не выполнена: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            return 0
+
+        if action == "2":
+            if not present:
+                print("Установка не обнаружена.")
+                continue
+            removal = _remove_menu()
+            if removal == "0":
+                continue
+            keep_data = removal == "2"
+            description = ("Будут удалены код, venv, systemd-служба и системная учётная запись. "
+                           "База данных, настройки, секреты и сгенерированные файлы останутся."
+                           if keep_data else
+                           "Будут удалены приложение, служба, системная учётная запись, база данных, "
+                           "настройки, секреты и сгенерированные файлы.")
+            print(description)
+            print("Перед удалением будет создана защищённая резервная копия.")
+            if input("Для подтверждения введите DELETE: ").strip() != "DELETE":
+                print("Удаление отменено.")
+                continue
+            try:
+                remove_installation(keep_data=keep_data)
+            except Exception as exc:
+                print(f"Удаление прервано: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            print("Удаление завершено.")
+            return 0
+
+        if action == "3":
+            if not present:
+                print("Установка не обнаружена. Сначала выберите «Установить».")
+                continue
+            print("Будут обновлены файлы приложения и виртуальное окружение.")
+            print("Настройки, учётные данные, секреты, база данных, порт, URL-путь и Nginx-маршрут сохраняются.")
+            print("Перед переустановкой будет создана защищённая резервная копия.")
+            if input("Для подтверждения введите REINSTALL: ").strip() != "REINSTALL":
+                print("Переустановка отменена.")
+                continue
+            try:
+                reinstall_installation(args.source_dir)
+            except Exception as exc:
+                print(f"Переустановка не выполнена: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                return 1
+            print("Переустановка завершена; служба запущена.")
+            return 0
 
 
 if __name__ == "__main__":
