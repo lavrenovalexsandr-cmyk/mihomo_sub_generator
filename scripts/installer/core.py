@@ -210,7 +210,7 @@ def _ask_web_setup() -> str:
         print("Invalid choice. Enter 1, 2 or 3.")
 
 
-def _manual_proxy_instructions(host: str, port: int, ui_path: str) -> None:
+def _manual_proxy_instructions(port: int, ui_path: str) -> None:
     print("\nManual Nginx integration:")
     print("Paste the following locations directly inside the existing matching HTTPS server block.")
     print("Do not replace the root location or any existing routes.")
@@ -437,7 +437,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         print("Web-server configuration: skipped.")
         print("The application is installed and running on loopback only; it is not publicly reachable yet.")
         print(f"Planned URL after manual integration: https://{access_host}{ui_path}")
-        _manual_proxy_instructions(access_host, port, ui_path)
+        _manual_proxy_instructions(port, ui_path)
 
 
 def main() -> int:
