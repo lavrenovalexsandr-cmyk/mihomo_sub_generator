@@ -5,6 +5,7 @@ import subprocess
 from scripts.installer.preflight import (
     check_target,
     collect_checks,
+    detect_firewall,
     parse_os_release,
     supported_architecture,
     supported_distribution,
@@ -151,3 +152,57 @@ def test_check_target_validates_public_ip_and_resolves_domain():
 def test_check_target_rejects_invalid_domain_and_conflicting_arguments():
     assert not check_target("-invalid.example", None).ok
     assert not check_target("panel.example.com", "8.8.8.8").ok
+
+
+
+def test_detect_firewall_warns_when_no_active_filtering_exists():
+    commands = {
+        "ufw": "/usr/sbin/ufw",
+        "firewall-cmd": "/usr/bin/firewall-cmd",
+        "nft": "/usr/sbin/nft",
+        "iptables": "/usr/sbin/iptables",
+        "ip6tables": "/usr/sbin/ip6tables",
+    }
+
+    def fake_run(command, **kwargs):
+        outputs = {
+            "/usr/sbin/ufw": (0, "Status: inactive\\n"),
+            "/usr/bin/firewall-cmd": (1, ""),
+            "/usr/sbin/nft": (0, ""),
+            "/usr/sbin/iptables": (0, "-P INPUT ACCEPT\\n-P FORWARD ACCEPT\\n"),
+            "/usr/sbin/ip6tables": (0, "-P INPUT ACCEPT\\n-P FORWARD ACCEPT\\n"),
+        }
+        code, stdout = outputs[command[0]]
+        return subprocess.CompletedProcess(command, code, stdout=stdout, stderr="")
+
+    check = detect_firewall(command_exists=lambda name: commands.get(name), run=fake_run)
+    assert not check.ok
+    assert not check.required
+    assert "UFW is installed but inactive" in check.detail
+    assert "Install and configure a firewall manually" in check.detail
+
+
+def test_detect_firewall_recognizes_active_ufw():
+    commands = {"ufw": "/usr/sbin/ufw"}
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, stdout="Status: active\\n", stderr="")
+
+    check = detect_firewall(command_exists=lambda name: commands.get(name), run=fake_run)
+    assert check.ok
+    assert "UFW" in check.detail
+
+
+def test_detect_firewall_recognizes_restrictive_iptables_policy():
+    commands = {"iptables": "/usr/sbin/iptables"}
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout="-P INPUT DROP\\n-P FORWARD ACCEPT\\n",
+            stderr="",
+        )
+
+    check = detect_firewall(command_exists=lambda name: commands.get(name), run=fake_run)
+    assert check.ok
+    assert "iptables/ip6tables" in check.detail
