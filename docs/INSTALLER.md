@@ -121,12 +121,12 @@ Nginx is an existing shared service. The installer must:
 
 1. Verify Nginx exists, is already active, and passes its configuration test. Never install, start, enable, disable, or replace a web server.
 2. Capture and inspect `nginx -T`, including included files and active server blocks.
-3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
+3. Identify the exact matching HTTPS server block, its TLS listener, certificate path, and SAN; refuse ambiguous matches.
 4. Back up every file before modifying it, preserving ownership and permissions.
 5. Use clearly marked managed snippets/includes for this application.
 6. Never create a second conflicting server block for an already configured hostname.
 7. For a domain, reuse exactly one existing HTTPS server block with an exact `server_name` match; never create a dedicated block.
-8. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
+8. Treat the UI hostname and standard subscription hostname as separate integration targets; this first integration changes only the UI route.
 9. For IP mode, account for the no-SNI/default-certificate behavior described above.
 10. Do not configure ACME challenges or make any changes to port 80.
 11. Run `nginx -t` before reload. Reload only after a successful test.
@@ -199,7 +199,7 @@ Updates must preserve:
 - selected templates and local template files;
 - internal port and random UI path;
 - access mode, domain/IP, and Nginx integration metadata;
-- ACME account and certificate material.
+- The existing certificate remains managed by the host's current certificate tooling; the installer does not copy or manage it.
 
 An update must not re-run first-install prompts, rotate secrets, choose a new port/path, overwrite user templates, or reset the database.
 
@@ -209,9 +209,9 @@ Use atomic file replacement, restrictive permissions, and a rollback path. Back 
 
 Install a command named `mihomo-sub-generator`. It must be runnable at any time and provide an interactive menu similar in usability to 3x-ui:
 
-1. Installation information: version, service state, internal port, public URL/path, access mode, certificate expiry/renewal status.
+1. Installation information: version, service state, internal port, public URL/path, and access mode.
 2. Application management: start, stop, restart, status, recent logs, update.
-3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
+3. Access settings: change web credentials, internal port, UI path, or domain/IP mode. Certificate changes remain external.
 4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
 5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
 6. Uninstall: show exactly what will be removed; preserve user data by default and require explicit confirmation for deletion.
@@ -230,17 +230,17 @@ Initial supported targets:
 
 Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
 
-Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. ACME tooling must be checked for the required feature set and version on each distribution. In particular, IP-certificate issuance needs a verified client that supports IP SANs and the Let's Encrypt short-lived profile; an older distribution package must not be assumed sufficient. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
+Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. No ACME client is installed or invoked by this installer. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
 
 ## Safe execution and rollback
 
 - Require root for installation and system-level management actions.
 - Support a preflight/check mode that makes no changes.
-- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, Python versions, or Certbot versions. Select compatible dependencies and ACME tooling per distribution. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
+- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
 - Back up Nginx configuration and application state before changes.
-- Validate generated environment, systemd unit, Nginx configuration, TLS certificate, and health endpoint before reporting success.
+- Validate generated environment, systemd unit, existing TLS certificate SAN, Nginx configuration, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
 - Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
 
@@ -275,7 +275,7 @@ Then rerun the test helper. The production installer separately installs `python
 
 1. **Specification and safe bootstrap** — this document, repository layout, Ubuntu/Debian preflight checks, installation state model, and tests.
 2. **Core installation** — dedicated user, Python venv, persistent directories, environment/secrets, systemd service, random loopback port and UI path.
-3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
+3. **Nginx route integration** — existing HTTPS server discovery, certificate SAN validation, managed secret-path include, safe refusal, and rollback.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
 6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
