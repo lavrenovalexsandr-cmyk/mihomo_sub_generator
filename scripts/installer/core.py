@@ -284,13 +284,14 @@ def _ask_web_setup() -> str:
 
 def _configure_automatic_web_access(
     access_mode: str, access_host: str, port: int, ui_path: str,
+    *, provision_tls: bool = False,
 ) -> tuple[str, str | None, str | None]:
-    """Provision TLS only when this installer installs Nginx on a fresh host.
+    """Reuse an existing HTTPS site, or provision TLS on a fresh host.
 
-    An already-installed Nginx is treated as an administrator-managed service:
-    only the existing HTTPS route integration is attempted in that case.
+    The provision_tls flag retries provisioning when an earlier attempt
+    installed Nginx but failed before creating a usable HTTPS virtual host.
     """
-    if Path(NGINX).is_file():
+    if Path(NGINX).is_file() and not provision_tls:
         server_file, include_file = configure_nginx_route(
             access_mode, access_host, port, ui_path
         )
@@ -435,31 +436,38 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         web_access_kind = None
         nginx_preexisting = Path(NGINX).is_file()
         if web_choice == "automatic":
-            try:
-                web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
-                    access_mode, access_host, port, ui_path
-                )
-                if nginx_server_file and nginx_include_file:
-                    state = replace(
-                        state,
-                        nginx_server_file=nginx_server_file,
-                        nginx_include_file=nginx_include_file,
+            retry_provisioning = False
+            while True:
+                try:
+                    web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
+                        access_mode, access_host, port, ui_path,
+                        provision_tls=retry_provisioning,
                     )
-                    try:
-                        save_state(STATE_FILE, state)
-                    except Exception:
-                        rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
-                        raise
-            except Exception as exc:
-                print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
-                if nginx_preexisting:
-                    print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
-                else:
-                    print("No application route was applied. If TLS provisioning had already completed, its standalone Nginx vhost and renewal timer may remain; the HTTPS root returns 404.")
-                fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
-                if fallback in {"n", "no", "cancel"}:
-                    raise RuntimeError("Installation cancelled after automatic web setup could not be completed") from exc
-                web_choice = "skip"
+                    if nginx_server_file and nginx_include_file:
+                        state = replace(
+                            state,
+                            nginx_server_file=nginx_server_file,
+                            nginx_include_file=nginx_include_file,
+                        )
+                        try:
+                            save_state(STATE_FILE, state)
+                        except Exception:
+                            rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
+                            raise
+                    break
+                except Exception as exc:
+                    print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
+                    if nginx_preexisting:
+                        print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
+                    else:
+                        print("No application route was applied. If TLS provisioning had already completed, its standalone Nginx vhost and renewal timer may remain; the HTTPS root returns 404.")
+                    web_choice = _ask_web_setup()
+                    if web_choice == "automatic":
+                        retry_provisioning = not nginx_preexisting
+                        continue
+                    if web_choice == "cancel":
+                        raise RuntimeError("Installation cancelled after automatic web setup failed") from exc
+                    break
     except Exception:
         if unit_installed:
             # Also remove an enable symlink if enable succeeded but start/health failed.
@@ -908,21 +916,30 @@ def reinstall(
                 old_route_removed = True
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
-                try:
-                    _web_access_kind, server_file, include_file = _configure_automatic_web_access(
-                        access_mode, access_host, new_port, new_path
-                    )
-                    route_created = True
-                    updated_state = replace(
-                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
-                    )
-                    save_state(STATE_FILE, updated_state)
-                except Exception as exc:
-                    print(f"Automatic Nginx integration was not applied: {exc}")
-                    print("The application can remain installed on loopback without public access.")
-                    fallback = input("Continue without public web access? [Y/n] (Enter = yes): ").strip().lower()
-                    if fallback in {"n", "no", "cancel"}:
-                        raise RuntimeError("Reinstallation cancelled after automatic web integration failed") from exc
+                nginx_preexisting = Path(NGINX).is_file()
+                retry_provisioning = False
+                while True:
+                    try:
+                        _web_access_kind, server_file, include_file = _configure_automatic_web_access(
+                            access_mode, access_host, new_port, new_path,
+                            provision_tls=retry_provisioning,
+                        )
+                        route_created = True
+                        updated_state = replace(
+                            updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                        )
+                        save_state(STATE_FILE, updated_state)
+                        break
+                    except Exception as exc:
+                        print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
+                        print("No application route was applied; the previous installation will be restored if you cancel.")
+                        web_choice = _ask_web_setup()
+                        if web_choice == "automatic":
+                            retry_provisioning = not nginx_preexisting
+                            continue
+                        if web_choice == "cancel":
+                            raise RuntimeError("Reinstallation cancelled after automatic web setup failed") from exc
+                        break
             elif web_choice == "cancel":
                 raise RuntimeError("Reinstallation cancelled by user during web setup")
 
@@ -1159,7 +1176,7 @@ def main() -> int:
         if action == "reinstall":
             if not present:
                 print("No saved installation was detected. Choose 'Install' first.")
-                return 1
+                continue
             mode = _ask_reinstall_mode()
             if mode == "back":
                 continue
