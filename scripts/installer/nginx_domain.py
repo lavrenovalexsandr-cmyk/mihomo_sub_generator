@@ -309,11 +309,9 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         if timer_attempted:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                            check=False, capture_output=True, text=True)
-        if certbot is not None:
-            for name in (domain, "mihomo-domain-staging"):
-                subprocess.run([str(certbot), *LE_ARGS, "delete", "--non-interactive",
-                                "--cert-name", name], check=False, capture_output=True,
-                               text=True, timeout=120)
+        # The complete temporary Certbot config directory is removed below.
+        # Do not run "certbot delete" here: it can overwrite the original
+        # challenge failure in letsencrypt.log with a secondary missing-cert error.
         for path in reversed(created_files):
             path.unlink(missing_ok=True)
         for path in reversed(created_dirs):
