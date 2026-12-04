@@ -749,8 +749,20 @@ def uninstall(preserve_data: bool) -> None:
         try:
             for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
                 saved = backup_root / path.name
-                if not path.exists() and saved.exists():
+                if not saved.exists():
+                    continue
+                if not path.exists():
                     shutil.copytree(saved, path, symlinks=True)
+                elif path == INSTALL_DIR:
+                    # Preserve mode keeps the templates directory in place; restore
+                    # only runtime entries that were removed before the failure.
+                    for saved_item in saved.iterdir():
+                        target_item = path / saved_item.name
+                        if not target_item.exists():
+                            if saved_item.is_dir() and not saved_item.is_symlink():
+                                shutil.copytree(saved_item, target_item, symlinks=True)
+                            else:
+                                shutil.copy2(saved_item, target_item, follow_symlinks=False)
             if unit_exists and not UNIT_FILE.exists() and (backup_root / UNIT_FILE.name).exists():
                 shutil.copy2(backup_root / UNIT_FILE.name, UNIT_FILE)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
