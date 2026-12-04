@@ -791,6 +791,11 @@ def reinstall(
     had_unit = UNIT_FILE.is_file()
     old_route = bool(state.nginx_server_file and state.nginx_include_file)
     old_port, old_path = state.internal_port, state.ui_path
+    new_port, new_path = choose_loopback_port(), generate_ui_path()
+    updated_state = replace(
+        state, internal_port=new_port, ui_path=new_path,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
     if had_unit:
         _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
 
@@ -812,11 +817,6 @@ def reinstall(
     backup_state = backup_root / STATE_DIR.as_posix().lstrip("/")
     backup_config = backup_root / CONFIG_DIR.as_posix().lstrip("/")
     backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
-    new_port, new_path = choose_loopback_port(), generate_ui_path()
-    updated_state = replace(
-        state, internal_port=new_port, ui_path=new_path,
-        created_at=datetime.now(timezone.utc).isoformat(),
-    )
     route_created = False
     route_updated = False
 
