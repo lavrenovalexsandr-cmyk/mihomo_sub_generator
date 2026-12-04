@@ -736,6 +736,17 @@ def _activate_and_check_service(port: int) -> None:
     _check_local_health(port)
 
 
+def _remove_runtime_payload() -> None:
+    """Remove only replaceable runtime files, retaining templates and persistent data."""
+    for managed_file in (INSTALL_DIR / "app", INSTALL_DIR / ".venv", INSTALL_DIR / "requirements.txt"):
+        if managed_file.is_symlink():
+            raise RuntimeError(f"Refusing to remove a symlinked runtime path: {managed_file}")
+        if managed_file.is_dir():
+            shutil.rmtree(managed_file)
+        else:
+            managed_file.unlink(missing_ok=True)
+
+
 def _reset_persistent_data(uid: int, gid: int) -> None:
     for child in STATE_DIR.iterdir():
         if child.is_dir() and not child.is_symlink():
@@ -867,10 +878,8 @@ def reinstall(
     old_route_removed = False
 
     try:
+        _remove_runtime_payload()
         _copy_application_source(source_dir, replace_templates=not preserve_data)
-        venv_dir = INSTALL_DIR / ".venv"
-        if venv_dir.exists():
-            shutil.rmtree(venv_dir)
         _create_venv_and_install_requirements()
         _validate_service_entrypoint()
 
@@ -1028,11 +1037,7 @@ def uninstall(preserve_data: bool) -> None:
             UNIT_FILE.unlink()
             _run([SYSTEMCTL, "daemon-reload"])
         if preserve_data:
-            for managed_file in (INSTALL_DIR / "app", INSTALL_DIR / ".venv", INSTALL_DIR / "requirements.txt"):
-                if managed_file.is_dir() and not managed_file.is_symlink():
-                    shutil.rmtree(managed_file)
-                else:
-                    managed_file.unlink(missing_ok=True)
+            _remove_runtime_payload()
         elif INSTALL_DIR.exists():
             shutil.rmtree(INSTALL_DIR)
         if not preserve_data:
