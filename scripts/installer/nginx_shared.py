@@ -192,7 +192,7 @@ def _verify_certificate(block: ServerBlock, mode: str, host: str) -> None:
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("The existing HTTPS certificate is expired or cannot be inspected") from exc
     expected = f"DNS:{host}" if mode == "domain" else f"IP Address:{host}"
-    san_entries = [entry.strip() for entry in result.stdout.replace("\n", " ").split(",")]
+    san_entries = re.findall(r"(?:DNS|IP Address):[^,\\s]+", result.stdout)
     if expected not in san_entries:
         raise RuntimeError(f"The existing HTTPS certificate does not contain an exact {expected} SAN")
 
