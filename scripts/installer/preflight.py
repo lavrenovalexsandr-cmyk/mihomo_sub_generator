@@ -340,8 +340,8 @@ def main() -> int:
     for item in checks:
         status = "OK" if item.ok else ("WARN" if not item.required else "FAIL")
         if item.name == "Firewall protection" and not item.ok:
-            red_bold = "\\033[1;31m"
-            reset = "\\033[0m"
+            red_bold = "\033[1;31m"
+            reset = "\033[0m"
             print(f"{red_bold}!!! FIREWALL NOT DETECTED !!!{reset}")
             print(f"{red_bold}{item.detail}{reset}")
         else:
