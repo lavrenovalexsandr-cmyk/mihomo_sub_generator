@@ -209,3 +209,32 @@ def test_installation_presence_checks_all_managed_paths(monkeypatch, tmp_path):
     assert core._installation_present() is False
     paths[1].mkdir()
     assert core._installation_present() is True
+
+
+def test_managed_unit_rejects_manual_changes(monkeypatch, tmp_path):
+    unit_path = tmp_path / "mihomo-sub-generator.service"
+    state = type("State", (), {
+        "internal_port": 38127,
+        "ui_path": "/AbCdEf0123456789AbCdEf0123456789/",
+    })()
+    unit_path.write_text(render_service(state.internal_port, state.ui_path.rstrip("/")) + "Environment=EXTRA=1\\n",
+                         encoding="utf-8")
+    unit_path.chmod(0o644)
+    monkeypatch.setattr(core, "UNIT_FILE", unit_path)
+    with pytest.raises(RuntimeError, match="differs from the installer-managed version"):
+        core._validate_managed_unit(state)
+
+
+def test_managed_unit_accepts_current_and_legacy_installer_versions(monkeypatch, tmp_path):
+    unit_path = tmp_path / "mihomo-sub-generator.service"
+    state = type("State", (), {
+        "internal_port": 38127,
+        "ui_path": "/AbCdEf0123456789AbCdEf0123456789/",
+    })()
+    expected = render_service(state.internal_port, state.ui_path.rstrip("/"))
+    unit_path.write_text(expected, encoding="utf-8")
+    unit_path.chmod(0o644)
+    monkeypatch.setattr(core, "UNIT_FILE", unit_path)
+    core._validate_managed_unit(state)
+    unit_path.write_text(expected.replace(f" --root-path {state.ui_path.rstrip('/')}", ""), encoding="utf-8")
+    core._validate_managed_unit(state)
