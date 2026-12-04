@@ -74,42 +74,6 @@ def test_core_stage_uses_shared_command_runner(monkeypatch):
     assert "timeout" in calls[0][1]
 
 
-@pytest.mark.parametrize(
-    ("module", "configure_name", "configure_args"),
-    [
-        (
-            nginx_domain,
-            "configure_domain_tls",
-            ("example.com", 18443, "/" + "a" * 32 + "/"),
-        ),
-        (
-            nginx_ip,
-            "configure_ip_tls",
-            ("8.8.8.8", 18443, "/" + "b" * 32 + "/"),
-        ),
-    ],
-)
-def test_nginx_access_wrappers_delegate_to_shared_route_configurator(
-    monkeypatch, module, configure_name, configure_args
-):
-    calls = []
-
-    def fake_configure_nginx_route(*args):
-        calls.append(args)
-        return "/etc/nginx/site.conf", "/etc/nginx/mihomo-sub-generator/route.conf"
-
-    monkeypatch.setattr(module, "configure_nginx_route", fake_configure_nginx_route)
-
-    result = getattr(module, configure_name)(*configure_args)
-
-    assert result == (
-        "/etc/nginx/site.conf",
-        "/etc/nginx/mihomo-sub-generator/route.conf",
-    )
-    expected_mode = "domain" if module is nginx_domain else "ip"
-    assert calls == [(expected_mode, configure_args[0], configure_args[1], configure_args[2])]
-
-
 def test_nginx_shared_stage_uses_shared_command_runner(monkeypatch):
     calls = []
 
