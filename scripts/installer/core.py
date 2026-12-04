@@ -23,12 +23,14 @@ import urllib.error
 import urllib.request
 import venv
 from datetime import datetime, timezone
+from dataclasses import replace
 from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import configure_ip_tls, validate_ipv4
-from .nginx_domain import configure_domain_tls, validate_domain
+from .nginx_ip import validate_ipv4
+from .nginx_domain import validate_domain
+from .nginx_shared import configure_nginx_route
 from .state import InstallState, save_state
 
 
@@ -192,6 +194,39 @@ def _ask_access_target() -> tuple[str, str]:
         print(f"Invalid IP: {result.detail if result else 'not provided'}")
 
 
+def _ask_web_setup() -> str:
+    while True:
+        print("\nExternal web access:")
+        print("  1) Configure automatically (existing Nginx HTTPS site only)")
+        print("  2) Skip web-server configuration (install service without public access)")
+        print("  3) Cancel the installation")
+        choice = input("Choose [1/2/3] (Enter = 2): ").strip().lower()
+        if choice in {"1", "auto", "automatic"}:
+            return "automatic"
+        if choice in {"", "2", "skip"}:
+            return "skip"
+        if choice in {"3", "cancel", "q"}:
+            return "cancel"
+        print("Invalid choice. Enter 1, 2 or 3.")
+
+
+def _manual_proxy_instructions(host: str, port: int, ui_path: str) -> None:
+    print("\nManual Nginx integration (add inside the existing HTTPS server block):")
+    print(f"include /etc/nginx/mihomo-sub-generator/route.conf;")
+    print("The route file is not created in skip mode. Its required location block:")
+    print(f"location = {ui_path.rstrip('/')} {{ return 301 {ui_path}; }}")
+    print(f"location ^~ {ui_path} {{")
+    print(f"    proxy_pass http://127.0.0.1:{port};")
+    print("    proxy_http_version 1.1;")
+    print("    proxy_set_header Host $host;")
+    print("    proxy_set_header X-Real-IP $remote_addr;")
+    print("    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
+    print("    proxy_set_header X-Forwarded-Proto https;")
+    print("    proxy_redirect off;")
+    print("}")
+    print("Validate with nginx -t, then reload Nginx. Do not change the existing root or other locations.")
+
+
 def _ask_credentials() -> tuple[str, str]:
     while True:
         try:
@@ -337,10 +372,29 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         else:
             raise RuntimeError("Local application health check failed")
 
-        if access_mode == "ip":
-            configure_ip_tls(access_host, port, ui_path)
-        else:
-            configure_domain_tls(access_host, port, ui_path)
+        web_choice = _ask_web_setup()
+        if web_choice == "cancel":
+            raise RuntimeError("Installation cancelled by user")
+        nginx_server_file = None
+        nginx_include_file = None
+        if web_choice == "automatic":
+            try:
+                nginx_server_file, nginx_include_file = configure_nginx_route(
+                    access_mode, access_host, port, ui_path
+                )
+                state = replace(
+                    state,
+                    nginx_server_file=nginx_server_file,
+                    nginx_include_file=nginx_include_file,
+                )
+                save_state(STATE_FILE, state)
+            except Exception as exc:
+                print(f"Automatic Nginx integration was not applied: {exc}")
+                print("No existing website, certificate, or unrelated Nginx location should be changed.")
+                fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
+                if fallback in {"n", "no", "cancel"}:
+                    raise RuntimeError("Installation cancelled after automatic web integration could not be completed") from exc
+                web_choice = "skip"
     except Exception:
         _restore_nginx_if_newly_installed(nginx_existed_before)
         if unit_installed:
@@ -377,14 +431,15 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print(f"Internal listener: 127.0.0.1:{port}")
     print(f"Administrative URL path: {ui_path}")
     print("Credentials and generated secrets were written to a root-managed environment file.")
-    if access_mode == "ip":
+    if web_choice == "automatic":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("IP certificate renewal is managed by a daily systemd timer.")
-        print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
+        print("The existing HTTPS certificate and Nginx server block were reused.")
+        print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
     else:
-        print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("Domain certificate renewal is managed by a daily systemd timer.")
-        print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
+        print("Web-server configuration: skipped.")
+        print("The application is installed and running on loopback only; it is not publicly reachable yet.")
+        print(f"Planned URL after manual integration: https://{access_host}{ui_path}")
+        _manual_proxy_instructions(access_host, port, ui_path)
 
 
 def main() -> int:
@@ -402,7 +457,7 @@ def main() -> int:
         print(f"Protected config: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
         print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Apply mode installs python3-venv; the selected IP/domain mode may also install Nginx and Certbot and configure a managed HTTPS virtual host.")
+        print("Apply mode installs python3-venv and the application. Optional automatic web integration reuses a matching existing Nginx HTTPS server; it never installs Nginx or Certbot.")
         print("Use --apply only on the intended VPS after reviewing this plan.")
         return 0
 
@@ -410,7 +465,7 @@ def main() -> int:
         print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
         return 2
     print("This will create the application account, directories, Python venv and systemd service.")
-    print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host for the selected IP/domain.")
+    print("It installs python3-venv and the application. Automatic web integration, if selected, only adds a route inside a matching existing Nginx HTTPS server block; it does not install Nginx/Certbot or issue certificates.")
     print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
     if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
