@@ -107,8 +107,3 @@ def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_p
     )
     with pytest.raises(RuntimeError, match="Access mode must be ip or domain"):
         install(tmp_path, "admin.user", "a sufficiently long password", "other", "example.com")
-
-
-
-def test_failed_install_preserves_preexisting_nginx(monkeypatch):
-    monkeypatch.setattr(core.subprocess, "run", lambda *args, **kwargs: pytest.fail("must not change Nginx"))
