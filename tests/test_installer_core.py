@@ -202,6 +202,21 @@ def test_remove_without_saved_installation_returns_to_main_menu(monkeypatch, cap
     assert "Exiting." in output
 
 
+def test_install_with_existing_installation_returns_to_main_menu(monkeypatch, capsys):
+    answers = iter(["1", "0"])
+    monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
+    monkeypatch.setattr(core.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core.main() == 0
+
+    output = capsys.readouterr().out
+    assert "An existing installation was detected. Choose 'Reinstall'" in output
+    assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
+    assert "Exiting." in output
+
+
 def test_reinstall_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
     answers = iter(["3", "0"])
     monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
