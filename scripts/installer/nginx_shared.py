@@ -276,8 +276,16 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         raise ValueError("Invalid loopback application port")
     if not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
         raise ValueError("Invalid administrative UI path")
-    if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
-        raise RuntimeError("Nginx and systemd are required for automatic web integration")
+    if not Path(NGINX).is_file():
+        alternatives = [name for name in ("apache2", "httpd", "caddy") if shutil.which(name)]
+        if alternatives:
+            detected = ", ".join(alternatives)
+            raise RuntimeError(
+                f"Detected {detected}; automatic integration currently supports Nginx only"
+            )
+        raise RuntimeError("Nginx is not installed; automatic integration supports Nginx only")
+    if not Path(SYSTEMCTL).is_file():
+        raise RuntimeError("systemd is unavailable; automatic Nginx integration is not supported")
     active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
     if not active:
         raise RuntimeError("Nginx is not active; automatic integration will not start or enable it")
