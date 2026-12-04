@@ -244,10 +244,12 @@ def _route_config(port: int, ui_path: str) -> str:
     base = ui_path.rstrip("/")
     return f"""{MARKER}
 location = {base} {{
+    access_log off;
     return 301 {ui_path};
 }}
 
 location ^~ {ui_path} {{
+    access_log off;
     proxy_pass http://127.0.0.1:{port};
     proxy_http_version 1.1;
     proxy_set_header Host $host;
