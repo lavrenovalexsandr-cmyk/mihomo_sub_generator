@@ -16,6 +16,8 @@ import tempfile
 import venv
 from pathlib import Path
 
+from .commands import run_command
+
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 APT_GET = "/usr/bin/apt-get"
@@ -125,13 +127,8 @@ server {{
 
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
-    # unattended-upgrades may hold dpkg's frontend lock on freshly provisioned
-    # Ubuntu and Debian hosts. Let APT wait instead of failing immediately.
-    if command and command[0] == APT_GET:
-        print("Waiting up to 10 minutes for the APT/dpkg lock if another package operation is running.")
-        command = [command[0], "-o", "DPkg::Lock::Timeout=600", *command[1:]]
     try:
-        return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+        return run_command(command, timeout=timeout, capture_output=True)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
         if detail:
