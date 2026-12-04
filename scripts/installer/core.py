@@ -886,14 +886,15 @@ def reinstall(
             elif not had_unit:
                 UNIT_FILE.unlink(missing_ok=True)
             _run([SYSTEMCTL, "daemon-reload"])
-            if had_unit:
-                _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
-                _check_local_health(old_port)
             if route_updated:
                 update_nginx_route(
                     state.nginx_server_file, state.nginx_include_file,
                     new_port, new_path, old_port, old_path, state.access_host,
+                    check_public_health=False,
                 )
+            if had_unit:
+                _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
+                _check_local_health(old_port)
         except Exception as rollback_exc:
             raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from rollback_exc
         raise RuntimeError(
@@ -909,11 +910,12 @@ def reinstall(
         print("Database, generated files, local templates, credentials and application secrets were reset.")
     print(f"New internal listener: 127.0.0.1:{new_port}")
     print(f"New administrative URL path: {new_path}")
-    print(f"Administrative URL: https://{state.access_host}{new_path}")
     if old_route or route_created:
+        print(f"Administrative URL: https://{state.access_host}{new_path}")
         print("The managed Nginx route now uses the new port and secret URL path.")
     else:
         print("No managed Nginx route is configured. The application is available on loopback only.")
+        print(f"Planned URL after manual integration: https://{state.access_host}{new_path}")
         _manual_proxy_instructions(new_port, new_path)
 
 
