@@ -394,3 +394,16 @@ def test_install_and_reinstall_share_service_activation_and_health_check(monkeyp
     ]
     assert calls[-1] == ("health", 38127)
 
+def test_shared_source_validation_requires_complete_deployment_payload(tmp_path):
+    source = tmp_path / "source"
+    (source / "app").mkdir(parents=True)
+    (source / "app" / "main.py").write_text("app", encoding="utf-8")
+    (source / "requirements.txt").write_text("example==1.0", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="templates/by_Lavrenov.yaml"):
+        core._validate_source_tree(source)
+
+    (source / "templates").mkdir()
+    (source / "templates" / "by_Lavrenov.yaml").write_text("template", encoding="utf-8")
+    assert core._validate_source_tree(source) == source.resolve()
+
