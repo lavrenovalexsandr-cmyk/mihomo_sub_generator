@@ -26,6 +26,8 @@ def test_parse_os_release_handles_quotes_and_comments():
 def test_supported_distribution_matrix():
     assert supported_distribution({"ID": "ubuntu", "VERSION_ID": "24.04"})
     assert supported_distribution({"ID": "debian", "VERSION_ID": "12"})
+    assert supported_distribution({"ID": "debian", "VERSION_ID": "13"})
+    assert not supported_distribution({"ID": "debian", "VERSION_ID": "11"})
     assert not supported_distribution({"ID": "ubuntu", "VERSION_ID": "22.04"})
     assert not supported_distribution({"ID": "linuxmint", "VERSION_ID": "22"})
 
