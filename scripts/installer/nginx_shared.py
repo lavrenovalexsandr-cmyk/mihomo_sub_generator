@@ -419,3 +419,57 @@ def rollback_nginx_route(server_file: str, include_file: str, port: int, ui_path
 
 def stat_mode(path: Path) -> int:
     return path.stat().st_mode & 0o777
+
+
+def update_nginx_route(
+    server_file: str, include_file: str, old_port: int, old_ui_path: str,
+    new_port: int, new_ui_path: str, host: str,
+) -> None:
+    """Atomically update only this installer's existing route include."""
+    server = Path(server_file)
+    include = Path(include_file)
+    nginx_root = Path("/etc/nginx").resolve()
+    try:
+        server.resolve(strict=True).relative_to(nginx_root)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("The recorded Nginx server file is outside /etc/nginx or cannot be resolved") from exc
+    if (include != ROUTE_FILE or not server.is_file() or server.is_symlink()
+            or not include.is_file() or include.is_symlink()
+            or ROUTE_FILE.parent.is_symlink() or not BACKUP_FILE.is_file()
+            or BACKUP_FILE.is_symlink()):
+        raise RuntimeError("Managed Nginx files are missing or unsafe; refusing route update")
+    insertion = f"\\n    {MARKER}\\n    include {ROUTE_FILE};\\n"
+    original = BACKUP_FILE.read_text(encoding="utf-8")
+    current_server = server.read_text(encoding="utf-8")
+    if current_server.count(insertion) != 1 or current_server.replace(insertion, "", 1) != original:
+        raise RuntimeError("The Nginx server file has changed since installation; refusing to overwrite manual edits")
+    old_config = _route_config(old_port, old_ui_path)
+    if include.read_text(encoding="utf-8") != old_config:
+        raise RuntimeError("The managed Nginx route file was changed manually; refusing to update it")
+    if not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", new_ui_path):
+        raise ValueError("Invalid administrative UI path")
+    if not isinstance(new_port, int) or isinstance(new_port, bool) or not 1024 <= new_port <= 65535:
+        raise ValueError("Invalid loopback application port")
+    metadata = include.stat()
+    _atomic_write(include, _route_config(new_port, new_ui_path), stat_mode(include),
+                  uid=metadata.st_uid, gid=metadata.st_gid)
+    try:
+        run_command([NGINX, "-t"], timeout=30, capture_output=True)
+        run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+        run_command([
+            CURL, "--noproxy", "*", "--fail", "--silent", "--show-error",
+            "--output", "/dev/null", "--max-time", "15",
+            "--connect-to", f"{host}:443:127.0.0.1:443",
+            f"https://{host}{new_ui_path}login",
+        ], timeout=20, capture_output=True)
+    except Exception as exc:
+        try:
+            _atomic_write(include, old_config, stat_mode(include),
+                          uid=metadata.st_uid, gid=metadata.st_gid)
+            run_command([NGINX, "-t"], timeout=30, capture_output=True)
+            run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+        except Exception as rollback_exc:
+            raise RuntimeError(
+                f"Nginx route update failed ({exc}); restoring the previous route also failed ({rollback_exc})"
+            ) from rollback_exc
+        raise RuntimeError(f"Nginx route update failed; the previous route was restored: {exc}") from exc
