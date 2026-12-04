@@ -818,6 +818,7 @@ def reinstall(
         ui_path=new_path,
         nginx_server_file=state.nginx_server_file if same_nginx_target else None,
         nginx_include_file=state.nginx_include_file if same_nginx_target else None,
+        standard_subscription_path=state.standard_subscription_path if preserve_data else None,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
     if had_unit:
