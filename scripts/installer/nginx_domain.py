@@ -115,8 +115,9 @@ server {{
     ssl_session_cache shared:MihomoDomainSSL:10m;
     ssl_session_timeout 1d;
 
+    # Never reveal the random administrative path from the public root.
     location = / {{
-        return 302 https://{domain}{ui_path};
+        return 404;
     }}
 
     location = {ui_path.rstrip("/")} {{
