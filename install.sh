@@ -10,7 +10,7 @@ ARCHIVE_URL="https://codeload.github.com/${REPOSITORY}/tar.gz/refs/heads/${INSTA
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Run this installer as root." >&2
-    echo "Example: sudo bash <(curl -fsSL https://raw.githubusercontent.com/${REPOSITORY}/${INSTALL_REF}/install.sh)" >&2
+    echo "Log in as root (or switch to a root shell) and rerun the command." >&2
     exit 2
 fi
 
