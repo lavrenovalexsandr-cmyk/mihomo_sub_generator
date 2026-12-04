@@ -129,6 +129,9 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
     systemctl.write_text("")
     monkeypatch.setattr(nginx_ip, "NGINX", str(nginx_binary))
     monkeypatch.setattr(nginx_ip, "SYSTEMCTL", str(systemctl))
+    # Keep this test independent of the host running pytest (which may have Nginx installed).
+    monkeypatch.setattr(nginx_ip, "DEFAULT_LINK", tmp_path / "sites-enabled" / "default")
+    monkeypatch.setattr(nginx_ip, "DEFAULT_TARGET", tmp_path / "sites-available" / "default")
     monkeypatch.setattr(nginx_ip, "_nginx_dump", lambda: "nginx config")
     monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump: None)
     monkeypatch.setattr(
