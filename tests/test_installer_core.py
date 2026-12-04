@@ -88,6 +88,18 @@ def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
     assert "ProtectSystem=strict" in unit
     assert "ReadWritePaths=/var/lib/mihomo-sub-generator" in unit
 
+def test_web_setup_menu_defaults_to_skip(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    assert core._ask_web_setup() == "skip"
+
+
+def test_web_setup_menu_accepts_automatic_and_cancel(monkeypatch):
+    answers = iter(["1", "3"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_web_setup() == "automatic"
+    assert core._ask_web_setup() == "cancel"
+
+
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core, "_preflight_for_apply",
