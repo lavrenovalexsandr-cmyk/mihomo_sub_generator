@@ -19,6 +19,7 @@ import socket
 import subprocess
 import stat
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -619,7 +620,10 @@ def reinstall(source_dir: Path) -> None:
     if not STATE_FILE.is_file() or not ENV_FILE.is_file() or not INSTALL_DIR.is_dir():
         raise RuntimeError("A complete saved installation is required for reinstallation")
     state = load_state(STATE_FILE)
-    _validate_managed_unit(state)
+    if UNIT_FILE.exists():
+        _validate_managed_unit(state)
+    elif (INSTALL_DIR / "app").exists() or (INSTALL_DIR / ".venv").exists():
+        raise RuntimeError("The systemd unit is missing while application files remain; refusing an unsafe repair")
     source_dir = source_dir.resolve()
     if not (source_dir / "app" / "main.py").is_file() or not (source_dir / "requirements.txt").is_file():
         raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
@@ -636,7 +640,8 @@ def reinstall(source_dir: Path) -> None:
     try:
         _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
         app_dir = INSTALL_DIR / "app"
-        shutil.rmtree(app_dir)
+        if app_dir.exists():
+            shutil.rmtree(app_dir)
         shutil.copytree(source_dir / "app", app_dir, ignore=IGNORED_SOURCE)
         for child in app_dir.rglob("*"):
             if child.is_file():
@@ -680,10 +685,14 @@ def reinstall(source_dir: Path) -> None:
 
 def uninstall(preserve_data: bool) -> None:
     """Remove verified installer files, optionally retaining persistent state."""
-    if not STATE_FILE.is_file() or not ENV_FILE.is_file() or not UNIT_FILE.is_file():
-        raise RuntimeError("Installation metadata, environment or systemd unit is missing; refusing unsafe removal")
+    if not STATE_FILE.is_file() or not ENV_FILE.is_file():
+        raise RuntimeError("Installation metadata or environment is missing; refusing unsafe removal")
     state = load_state(STATE_FILE)
-    _validate_managed_unit(state)
+    unit_exists = UNIT_FILE.is_file()
+    if unit_exists:
+        _validate_managed_unit(state)
+    elif (INSTALL_DIR / "app").exists() or (INSTALL_DIR / ".venv").exists():
+        raise RuntimeError("Application files remain but the systemd unit is missing; refusing removal")
     account = pwd.getpwnam(SERVICE_USER)
     group = grp.getgrnam(SERVICE_GROUP)
     if account.pw_gid != group.gr_gid:
@@ -696,16 +705,27 @@ def uninstall(preserve_data: bool) -> None:
     shutil.copy2(UNIT_FILE, backup_root / UNIT_FILE.name)
     nginx_removed = False
     try:
-        _run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+        if unit_exists:
+            _run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
         if state.nginx_server_file or state.nginx_include_file:
             if not state.nginx_server_file or not state.nginx_include_file:
                 raise RuntimeError("Incomplete Nginx integration metadata; refusing removal")
             rollback_nginx_route(state.nginx_server_file, state.nginx_include_file,
                                  state.internal_port, state.ui_path)
             nginx_removed = True
-        UNIT_FILE.unlink()
-        _run([SYSTEMCTL, "daemon-reload"])
-        if INSTALL_DIR.exists():
+            if preserve_data:
+                state = replace(state, nginx_server_file=None, nginx_include_file=None)
+                save_state(STATE_FILE, state)
+        if unit_exists:
+            UNIT_FILE.unlink()
+            _run([SYSTEMCTL, "daemon-reload"])
+        if preserve_data:
+            for managed_file in (INSTALL_DIR / "app", INSTALL_DIR / ".venv", INSTALL_DIR / "requirements.txt"):
+                if managed_file.is_dir() and not managed_file.is_symlink():
+                    shutil.rmtree(managed_file)
+                else:
+                    managed_file.unlink(missing_ok=True)
+        elif INSTALL_DIR.exists():
             shutil.rmtree(INSTALL_DIR)
         if not preserve_data:
             if STATE_DIR.exists():
@@ -725,12 +745,17 @@ def uninstall(preserve_data: bool) -> None:
                 saved = backup_root / path.name
                 if not path.exists() and saved.exists():
                     shutil.copytree(saved, path, symlinks=True)
-            if not UNIT_FILE.exists() and (backup_root / UNIT_FILE.name).exists():
+            if unit_exists and not UNIT_FILE.exists() and (backup_root / UNIT_FILE.name).exists():
                 shutil.copy2(backup_root / UNIT_FILE.name, UNIT_FILE)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
             if nginx_removed:
-                configure_nginx_route(state.access_mode, state.access_host, state.internal_port, state.ui_path)
-            subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+                restored_server, restored_include = configure_nginx_route(
+                    state.access_mode, state.access_host, state.internal_port, state.ui_path)
+                original_state = load_state(backup_root / CONFIG_DIR.name / STATE_FILE.name)
+                save_state(STATE_FILE, replace(original_state, nginx_server_file=restored_server,
+                                               nginx_include_file=restored_include))
+            if unit_exists and UNIT_FILE.exists():
+                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
         except Exception as rollback_exc:
             raise RuntimeError(f"Removal failed ({exc}); rollback also failed ({rollback_exc})") from exc
         raise RuntimeError(f"Removal failed; restoration was attempted: {exc}") from exc
@@ -738,7 +763,7 @@ def uninstall(preserve_data: bool) -> None:
         shutil.rmtree(backup_root, ignore_errors=True)
 
     if preserve_data:
-        print("Application removed. Configuration, database, generated files, secrets and service account were preserved.")
+        print("Application and virtual environment removed. Configuration, database, generated files, templates, secrets and service account were preserved.")
         print("Use 'Переустановить' to restore the application.")
     else:
         print("Full removal completed. Application, service, account, configuration, database and generated files were removed.")
