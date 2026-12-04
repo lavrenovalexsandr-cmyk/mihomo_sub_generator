@@ -392,9 +392,26 @@ def rollback_nginx_route(server_file: str, include_file: str, port: int, ui_path
         raise RuntimeError("The Nginx server file has changed since installation; refusing to overwrite manual edits")
     if include.read_text(encoding="utf-8") != _route_config(port, ui_path):
         raise RuntimeError("The managed Nginx route file was changed manually; refusing to remove it")
-    shutil.copy2(BACKUP_FILE, server)
-    run_command([NGINX, "-t"], timeout=30, capture_output=True)
-    run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+    metadata = server.stat()
+    _atomic_write(
+        server, original, stat_mode(server),
+        uid=metadata.st_uid, gid=metadata.st_gid,
+    )
+    try:
+        run_command([NGINX, "-t"], timeout=30, capture_output=True)
+        run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+    except Exception as exc:
+        # Keep the route and backup intact if restoring the old server file
+        # cannot be validated or reloaded. The caller must abort removal.
+        _atomic_write(
+            server, current, stat_mode(server),
+            uid=metadata.st_uid, gid=metadata.st_gid,
+        )
+        test = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
+        if test.returncode == 0:
+            subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False,
+                           capture_output=True, text=True, timeout=30)
+        raise RuntimeError(f"Could not safely restore the original Nginx configuration: {exc}") from exc
     include.unlink()
     NGINX_MANAGED_DIR.rmdir()
     BACKUP_FILE.unlink()
