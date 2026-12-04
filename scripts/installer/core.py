@@ -212,10 +212,14 @@ def _ask_web_setup() -> str:
 
 def _manual_proxy_instructions(host: str, port: int, ui_path: str) -> None:
     print("\nManual Nginx integration:")
-    print("Save the following location block as /etc/nginx/mihomo-sub-generator/route.conf,")
-    print("or paste it directly inside the existing matching HTTPS server block:")
-    print(f"location = {ui_path.rstrip('/')} {{ return 301 {ui_path}; }}")
+    print("Paste the following locations directly inside the existing matching HTTPS server block.")
+    print("Do not replace the root location or any existing routes.")
+    print(f"location = {ui_path.rstrip('/')} {{")
+    print("    access_log off;")
+    print(f"    return 301 {ui_path};")
+    print("}")
     print(f"location ^~ {ui_path} {{")
+    print("    access_log off;")
     print(f"    proxy_pass http://127.0.0.1:{port};")
     print("    proxy_http_version 1.1;")
     print("    proxy_set_header Host $host;")
@@ -224,9 +228,8 @@ def _manual_proxy_instructions(host: str, port: int, ui_path: str) -> None:
     print("    proxy_set_header X-Forwarded-Proto https;")
     print("    proxy_redirect off;")
     print("}")
-    print("If saved as a separate file, add this line inside the existing HTTPS server block:")
-    print("include /etc/nginx/mihomo-sub-generator/route.conf;")
-    print("Validate with nginx -t, then reload Nginx. Do not change the existing root or other locations.")
+    print("Validate with nginx -t, then reload Nginx.")
+
 
 
 def _ask_credentials() -> tuple[str, str]:
