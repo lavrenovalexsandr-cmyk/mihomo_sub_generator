@@ -17,6 +17,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import stat
 import sys
 import time
 import urllib.error
@@ -133,6 +134,70 @@ def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> 
 
 def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
     return run_command(command, timeout=timeout)
+
+
+def _validate_service_entrypoint() -> Path:
+    """Fail before systemd if the unprivileged service user cannot execute uvicorn."""
+    venv_dir = INSTALL_DIR / ".venv"
+    bin_dir = venv_dir / "bin"
+    entrypoint = bin_dir / "uvicorn"
+
+    for directory in (INSTALL_DIR, venv_dir, bin_dir):
+        try:
+            mode = directory.stat().st_mode
+        except OSError as exc:
+            raise RuntimeError(f"Cannot inspect Python environment directory {directory}: {exc}") from exc
+        if not stat.S_ISDIR(mode) or not (mode & stat.S_IXOTH):
+            raise RuntimeError(
+                f"Service user {SERVICE_USER!r} cannot traverse {directory}; "
+                "the directory must grant execute permission to the service user"
+            )
+
+    try:
+        mode = entrypoint.stat().st_mode
+    except OSError as exc:
+        raise RuntimeError(f"Python service entrypoint is missing or inaccessible: {entrypoint}: {exc}") from exc
+    required = stat.S_IROTH | stat.S_IXOTH
+    if not stat.S_ISREG(mode) or (mode & required) != required:
+        raise RuntimeError(
+            f"Service user {SERVICE_USER!r} cannot read and execute {entrypoint}; "
+            "the entrypoint must grant read and execute permissions to the service user"
+        )
+    return entrypoint
+
+
+def _create_venv_and_install_requirements() -> None:
+    """Build a root-owned venv that the dedicated, unprivileged service can execute.
+
+    The bootstrap deliberately uses umask 077 for its temporary download. Restore
+    conventional 0755/0644 creation permissions only while building the venv.
+    """
+    previous_umask = os.umask(0o022)
+    try:
+        _create_venv_and_install_requirements()
+    finally:
+        os.umask(previous_umask)
+    _validate_service_entrypoint()
+
+
+def _print_service_start_diagnostics() -> None:
+    """Print systemd's status and recent journal before rollback removes the unit."""
+    commands = (
+        ([SYSTEMCTL, "status", f"{SERVICE_NAME}.service", "--no-pager", "-l"], "systemctl status"),
+        (["/usr/bin/journalctl", "-u", f"{SERVICE_NAME}.service", "-n", "50",
+          "--no-pager", "-o", "short-precise"], "recent service journal"),
+    )
+    print("\\nService startup diagnostics (captured before installer rollback):", file=sys.stderr)
+    for command, label in commands:
+        try:
+            result = subprocess.run(
+                command, check=False, capture_output=True, text=True, timeout=20
+            )
+            output = (result.stdout or result.stderr or "").strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            output = f"Could not collect {label}: {exc.__class__.__name__}: {exc}"
+        if output:
+            print(f"--- {label} ---\\n{output}", file=sys.stderr)
 
 
 def _preflight_for_apply() -> None:
@@ -353,7 +418,13 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         unit_installed = True
         _run([SYSTEMCTL, "daemon-reload"])
         _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
-        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+        try:
+            _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+        except subprocess.CalledProcessError as exc:
+            _print_service_start_diagnostics()
+            raise RuntimeError(
+                f"systemd did not activate {SERVICE_NAME}.service; diagnostics are shown above"
+            ) from exc
         health_url = f"http://127.0.0.1:{port}/health"
         for attempt in range(10):
             try:
