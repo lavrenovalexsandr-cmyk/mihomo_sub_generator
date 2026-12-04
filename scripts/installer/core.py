@@ -269,7 +269,7 @@ def _ask_access_target() -> tuple[str, str]:
 def _ask_web_setup() -> str:
     while True:
         print("\nExternal web access:")
-        print("  1) Configure automatically (existing Nginx HTTPS site only)")
+        print("  1) Configure automatically (install Nginx + issue TLS if Nginx is absent)")
         print("  2) Skip web-server configuration (install service without public access)")
         print("  3) Cancel the installation")
         choice = input("Choose [1/2/3] (Enter = 2): ").strip().lower()
