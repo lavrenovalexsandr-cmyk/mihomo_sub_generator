@@ -127,7 +127,7 @@ sudo python3 scripts/installer/preflight.py --check --domain panel.example.com
 sudo python3 scripts/installer/preflight.py --check --ip 203.0.113.10
 ```
 
-This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain validation checks syntax and DNS resolution; the ACME HTTP-01 request is the final external reachability check. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
+This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain validation checks syntax and DNS resolution. The preflight does not install packages or change files, services, firewall rules, or Nginx configuration. Missing or unsupported Nginx integration is reported as a warning because the application can still be installed in loopback-only mode. The full management CLI is not yet available.
 
 
 ### Core installer (development stage)
