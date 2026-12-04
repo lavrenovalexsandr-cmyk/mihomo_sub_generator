@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from scripts.installer import nginx_domain
 from scripts.installer.nginx_domain import render_deploy_hook, render_https_config, validate_domain
 
 
@@ -30,3 +31,25 @@ def test_domain_deploy_hook_validates_and_reloads_nginx():
     assert hook.startswith("#!/bin/sh\nset -eu\n")
     assert "/usr/sbin/nginx -t" in hook
     assert "/usr/bin/systemctl reload nginx" in hook
+
+
+
+def test_certbot_failure_log_is_preserved_outside_rolled_back_tls_directories(
+    monkeypatch, tmp_path
+):
+    logs = tmp_path / "temporary-logs"
+    logs.mkdir()
+    (logs / "letsencrypt.log").write_text(
+        "authorization failed: connection refused", encoding="utf-8"
+    )
+    preserved_dir = tmp_path / "preserved"
+    preserved_dir.mkdir()
+    monkeypatch.setattr(nginx_domain, "LE_LOGS_DIR", logs)
+    monkeypatch.setattr(nginx_domain, "FAILURE_LOG_DIR", preserved_dir)
+
+    destination = nginx_domain._preserve_failure_log()
+
+    assert destination is not None
+    assert destination.parent == preserved_dir
+    assert destination.read_text(encoding="utf-8") == "authorization failed: connection refused"
+    assert destination.stat().st_mode & 0o777 == 0o600
