@@ -166,6 +166,8 @@ def _listen_is_https(values: tuple[str, ...], require_default: bool) -> bool:
 def _candidate(block: ServerBlock, mode: str, host: str) -> bool:
     listens = [d for d in block.directives if d and d[0] == "listen"]
     names = [name.lower() for d in block.directives if d and d[0] == "server_name" for name in d[1:]]
+    if not names:
+        return False
     if mode == "domain":
         return host.lower() in names and any(_listen_is_https(d, False) for d in listens)
     return any(_listen_is_https(d, True) for d in listens)
@@ -198,7 +200,8 @@ def _check_path_conflict(block: ServerBlock, ui_path: str) -> None:
             continue
         location = directive[-1] if len(directive) > 1 else ""
         if location in {base, ui_path} or (
-            location.startswith("/") and (location.startswith(ui_path) or ui_path.startswith(location.rstrip("/") + "/"))
+            location not in {"/", ""} and location.startswith("/")
+            and (location.startswith(ui_path) or ui_path.startswith(location.rstrip("/") + "/"))
         ):
             raise RuntimeError("The generated secret path conflicts with an existing Nginx location")
 
