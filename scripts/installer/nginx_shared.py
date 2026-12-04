@@ -305,18 +305,10 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         for block in _server_blocks(source, section):
             if _candidate(block, mode, host):
                 candidates.append(block)
-    if not candidates:
+    if len(candidates) != 1:
         raise RuntimeError(
-            f"No compatible existing HTTPS server block was found for {mode} target {host}. "
-            "Because Nginx is already installed, automatic integration reuses an existing "
-            "certificate and will not issue or replace TLS certificates or create a new "
-            "virtual host. Configure HTTPS for this target first, then retry, or choose Skip. "
-            "No Nginx configuration was changed."
-        )
-    if len(candidates) > 1:
-        raise RuntimeError(
-            f"Found {len(candidates)} matching HTTPS server blocks for {mode} target {host}; "
-            "cannot choose one safely. No Nginx configuration was changed."
+            "Could not identify exactly one existing HTTPS server block for this target; "
+            "no Nginx configuration was changed"
         )
     block = candidates[0]
     try:
