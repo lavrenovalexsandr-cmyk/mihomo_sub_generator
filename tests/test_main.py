@@ -53,8 +53,8 @@ def test_root_opens_generation_page_and_settings_are_separate(monkeypatch):
     monkeypatch.setattr(main, "get_panel", lambda: None)
     test_client = client()
     response = test_client.get("/", auth=("tester", "admin-password"))
-    assert response.status_code == 404
-    assert "location" not in response.headers
+    assert response.status_code == 303
+    assert response.headers["location"] == "/clients"
 
     generation = test_client.get("/clients")
     assert generation.status_code == 200
