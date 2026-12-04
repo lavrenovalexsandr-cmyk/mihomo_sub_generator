@@ -1,10 +1,32 @@
 #!/usr/bin/env python3
-"""IPv4 validation and compatibility wrapper for existing-Nginx integration."""
+"""Conservative IPv4 HTTPS setup for a fresh Nginx installation.
+
+This module deliberately refuses to take over an existing HTTPS topology. IP
+literals do not provide a usable TLS SNI value, so the certificate must be
+served by the IPv4 default TLS server.
+"""
 from __future__ import annotations
 
 import ipaddress
+import os
+import shutil
+import subprocess
+import sys
+import venv
+from pathlib import Path
+from typing import Callable
 
-from .nginx_shared import configure_nginx_route
+NGINX = "/usr/sbin/nginx"
+SYSTEMCTL = "/usr/bin/systemctl"
+APT_GET = "/usr/bin/apt-get"
+CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
+WEBROOT = Path("/var/lib/letsencrypt")
+MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
+RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
+RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
+DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
+DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
+DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
 
 def validate_ipv4(value: str) -> str:
@@ -14,6 +36,231 @@ def validate_ipv4(value: str) -> str:
     return str(parsed)
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str) -> tuple[str, str]:
-    """Reuse the existing IP-compatible default HTTPS server and certificate."""
-    return configure_nginx_route("ip", validate_ipv4(ip), port, ui_path)
+def render_http_config() -> str:
+    return f"""# Managed by mihomo-sub-generator. Do not edit.
+server {{
+    listen 80 default_server;
+    server_name _;
+    access_log off;
+
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
+        return 404;
+    }}
+}}
+"""
+
+
+def render_https_config(ip: str, port: int, ui_path: str) -> str:
+    ip = validate_ipv4(ip)
+    if not 1024 <= port <= 65535:
+        raise ValueError("Invalid loopback application port")
+    if not ui_path.startswith("/") or not ui_path.endswith("/") or "//" in ui_path:
+        raise ValueError("Invalid administrative UI path")
+    cert_dir = f"/etc/letsencrypt/live/{ip}"
+    return f"""# Managed by mihomo-sub-generator. Do not edit.
+server {{
+    listen 80 default_server;
+    server_name _;
+    access_log off;
+
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
+        return 301 https://{ip}$request_uri;
+    }}
+}}
+
+server {{
+    listen 443 ssl default_server;
+    server_name _;
+    access_log off;
+
+    ssl_certificate {cert_dir}/fullchain.pem;
+    ssl_certificate_key {cert_dir}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    location = {ui_path.rstrip("/")} {{
+        return 301 https://{ip}{ui_path};
+    }}
+
+    location ^~ {ui_path} {{
+        proxy_pass http://127.0.0.1:{port}/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_redirect off;
+    }}
+
+    location / {{
+        return 404;
+    }}
+}}
+"""
+
+
+def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
+    return subprocess.run(command, check=True, text=True, capture_output=True, timeout=timeout)
+
+
+def _nginx_dump() -> str:
+    result = _run([NGINX, "-T"])
+    return result.stdout + "\n" + result.stderr
+
+
+def _check_fresh_nginx_topology(dump: str) -> None:
+    """Allow only the distro stock default site; refuse all custom vhosts."""
+    if "include /etc/nginx/conf.d/*.conf;" not in dump:
+        raise RuntimeError("Nginx does not include /etc/nginx/conf.d/*.conf; refusing to guess an insertion point")
+    if MANAGED_CONF.exists():
+        raise RuntimeError(f"Managed Nginx file already exists: {MANAGED_CONF}")
+    if any(path.is_file() for path in Path("/etc/nginx/conf.d").glob("*.conf")):
+        raise RuntimeError("Custom Nginx conf.d files exist; refusing to change the default TLS server")
+    enabled = list(Path("/etc/nginx/sites-enabled").iterdir()) if Path("/etc/nginx/sites-enabled").is_dir() else []
+    if enabled:
+        if enabled != [DEFAULT_LINK] or not DEFAULT_LINK.is_symlink():
+            raise RuntimeError("Non-default Nginx sites are enabled; refusing to take over the default server")
+        try:
+            target = DEFAULT_LINK.resolve(strict=True)
+        except OSError as exc:
+            raise RuntimeError("Cannot resolve the stock Nginx default-site symlink") from exc
+        if target != DEFAULT_TARGET:
+            raise RuntimeError("The enabled Nginx default site is not the distro stock site")
+    # Any active TLS listener beyond the stock site means the no-SNI certificate
+    # selection is not ours to change.
+    if "listen 443" in dump or "listen [::]:443" in dump:
+        raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
+
+
+def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
+    temporary = path.with_name(path.name + ".new")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _install_certbot() -> Path:
+    if not CERTBOT_VENV.exists():
+        venv.EnvBuilder(with_pip=True).create(CERTBOT_VENV)
+    certbot = CERTBOT_VENV / "bin" / "certbot"
+    pip = CERTBOT_VENV / "bin" / "pip"
+    _run([str(pip), "install", "--disable-pip-version-check", "--upgrade", "certbot>=5.4,<6"], timeout=900)
+    version = _run([str(certbot), "--version"]).stdout.strip()
+    try:
+        major, minor = (int(part) for part in version.split()[-1].split(".")[:2])
+    except (ValueError, IndexError) as exc:
+        raise RuntimeError("Unable to verify Certbot version") from exc
+    if (major, minor) < (5, 4):
+        raise RuntimeError(f"Certbot {version} lacks IP webroot support; version 5.4 or newer is required")
+    return certbot
+
+
+def _install_renewal_units(certbot: Path) -> None:
+    hook = """#!/bin/sh
+set -eu
+/usr/sbin/nginx -t
+/usr/bin/systemctl reload nginx
+"""
+    _write_atomic(DEPLOY_HOOK, hook, 0o750)
+    service = f"""[Unit]
+Description=Renew Mihomo Subscription Generator IP TLS certificate
+
+[Service]
+Type=oneshot
+ExecStart={certbot} renew --quiet
+"""
+    timer = """[Unit]
+Description=Daily renewal check for Mihomo Subscription Generator IP TLS certificate
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+"""
+    _write_atomic(RENEW_SERVICE, service)
+    _write_atomic(RENEW_TIMER, timer)
+    _run([SYSTEMCTL, "daemon-reload"])
+    _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
+
+
+def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
+    """Configure HTTPS only when the Nginx host is demonstrably fresh.
+
+    Nginx package installation is explicitly confirmed when it is absent.
+    Existing custom Nginx sites or TLS listeners cause a safe refusal.
+    """
+    ip = validate_ipv4(ip)
+    nginx_was_installed = Path(NGINX).is_file()
+    if not nginx_was_installed:
+        answer = input("Nginx is not installed. Install the Ubuntu/Debian nginx package? [y/N]: ").strip().lower()
+        if answer not in {"y", "yes"}:
+            raise RuntimeError("Nginx installation was declined; application remains local-only")
+        _run([APT_GET, "update"], timeout=900)
+        _run([APT_GET, "install", "-y", "nginx"], timeout=900)
+
+    if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
+        raise RuntimeError("Nginx or systemd is unavailable")
+    _run([SYSTEMCTL, "enable", "--now", "nginx"])
+    dump = _nginx_dump()
+    _check_fresh_nginx_topology(dump)
+
+    removed_default = False
+    if DEFAULT_LINK.is_symlink():
+        DEFAULT_LINK.unlink()
+        removed_default = True
+
+    WEBROOT.mkdir(parents=True, exist_ok=True, mode=0o755)
+    challenge = WEBROOT / ".well-known" / "acme-challenge"
+    challenge.mkdir(parents=True, exist_ok=True, mode=0o755)
+    _write_atomic(MANAGED_CONF, render_http_config())
+    try:
+        _run([NGINX, "-t"])
+        _run([SYSTEMCTL, "reload", "nginx"])
+        certbot = _install_certbot()
+        _run([
+            str(certbot), "certonly", "--non-interactive",
+            "--agree-tos", "--register-unsafely-without-email",
+            "--preferred-profile", "shortlived",
+            "--webroot", "--webroot-path", str(WEBROOT),
+            "--ip-address", ip,
+            "--deploy-hook", str(DEPLOY_HOOK),
+        ], timeout=900)
+        cert = Path(f"/etc/letsencrypt/live/{ip}/fullchain.pem")
+        key = Path(f"/etc/letsencrypt/live/{ip}/privkey.pem")
+        if not cert.is_file() or not key.is_file():
+            raise RuntimeError("Certbot did not create the expected IP certificate and key")
+        _write_atomic(MANAGED_CONF, render_https_config(ip, port, ui_path))
+        _run([NGINX, "-t"])
+        _run([SYSTEMCTL, "reload", "nginx"])
+        _install_renewal_units(certbot)
+    except Exception:
+        MANAGED_CONF.unlink(missing_ok=True)
+        if removed_default and DEFAULT_TARGET.exists():
+            DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
+        subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
+        subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
+        raise
