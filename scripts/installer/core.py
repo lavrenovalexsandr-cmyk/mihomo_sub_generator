@@ -174,10 +174,12 @@ def _create_venv_and_install_requirements() -> None:
     """
     previous_umask = os.umask(0o022)
     try:
-        _create_venv_and_install_requirements()
+        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(INSTALL_DIR / ".venv")
+        pip = INSTALL_DIR / ".venv" / "bin" / "pip"
+        _run([str(pip), "install", "--disable-pip-version-check", "-r",
+              str(INSTALL_DIR / "requirements.txt")], timeout=900)
     finally:
         os.umask(previous_umask)
-    _validate_service_entrypoint()
 
 
 def _print_service_start_diagnostics() -> None:
@@ -403,10 +405,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 os.chown(path, 0, 0)
                 os.chmod(path, 0o644)
 
-        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(INSTALL_DIR / ".venv")
-        pip = INSTALL_DIR / ".venv" / "bin" / "pip"
-        _run([str(pip), "install", "--disable-pip-version-check", "-r",
-              str(INSTALL_DIR / "requirements.txt")], timeout=900)
+        _create_venv_and_install_requirements()
+        _validate_service_entrypoint()
 
         _write_new_file(ENV_FILE, render_environment(environment), 0o640, 0, gid)
         created_paths.append(ENV_FILE)
