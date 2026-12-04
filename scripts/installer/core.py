@@ -1060,13 +1060,28 @@ def main() -> int:
         if not present:
             print("No saved installation was detected. Choose 'Install' first.")
             return 1
-        print("\nThe application code and virtual environment will be updated.")
-        print("The database, secrets, credentials, templates, URL path, port, and Nginx route will be preserved.")
+        mode = _ask_reinstall_mode()
+        if mode == "back":
+            return 0
+        if mode == "preserve":
+            print("\nApplication code and virtual environment will be rebuilt.")
+            print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
+        else:
+            print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
+            print("The saved domain/IP and existing HTTPS certificate will be retained.")
+        print("A new internal port and secret administrative URL path will be generated.")
+        print("Any verified managed Nginx route will be updated to use the new values.")
         if input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return 0
+        username = password = None
+        if mode == "clean":
+            username, password = _ask_credentials()
         try:
-            reinstall(args.source_dir)
+            reinstall(
+                args.source_dir, preserve_data=(mode == "preserve"),
+                username=username, password=password,
+            )
         except Exception as exc:
             print(f"Reinstallation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
             return 1
