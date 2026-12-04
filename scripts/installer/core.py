@@ -461,7 +461,7 @@ def main() -> int:
         return 2
     print("This will create the application account, directories, Python venv and systemd service.")
     print("It installs python3-venv and the application. Automatic web integration, if selected, only adds a route inside a matching existing Nginx HTTPS server block; it does not install Nginx/Certbot or issue certificates.")
-    print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
+    print("It will not change firewall rules or 3x-ui settings. Public HTTPS access requires inbound TCP 443; certificate issuance and renewal remain the responsibility of the existing web-server setup.")
     if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
         return 0
