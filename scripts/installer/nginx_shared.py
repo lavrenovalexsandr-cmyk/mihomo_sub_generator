@@ -375,8 +375,16 @@ def rollback_nginx_route(server_file: str, include_file: str, port: int, ui_path
     """Remove our route only when the managed files still exactly match installation."""
     server = Path(server_file)
     include = Path(include_file)
-    if include != ROUTE_FILE or not BACKUP_FILE.is_file() or not server.is_file() or not include.is_file():
-        raise RuntimeError("Managed Nginx backup or include is missing; refusing an unsafe rollback")
+    nginx_root = Path("/etc/nginx").resolve()
+    try:
+        server_resolved = server.resolve(strict=True)
+        server_resolved.relative_to(nginx_root)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("The recorded Nginx server file is outside /etc/nginx or cannot be resolved") from exc
+    if (include != ROUTE_FILE or not BACKUP_FILE.is_file() or not server.is_file()
+            or not include.is_file() or server.is_symlink() or include.is_symlink()
+            or ROUTE_FILE.parent.is_symlink() or BACKUP_FILE.is_symlink()):
+        raise RuntimeError("Managed Nginx backup or include is missing or unsafe; refusing an unsafe rollback")
     current = server.read_text(encoding="utf-8")
     original = BACKUP_FILE.read_text(encoding="utf-8")
     insertion = f"\n    {MARKER}\n    include {ROUTE_FILE};\n"
