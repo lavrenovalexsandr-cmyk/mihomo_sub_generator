@@ -30,8 +30,8 @@ from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import configure_ip_tls, validate_ipv4
-from .nginx_domain import configure_domain_tls, validate_domain
+from .nginx_ip import validate_ipv4
+from .nginx_domain import validate_domain
 from .nginx_shared import BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
 
@@ -47,31 +47,9 @@ STATE_FILE = CONFIG_DIR / "install.json"
 ENV_FILE = CONFIG_DIR / "app.env"
 UNIT_FILE = Path("/etc/systemd/system") / f"{SERVICE_NAME}.service"
 SYSTEMCTL = "/usr/bin/systemctl"
-NGINX = "/usr/sbin/nginx"
 USERADD = "/usr/sbin/useradd"
 APT_GET = "/usr/bin/apt-get"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
-def _print_tls_challenge_diagnostics(error: Exception) -> None:
-    """Show actionable TLS diagnostics only for an ACME challenge failure."""
-    if "some challenges have failed" not in str(error).casefold():
-        return
-    message = """TLS certificate validation failed (ACME HTTP-01 challenge).
-Certbot's summary does not identify the exact cause.
-
-Common causes include:
-  - inbound TCP port 80 is not reachable from the internet;
-  - the domain's DNS records do not point to this server;
-  - requests are not reaching this server's Nginx instance;
-  - the ACME challenge URL cannot be served publicly.
-
-Detailed Certbot log:
-  /var/log/mihomo-sub-generator-tls/letsencrypt.log
-
-Inspect it with:
-  sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log"""
-    print(f"\033[38;5;208m{message}\033[0m")
-
-
 IGNORED_SOURCE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
     "data", "backups", ".pytest_cache", ".mypy_cache",
@@ -290,7 +268,7 @@ def _ask_access_target() -> tuple[str, str]:
 def _ask_web_setup() -> str:
     while True:
         print("\nExternal web access:")
-        print("  1) Configure automatically (install Nginx + issue TLS if Nginx is absent)")
+        print("  1) Configure automatically (existing Nginx HTTPS site only)")
         print("  2) Skip web-server configuration (install service without public access)")
         print("  3) Cancel the installation")
         choice = input("Choose [1/2/3] (Enter = 2): ").strip().lower()
@@ -301,31 +279,6 @@ def _ask_web_setup() -> str:
         if choice in {"3", "cancel", "q"}:
             return "cancel"
         print("Invalid choice. Enter 1, 2 or 3.")
-
-
-def _configure_automatic_web_access(
-    access_mode: str, access_host: str, port: int, ui_path: str,
-    *, provision_tls: bool = False,
-) -> tuple[str, str | None, str | None]:
-    """Reuse an existing HTTPS site, or provision TLS on a fresh host.
-
-    The provision_tls flag retries provisioning when an earlier attempt
-    installed Nginx but failed before creating a usable HTTPS virtual host.
-    """
-    if Path(NGINX).is_file() and not provision_tls:
-        server_file, include_file = configure_nginx_route(
-            access_mode, access_host, port, ui_path
-        )
-        return "existing", server_file, include_file
-
-    if access_mode == "ip":
-        configure_ip_tls(access_host, port, ui_path)
-    else:
-        configure_domain_tls(access_host, port, ui_path)
-    server_file, include_file = configure_nginx_route(
-        access_mode, access_host, port, ui_path
-    )
-    return "provisioned", server_file, include_file
 
 
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
@@ -455,41 +408,28 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_server_file = None
         nginx_include_file = None
         web_access_kind = None
-        nginx_preexisting = Path(NGINX).is_file()
         if web_choice == "automatic":
-            retry_provisioning = False
-            while True:
+            try:
+                nginx_server_file, nginx_include_file = configure_nginx_route(
+                    access_mode, access_host, port, ui_path
+                )
+                state = replace(
+                    state,
+                    nginx_server_file=nginx_server_file,
+                    nginx_include_file=nginx_include_file,
+                )
                 try:
-                    web_access_kind, nginx_server_file, nginx_include_file = _configure_automatic_web_access(
-                        access_mode, access_host, port, ui_path,
-                        provision_tls=retry_provisioning,
-                    )
-                    if nginx_server_file and nginx_include_file:
-                        state = replace(
-                            state,
-                            nginx_server_file=nginx_server_file,
-                            nginx_include_file=nginx_include_file,
-                        )
-                        try:
-                            save_state(STATE_FILE, state)
-                        except Exception:
-                            rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
-                            raise
-                    break
-                except Exception as exc:
-                    print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
-                    _print_tls_challenge_diagnostics(exc)
-                    if nginx_preexisting:
-                        print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
-                    else:
-                        print("No application route was applied. If TLS provisioning had already completed, its standalone Nginx vhost and renewal timer may remain; the HTTPS root returns 404.")
-                    web_choice = _ask_web_setup()
-                    if web_choice == "automatic":
-                        retry_provisioning = not nginx_preexisting
-                        continue
-                    if web_choice == "cancel":
-                        raise RuntimeError("Installation cancelled after automatic web setup failed") from exc
-                    break
+                    save_state(STATE_FILE, state)
+                except Exception:
+                    rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
+                    raise
+            except Exception as exc:
+                print(f"Automatic Nginx integration was not applied: {exc}")
+                print("No existing website, certificate, or unrelated Nginx location should be changed.")
+                fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
+                if fallback in {"n", "no", "cancel"}:
+                    raise RuntimeError("Installation cancelled after automatic web integration could not be completed") from exc
+                web_choice = "skip"
     except Exception:
         if unit_installed:
             # Also remove an enable symlink if enable succeeded but start/health failed.
@@ -938,31 +878,21 @@ def reinstall(
                 old_route_removed = True
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
-                nginx_preexisting = Path(NGINX).is_file()
-                retry_provisioning = False
-                while True:
-                    try:
-                        _web_access_kind, server_file, include_file = _configure_automatic_web_access(
-                            access_mode, access_host, new_port, new_path,
-                            provision_tls=retry_provisioning,
-                        )
-                        route_created = True
-                        updated_state = replace(
-                            updated_state, nginx_server_file=server_file, nginx_include_file=include_file
-                        )
-                        save_state(STATE_FILE, updated_state)
-                        break
-                    except Exception as exc:
-                        print(f"Automatic Nginx/HTTPS setup was not completed: {exc}")
-                        _print_tls_challenge_diagnostics(exc)
-                        print("No application route was applied; the previous installation will be restored if you cancel.")
-                        web_choice = _ask_web_setup()
-                        if web_choice == "automatic":
-                            retry_provisioning = not nginx_preexisting
-                            continue
-                        if web_choice == "cancel":
-                            raise RuntimeError("Reinstallation cancelled after automatic web setup failed") from exc
-                        break
+                try:
+                    server_file, include_file = configure_nginx_route(
+                        access_mode, access_host, new_port, new_path
+                    )
+                    route_created = True
+                    updated_state = replace(
+                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                    )
+                    save_state(STATE_FILE, updated_state)
+                except Exception as exc:
+                    print(f"Automatic Nginx integration was not applied: {exc}")
+                    print("The application can remain installed on loopback without public access.")
+                    fallback = input("Continue without public web access? [Y/n] (Enter = yes): ").strip().lower()
+                    if fallback in {"n", "no", "cancel"}:
+                        raise RuntimeError("Reinstallation cancelled after automatic web integration failed") from exc
             elif web_choice == "cancel":
                 raise RuntimeError("Reinstallation cancelled by user during web setup")
 
