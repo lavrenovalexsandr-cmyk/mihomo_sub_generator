@@ -517,37 +517,6 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
 
 def _installation_present() -> bool:
     return any(path.exists() or path.is_symlink() for path in
-               (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE))
-
-
-def _main_menu() -> str:
-    while True:
-        print("\\nУстановщик Mihomo Subscription Generator\\n")
-        print("1. Установить")
-        print("2. Удалить")
-        print("3. Переустановить")
-        print("0. Выход")
-        choice = input("Выберите действие: ").strip()
-        if choice in {"0", "1", "2", "3"}:
-            return choice
-        print("Неверный выбор.")
-
-
-def _remove_menu() -> str:
-    while True:
-        print("\\nУдаление Mihomo Subscription Generator\\n")
-        print("1. Полное удаление")
-        print("2. Удаление с сохранением данных")
-        print("0. Назад")
-        choice = input("Выберите вариант: ").strip()
-        if choice in {"0", "1", "2"}:
-            return choice
-        print("Неверный выбор.")
-
-
-
-def _installation_present() -> bool:
-    return any(path.exists() or path.is_symlink() for path in
                (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE))
 
 
@@ -708,7 +677,8 @@ def uninstall(preserve_data: bool) -> None:
     for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
         if path.exists():
             shutil.copytree(path, backup_root / path.name, symlinks=True)
-    shutil.copy2(UNIT_FILE, backup_root / UNIT_FILE.name)
+    if unit_exists:
+        shutil.copy2(UNIT_FILE, backup_root / UNIT_FILE.name)
     nginx_removed = False
     try:
         if unit_exists:
