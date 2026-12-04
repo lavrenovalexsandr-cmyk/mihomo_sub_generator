@@ -708,8 +708,6 @@ def uninstall(preserve_data: bool) -> None:
     state = _validate_lifecycle_paths()
     if UNIT_FILE.is_symlink():
         raise RuntimeError("systemd unit is a symlink; refusing removal")
-    if UNIT_FILE.is_symlink():
-        raise RuntimeError("systemd unit is a symlink; refusing removal")
     unit_exists = UNIT_FILE.is_file()
     if unit_exists:
         _validate_managed_unit(state)
