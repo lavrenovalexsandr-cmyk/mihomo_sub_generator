@@ -69,7 +69,7 @@ Detailed Certbot log:
 
 Inspect it with:
   sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log"""
-    print(f"\\033[38;5;208m{message}\\033[0m")
+    print(f"\033[38;5;208m{message}\033[0m")
 
 
 IGNORED_SOURCE = shutil.ignore_patterns(
