@@ -17,6 +17,7 @@ import venv
 import secrets
 import urllib.request
 from pathlib import Path
+from datetime import datetime, timezone
 
 from .commands import run_command
 
@@ -149,9 +150,7 @@ def _capture_acme_preflight_diagnostics(
     if not LE_LOGS_DIR.is_dir():
         return None
 
-    stamp = __import__("datetime").datetime.now(
-        __import__("datetime").timezone.utc
-    ).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     report = LE_LOGS_DIR / f"acme-preflight-{stamp}-{secrets.token_hex(3)}.log"
     sections = [
         "Mihomo Subscription Generator ACME preflight diagnostics",
