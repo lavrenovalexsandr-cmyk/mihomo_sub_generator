@@ -16,11 +16,11 @@ from .commands import run_command
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
 APT_GET = "/usr/bin/apt-get"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
+CERTBOT_VENV = Path("/opt/mihomo-sub-generator-certbot")
 WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
+LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator-tls/letsencrypt")
+LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator-tls/letsencrypt-work")
+LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator-tls/letsencrypt-logs")
 LE_ARGS = ["--config-dir", str(LE_CONFIG_DIR), "--work-dir", str(LE_WORK_DIR), "--logs-dir", str(LE_LOGS_DIR)]
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
 RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
@@ -85,8 +85,8 @@ def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = Fa
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
     cert_dir = str(LE_CONFIG_DIR / "live" / domain)
-    http_ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
-    https_ipv6_listen = "    listen [::]:443 ssl;\n" if ipv6 else ""
+    http_ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
+    https_ipv6_listen = "    listen [::]:443 ssl;\\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
@@ -115,34 +115,11 @@ server {{
     ssl_session_cache shared:MihomoDomainSSL:10m;
     ssl_session_timeout 1d;
 
-    location = / {{
-        return 302 https://{domain}{ui_path};
-    }}
-
-    location = {ui_path.rstrip("/")} {{
-        return 301 https://{domain}{ui_path};
-    }}
-
-    location ^~ {ui_path} {{
-        proxy_pass http://127.0.0.1:{port};
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_redirect off;
-    }}
-
     location / {{
         return 404;
     }}
 }}
 """
-
-
-def render_deploy_hook() -> str:
-    return "#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/usr/bin/systemctl reload nginx\n"
-
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
     try:
