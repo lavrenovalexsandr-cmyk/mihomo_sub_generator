@@ -226,7 +226,7 @@ def collect_checks(
     distro_name = os_info.get("PRETTY_NAME", "Unknown distribution")
     checks.append(Check(
         "Operating system", distro_ok,
-        f"{distro_name}; supported: Ubuntu Server 24.04 LTS or Debian 12 (Bookworm)",
+        f"{distro_name}; supported: Ubuntu Server 24.04 LTS, Debian 12 (Bookworm), or Debian 13 (Trixie)",
     ))
 
     actual_machine = machine or platform.machine()
