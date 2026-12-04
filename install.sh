@@ -6,7 +6,7 @@ set -Eeuo pipefail
 # tag (or main after the PR is merged) before publishing the stable command.
 REPOSITORY="lavrenovalexsandr-cmyk/mihomo_sub_generator"
 INSTALL_REF="feature/vps-installer"
-ARCHIVE_URL="https://codeload.github.com/${REPOSITORY}/tar.gz/refs/heads/${INSTALL_REF}"
+COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits/${INSTALL_REF}"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Run this installer as root." >&2
@@ -32,10 +32,26 @@ WORK_DIR="$(mktemp -d /tmp/mihomo-sub-generator-installer.XXXXXX)"
 trap 'rm -rf -- "${WORK_DIR}"' EXIT
 
 ARCHIVE="${WORK_DIR}/source.tar.gz"
+COMMIT_METADATA="${WORK_DIR}/commit.json"
 SOURCE_DIR="${WORK_DIR}/source"
 mkdir -m 700 "${SOURCE_DIR}"
 
-echo "Downloading Mihomo Subscription Generator (${INSTALL_REF})..."
+echo "Resolving Mihomo Subscription Generator (${INSTALL_REF})..."
+curl --fail --location --silent --show-error \
+    --retry 3 --connect-timeout 15 --max-time 60 \
+    -H "Accept: application/vnd.github+json" \
+    -H "X-GitHub-Api-Version: 2022-11-28" \
+    -H "User-Agent: mihomo-sub-generator-installer" \
+    "${COMMIT_API_URL}" --output "${COMMIT_METADATA}"
+
+INSTALL_COMMIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["sha"])' "${COMMIT_METADATA}")"
+if [[ ! "${INSTALL_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "GitHub returned an invalid commit SHA." >&2
+    exit 1
+fi
+
+ARCHIVE_URL="https://codeload.github.com/${REPOSITORY}/tar.gz/${INSTALL_COMMIT}"
+echo "Downloading Mihomo Subscription Generator (${INSTALL_REF} @ ${INSTALL_COMMIT})..."
 curl --fail --location --silent --show-error \
     --retry 3 --connect-timeout 15 --max-time 300 \
     "${ARCHIVE_URL}" --output "${ARCHIVE}"
