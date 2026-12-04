@@ -730,6 +730,34 @@ def _reset_persistent_data(uid: int, gid: int) -> None:
     os.chmod(generated, 0o700)
 
 
+def _restore_lifecycle_tree(source: Path, target: Path, uid: int, gid: int) -> None:
+    if target.exists():
+        shutil.rmtree(target)
+    if source.exists():
+        shutil.copytree(source, target, symlinks=True)
+    if target == STATE_DIR and target.exists():
+        os.chown(target, uid, gid)
+        os.chmod(target, 0o750)
+        for child in target.rglob("*"):
+            os.chown(child, uid, gid, follow_symlinks=False)
+        generated = target / "generated"
+        if generated.exists() and not generated.is_symlink():
+            os.chown(generated, uid, gid)
+            os.chmod(generated, 0o700)
+    elif target == CONFIG_DIR and target.exists():
+        os.chown(target, 0, gid)
+        os.chmod(target, 0o750)
+        if ENV_FILE.exists():
+            os.chown(ENV_FILE, 0, gid)
+            os.chmod(ENV_FILE, 0o640)
+        if STATE_FILE.exists():
+            os.chown(STATE_FILE, 0, 0)
+            os.chmod(STATE_FILE, 0o600)
+    elif target == INSTALL_DIR and target.exists():
+        os.chown(target, 0, 0)
+        os.chmod(target, 0o755)
+
+
 def reinstall(
     source_dir: Path, *, preserve_data: bool,
     username: str | None = None, password: str | None = None,
@@ -850,18 +878,17 @@ def reinstall(
             for target, saved in (
                 (INSTALL_DIR, backup_install), (STATE_DIR, backup_state), (CONFIG_DIR, backup_config)
             ):
-                if target.exists():
-                    shutil.rmtree(target)
-                if saved.exists():
-                    shutil.copytree(saved, target, symlinks=True)
+                _restore_lifecycle_tree(saved, target, account.pw_uid, account.pw_gid)
             if had_unit and backup_unit.exists():
                 shutil.copy2(backup_unit, UNIT_FILE)
+                os.chown(UNIT_FILE, 0, 0)
+                os.chmod(UNIT_FILE, 0o644)
             elif not had_unit:
                 UNIT_FILE.unlink(missing_ok=True)
-            subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
+            _run([SYSTEMCTL, "daemon-reload"])
             if had_unit:
-                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"],
-                               check=False, capture_output=True, timeout=45)
+                _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
+                _check_local_health(old_port)
             if route_updated:
                 update_nginx_route(
                     state.nginx_server_file, state.nginx_include_file,
