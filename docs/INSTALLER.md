@@ -226,7 +226,7 @@ Initial supported targets:
 | Distribution | Release | Architectures | Package manager |
 |---|---|---|---|
 | Ubuntu Server | 24.04 LTS | amd64, arm64 | APT |
-| Debian | 12 (Bookworm) | amd64, arm64 | APT |
+| Debian | 12 (Bookworm), 13 (Trixie) | amd64, arm64 | APT |
 
 Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
 
@@ -236,7 +236,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 
 - Require root for installation and system-level management actions.
 - Support a preflight/check mode that makes no changes.
-- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12/13 (Bookworm) and Debian 13 (Trixie), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
+- Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm) and Debian 13 (Trixie), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
 - Back up Nginx configuration and application state before changes.
