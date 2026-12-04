@@ -84,7 +84,8 @@ Set unique values for `APP_ADMIN_PASSWORD`, `APP_CSRF_SECRET`, and `APP_ENCRYPTI
 set -a
 . ./.env
 set +a
-uvicorn app.main:app --reload
+# If APP_BASE_PATH is set, pass the same value to Uvicorn:
+uvicorn app.main:app --reload --root-path "${APP_BASE_PATH:-}"
 ```
 
 Open `http://127.0.0.1:8000`. The application presents its own login page; use `APP_ADMIN_USERNAME` and `APP_ADMIN_PASSWORD`.
