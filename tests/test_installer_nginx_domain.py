@@ -43,6 +43,9 @@ def test_https_config_uses_domain_certificate_and_loopback_proxy():
     assert "proxy_pass http://127.0.0.1:38127;" in config
     assert "proxy_pass http://127.0.0.1:38127/;" not in config
     assert "location ^~ /abcdefghijklmnopqrstuvwxyz123456/" in config
+    assert "location = /" in config
+    assert "return 404;" in config
+    assert "return 302 https://panel.example.com/abcdefghijklmnopqrstuvwxyz123456/" not in config
     assert "access_log off;" in config
     assert config.count("server_name panel.example.com;") == 2
     ipv6_config = render_https_config(
