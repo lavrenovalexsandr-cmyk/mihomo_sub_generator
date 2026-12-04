@@ -722,7 +722,7 @@ def uninstall(preserve_data: bool) -> None:
     nginx_removed = False
     try:
         if unit_exists:
-            _run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+            _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=60)
         if state.nginx_server_file or state.nginx_include_file:
             if not state.nginx_server_file or not state.nginx_include_file:
                 raise RuntimeError("Incomplete Nginx integration metadata; refusing removal")
@@ -733,6 +733,7 @@ def uninstall(preserve_data: bool) -> None:
                 state = replace(state, nginx_server_file=None, nginx_include_file=None)
                 save_state(STATE_FILE, state)
         if unit_exists:
+            _run([SYSTEMCTL, "disable", f"{SERVICE_NAME}.service"], timeout=45)
             UNIT_FILE.unlink()
             _run([SYSTEMCTL, "daemon-reload"])
         if preserve_data:
@@ -791,7 +792,8 @@ def uninstall(preserve_data: bool) -> None:
                 save_state(STATE_FILE, replace(original_state, nginx_server_file=restored_server,
                                                nginx_include_file=restored_include))
             if unit_exists and UNIT_FILE.exists():
-                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+                subprocess.run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"],
+                               check=False, capture_output=True, timeout=45)
         except Exception as rollback_exc:
             raise RuntimeError(f"Removal failed ({exc}); rollback also failed ({rollback_exc})") from exc
         raise RuntimeError(f"Removal failed; restoration was attempted: {exc}") from exc
