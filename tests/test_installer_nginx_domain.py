@@ -83,3 +83,36 @@ def test_acme_preflight_checks_nginx_response_and_removes_probe(tmp_path, monkey
     )
     nginx_domain._verify_acme_webroot("panel.example.com", challenge)
     assert list(challenge.iterdir()) == []
+
+def test_acme_preflight_failure_saves_diagnostic_reference(tmp_path, monkeypatch):
+    challenge = tmp_path / "acme" / ".well-known" / "acme-challenge"
+    challenge.mkdir(parents=True)
+    diagnostic = tmp_path / "acme-preflight.log"
+
+    class FailingOpener:
+        def open(self, request, timeout):
+            assert request.get_header("Host") == "panel.example.com"
+            assert timeout == 5
+            raise RuntimeError("simulated HTTP 404")
+
+    monkeypatch.setattr(
+        nginx_domain.urllib.request,
+        "build_opener",
+        lambda *args: FailingOpener(),
+    )
+
+    def save_diagnostic(host, challenge_dir, probe, error):
+        assert host == "panel.example.com"
+        assert challenge_dir == challenge
+        assert probe.is_file()
+        assert "404" in str(error)
+        diagnostic.write_text("captured nginx state", encoding="utf-8")
+        return diagnostic
+
+    monkeypatch.setattr(nginx_domain, "_capture_acme_preflight_diagnostics", save_diagnostic)
+
+    with pytest.raises(RuntimeError, match="Diagnostic snapshot"):
+        nginx_domain._verify_acme_webroot("panel.example.com", challenge)
+
+    assert diagnostic.read_text(encoding="utf-8") == "captured nginx state"
+    assert list(challenge.iterdir()) == []
