@@ -18,6 +18,7 @@ import shutil
 import socket
 import subprocess
 import stat
+import tempfile
 import sys
 import time
 import urllib.error
@@ -31,7 +32,7 @@ from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
-from .nginx_shared import configure_nginx_route, rollback_nginx_route
+from .nginx_shared import configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
 
 
@@ -538,6 +539,22 @@ def _ask_action() -> str:
         print("Invalid choice. Enter 0, 1, 2, or 3.")
 
 
+def _ask_reinstall_mode() -> str:
+    while True:
+        print("\nReinstallation mode:")
+        print("  1) Reinstall while preserving data")
+        print("  2) Clean reinstall")
+        print("  0) Back")
+        choice = input("Select a mode [0-2]: ").strip().lower()
+        if choice == "1":
+            return "preserve"
+        if choice == "2":
+            return "clean"
+        if choice in {"0", "q", "back"}:
+            return "back"
+        print("Invalid choice. Enter 0, 1, or 2.")
+
+
 def _ask_removal_mode() -> str:
     while True:
         print("\nRemoval mode:")
@@ -631,79 +648,246 @@ def _check_local_health(port: int) -> None:
     raise RuntimeError("Local application health check failed")
 
 
-def reinstall(source_dir: Path) -> None:
-    """Replace application code and venv while preserving deployment data."""
-    state = _validate_lifecycle_paths()
-    if UNIT_FILE.exists():
-        _validate_managed_unit(state)
-    elif (INSTALL_DIR / "app").exists() or (INSTALL_DIR / ".venv").exists():
-        raise RuntimeError("The systemd unit is missing while application files remain; refusing an unsafe repair")
-    source_dir = source_dir.resolve()
-    if not (source_dir / "app" / "main.py").is_file() or not (source_dir / "requirements.txt").is_file():
-        raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
+def _atomic_replace(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(temporary_name)
     try:
-        pwd.getpwnam(SERVICE_USER)
-    except KeyError as exc:
-        raise RuntimeError("The saved service account is missing; refusing automatic repair") from exc
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        temporary.unlink(missing_ok=True)
+        raise
 
-    backup_root = _create_lifecycle_backup("reinstall", [INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE])
-    backup_install = backup_root / INSTALL_DIR.as_posix().lstrip("/")
-    backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
-    had_unit = UNIT_FILE.is_file()
-    try:
-        if had_unit:
-            _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
-        app_dir = INSTALL_DIR / "app"
-        if app_dir.exists():
-            shutil.rmtree(app_dir)
-        shutil.copytree(source_dir / "app", app_dir, ignore=IGNORED_SOURCE)
-        for child in app_dir.rglob("*"):
+
+def _fresh_environment(username: str, password: str, port: int, ui_path: str) -> dict[str, str]:
+    return {
+        "APP_SESSION_SECRET": secrets.token_urlsafe(48),
+        "APP_CSRF_SECRET": secrets.token_urlsafe(48),
+        "APP_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+        "APP_INTERNAL_SUBSCRIPTION_SECRET": secrets.token_urlsafe(48),
+        "APP_ADMIN_USERNAME": validate_admin_username(username),
+        "APP_ADMIN_PASSWORD": validate_admin_password(password),
+        "APP_BASE_PATH": ui_path.rstrip("/"),
+        "APP_COOKIE_SECURE": "true",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "APP_DATABASE_PATH": str(STATE_DIR / "app.sqlite3"),
+        "APP_OUTPUT_DIR": str(STATE_DIR / "generated"),
+        "APP_TEMPLATE_PATH": str(INSTALL_DIR / "templates" / "by_Lavrenov.yaml"),
+        "APP_PUBLIC_SUBSCRIPTION_INTERVAL": "3600",
+    }
+
+
+def _copy_runtime_source(source_dir: Path, *, clean: bool) -> None:
+    app_dir = INSTALL_DIR / "app"
+    if app_dir.exists():
+        shutil.rmtree(app_dir)
+    shutil.copytree(source_dir / "app", app_dir, ignore=IGNORED_SOURCE)
+    for child in app_dir.rglob("*"):
+        if child.is_file():
+            os.chown(child, 0, 0)
+            os.chmod(child, 0o644)
+        elif child.is_dir():
+            os.chown(child, 0, 0)
+            os.chmod(child, 0o755)
+    if clean:
+        templates_dir = INSTALL_DIR / "templates"
+        if templates_dir.exists():
+            shutil.rmtree(templates_dir)
+        shutil.copytree(source_dir / "templates", templates_dir, ignore=IGNORED_SOURCE)
+        for child in templates_dir.rglob("*"):
             if child.is_file():
                 os.chown(child, 0, 0)
                 os.chmod(child, 0o644)
             elif child.is_dir():
                 os.chown(child, 0, 0)
                 os.chmod(child, 0o755)
-        shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
-        os.chown(INSTALL_DIR / "requirements.txt", 0, 0)
-        os.chmod(INSTALL_DIR / "requirements.txt", 0o644)
+    requirements = INSTALL_DIR / "requirements.txt"
+    shutil.copy2(source_dir / "requirements.txt", requirements)
+    os.chown(requirements, 0, 0)
+    os.chmod(requirements, 0o644)
+
+
+def _reset_persistent_data(uid: int, gid: int) -> None:
+    for child in STATE_DIR.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    generated = STATE_DIR / "generated"
+    generated.mkdir(mode=0o700)
+    os.chown(STATE_DIR, uid, gid)
+    os.chmod(STATE_DIR, 0o750)
+    os.chown(generated, uid, gid)
+    os.chmod(generated, 0o700)
+
+
+def reinstall(
+    source_dir: Path, *, preserve_data: bool,
+    username: str | None = None, password: str | None = None,
+) -> None:
+    """Rebuild the runtime with a fresh port/path; optionally reset application data."""
+    state = _validate_lifecycle_paths()
+    if UNIT_FILE.exists():
+        _validate_managed_unit(state)
+    elif (INSTALL_DIR / "app").exists() or (INSTALL_DIR / ".venv").exists():
+        raise RuntimeError("The systemd unit is missing while application files remain; refusing an unsafe repair")
+    if bool(state.nginx_server_file) != bool(state.nginx_include_file):
+        raise RuntimeError("Incomplete Nginx integration metadata; refusing reinstallation")
+    source_dir = source_dir.resolve()
+    if (not (source_dir / "app" / "main.py").is_file()
+            or not (source_dir / "requirements.txt").is_file()
+            or not (source_dir / "templates" / "by_Lavrenov.yaml").is_file()):
+        raise RuntimeError("Source directory must contain app/main.py, requirements.txt, and templates/by_Lavrenov.yaml")
+    try:
+        account = pwd.getpwnam(SERVICE_USER)
+        group = grp.getgrnam(SERVICE_GROUP)
+    except KeyError as exc:
+        raise RuntimeError("The saved service account or group is missing; refusing automatic repair") from exc
+    if account.pw_gid != group.gr_gid or account.pw_uid != STATE_DIR.stat().st_uid:
+        raise RuntimeError("Service account/group ownership mismatch; refusing reinstallation")
+    if not preserve_data:
+        if username is None or password is None:
+            raise RuntimeError("Clean reinstall requires new administrative credentials")
+        username = validate_admin_username(username)
+        password = validate_admin_password(password)
+
+    backup_paths = [INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE]
+    if state.nginx_server_file:
+        backup_paths.extend([Path(state.nginx_server_file), Path("/etc/nginx/mihomo-sub-generator")])
+    backup_root = _create_lifecycle_backup("reinstall", backup_paths)
+    backup_install = backup_root / INSTALL_DIR.as_posix().lstrip("/")
+    backup_state = backup_root / STATE_DIR.as_posix().lstrip("/")
+    backup_config = backup_root / CONFIG_DIR.as_posix().lstrip("/")
+    backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
+    had_unit = UNIT_FILE.is_file()
+    old_route = bool(state.nginx_server_file and state.nginx_include_file)
+    old_port, old_path = state.internal_port, state.ui_path
+    new_port, new_path = choose_loopback_port(), generate_ui_path()
+    updated_state = replace(
+        state, internal_port=new_port, ui_path=new_path,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    route_created = False
+    route_updated = False
+
+    try:
+        if had_unit:
+            _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
+        _copy_runtime_source(source_dir, clean=not preserve_data)
         venv_dir = INSTALL_DIR / ".venv"
         if venv_dir.exists():
             shutil.rmtree(venv_dir)
         _create_venv_and_install_requirements()
         _validate_service_entrypoint()
-        UNIT_FILE.write_text(render_service(state.internal_port, state.ui_path.rstrip("/")), encoding="utf-8")
-        os.chown(UNIT_FILE, 0, 0)
-        os.chmod(UNIT_FILE, 0o644)
+
+        if preserve_data:
+            env_text = ENV_FILE.read_text(encoding="utf-8")
+            assignment = re.compile(r"(?m)^APP_BASE_PATH=.*$")
+            if len(assignment.findall(env_text)) != 1:
+                raise RuntimeError("The saved environment file has no unique APP_BASE_PATH; refusing to rewrite it")
+            env_text = assignment.sub(
+                render_environment({"APP_BASE_PATH": new_path.rstrip("/")}).rstrip("\n"), env_text
+            )
+            _atomic_replace(ENV_FILE, env_text, 0o640, 0, account.pw_gid)
+        else:
+            _reset_persistent_data(account.pw_uid, account.pw_gid)
+            _atomic_replace(
+                ENV_FILE, render_environment(_fresh_environment(username, password, new_port, new_path)),
+                0o640, 0, account.pw_gid,
+            )
+
+        save_state(STATE_FILE, updated_state)
+        _atomic_replace(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, 0, 0)
         _run([SYSTEMCTL, "daemon-reload"])
         _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
-        _check_local_health(state.internal_port)
+        _check_local_health(new_port)
+
+        if old_route:
+            update_nginx_route(
+                state.nginx_server_file, state.nginx_include_file,
+                old_port, old_path, new_port, new_path, state.access_host,
+            )
+            route_updated = True
+        else:
+            web_choice = _ask_web_setup()
+            if web_choice == "automatic":
+                try:
+                    server_file, include_file = configure_nginx_route(
+                        state.access_mode, state.access_host, new_port, new_path
+                    )
+                    route_created = True
+                    updated_state = replace(
+                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                    )
+                    save_state(STATE_FILE, updated_state)
+                except Exception as exc:
+                    print(f"Automatic Nginx integration was not applied: {exc}")
+                    print("The application can remain installed on loopback without public access.")
+                    fallback = input("Continue without public web access? [Y/n] (Enter = yes): ").strip().lower()
+                    if fallback in {"n", "no", "cancel"}:
+                        raise RuntimeError("Reinstallation cancelled after automatic web integration failed") from exc
+            elif web_choice == "cancel":
+                print("Web integration cancelled; the application will remain available on loopback only.")
+
     except Exception as exc:
         try:
-            subprocess.run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=30)
-            if INSTALL_DIR.exists():
-                shutil.rmtree(INSTALL_DIR)
-            shutil.copytree(backup_install, INSTALL_DIR, symlinks=True)
-            if had_unit:
+            subprocess.run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"],
+                           check=False, capture_output=True, timeout=30)
+            if route_created:
+                rollback_nginx_route(
+                    updated_state.nginx_server_file, updated_state.nginx_include_file, new_port, new_path
+                )
+            for target, saved in (
+                (INSTALL_DIR, backup_install), (STATE_DIR, backup_state), (CONFIG_DIR, backup_config)
+            ):
+                if target.exists():
+                    shutil.rmtree(target)
+                if saved.exists():
+                    shutil.copytree(saved, target, symlinks=True)
+            if had_unit and backup_unit.exists():
                 shutil.copy2(backup_unit, UNIT_FILE)
-            else:
+            elif not had_unit:
                 UNIT_FILE.unlink(missing_ok=True)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
             if had_unit:
-                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], check=False, capture_output=True, timeout=45)
+                subprocess.run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"],
+                               check=False, capture_output=True, timeout=45)
+            if route_updated:
+                update_nginx_route(
+                    state.nginx_server_file, state.nginx_include_file,
+                    new_port, new_path, old_port, old_path, state.access_host,
+                )
         except Exception as rollback_exc:
-            raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from exc
-        raise RuntimeError(f"Reinstallation failed; previous application files and service unit were restored: {exc}") from exc
+            raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from rollback_exc
+        raise RuntimeError(
+            f"Reinstallation failed; the previous application, data and service configuration were restored: {exc}"
+        ) from exc
+
     print(f"Protected pre-reinstall backup: {backup_root}")
-    print("Reinstallation completed successfully.")
-    print("Database, generated files, credentials, secrets, templates, URL path and port were preserved.")
-    if state.nginx_server_file and state.nginx_include_file:
-        print("The existing managed Nginx integration was left unchanged.")
+    if preserve_data:
+        print("Reinstallation completed with application data preserved.")
+        print("Database, generated files, administrator credentials, application secrets and local templates were retained.")
     else:
-        print("No managed Nginx route is recorded. The application is available on loopback only until reverse-proxy integration.")
-        print(f"Planned URL after manual integration: https://{state.access_host}{state.ui_path}")
-        _manual_proxy_instructions(state.internal_port, state.ui_path)
+        print("Clean reinstallation completed.")
+        print("Database, generated files, local templates, credentials and application secrets were reset.")
+    print(f"New internal listener: 127.0.0.1:{new_port}")
+    print(f"New administrative URL path: {new_path}")
+    print(f"Administrative URL: https://{state.access_host}{new_path}")
+    if old_route or route_created:
+        print("The managed Nginx route now uses the new port and secret URL path.")
+    else:
+        print("No managed Nginx route is configured. The application is available on loopback only.")
+        _manual_proxy_instructions(new_port, new_path)
 
 
 def uninstall(preserve_data: bool) -> None:
