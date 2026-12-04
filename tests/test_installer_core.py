@@ -322,7 +322,10 @@ def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
 ):
     monkeypatch.setattr(core, "NGINX", str(tmp_path / "nginx-not-installed"))
     calls = []
-    monkeypatch.setattr(core, "configure_nginx_route", lambda *args: pytest.fail("existing-Nginx route flow must not run"))
+    monkeypatch.setattr(
+        core, "configure_nginx_route",
+        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
+    )
     monkeypatch.setattr(core, "configure_ip_tls", lambda *args: calls.append(("ip", args)))
     monkeypatch.setattr(core, "configure_domain_tls", lambda *args: calls.append(("domain", args)))
 
@@ -331,7 +334,7 @@ def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
     )
 
     assert kind == "provisioned"
-    assert server is None
-    assert include is None
-    assert len(calls) == 1
+    assert server == "/etc/nginx/site.conf"
+    assert include == "/etc/nginx/route.conf"
     assert calls[0][0] == expected
+    assert calls[1] == ("route", (mode, host, 38127, "/AbCdEf0123456789AbCdEf0123456789/"))
