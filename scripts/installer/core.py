@@ -840,7 +840,7 @@ def main() -> int:
             print("An existing installation was detected. Choose 'Reinstall' to update the application while preserving data.")
             return 1
         print("\nA new installation will be performed.")
-        if input("Продолжить? [y/N]: ").strip().lower() not in {"y", "yes"}:
+        if input("Continue? [y/N]: ").strip().lower() not in {"y", "yes"}:
             print("Cancelled.")
             return 0
         username, password = _ask_credentials()
@@ -862,7 +862,7 @@ def main() -> int:
         warning = ("FULL REMOVAL, including the database and all data"
                    if mode == "full" else "application removal while PRESERVING data")
         print(f"\nWARNING: {warning}.")
-        if input("Для подтверждения введите REMOVE: ").strip() != "REMOVE":
+        if input("Type REMOVE to confirm: ").strip() != "REMOVE":
             print("Removal cancelled.")
             return 0
         try:
