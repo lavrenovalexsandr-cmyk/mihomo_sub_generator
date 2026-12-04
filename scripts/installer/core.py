@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Initial application deployment for Ubuntu 24.04 and Debian 12.
+"""Initial application deployment for Ubuntu 24.04 and Debian 12/13.
 
 Default mode is a read-only plan. Pass --apply to make host changes.
 """
@@ -208,7 +208,7 @@ def _preflight_for_apply() -> None:
     except OSError as exc:
         raise RuntimeError("Cannot read /etc/os-release") from exc
     if not supported_distribution(os_info):
-        raise RuntimeError("Supported systems are Ubuntu 24.04 and Debian 12 only")
+        raise RuntimeError("Supported systems are Ubuntu 24.04 and Debian 12/13 only")
     if supported_architecture(platform.machine()) is None:
         raise RuntimeError("Supported architectures are amd64 and arm64 only")
     if sys.version_info < (3, 11):
@@ -417,8 +417,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         created_paths.append(UNIT_FILE)
         unit_installed = True
         _run([SYSTEMCTL, "daemon-reload"])
-        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
         try:
+            _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
             _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
         except subprocess.CalledProcessError as exc:
             _print_service_start_diagnostics()
