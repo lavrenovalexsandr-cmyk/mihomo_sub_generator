@@ -495,7 +495,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 if nginx_preexisting:
                     print("The installer did not issue or replace certificates and did not alter unrelated Nginx sites.")
                 else:
-                    print("The automatic setup will roll back its managed Nginx/TLS files where possible.")
+                    print("No application route was applied. If TLS provisioning had already completed, its standalone Nginx vhost and renewal timer may remain; the HTTPS root returns 404.")
                 fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
                 if fallback in {"n", "no", "cancel"}:
                     raise RuntimeError("Installation cancelled after automatic web setup could not be completed") from exc
