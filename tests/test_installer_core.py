@@ -198,17 +198,6 @@ def test_reinstall_menu_offers_preserve_clean_and_back(monkeypatch, capsys):
     assert "Clean reinstall" in output
 
 
-def test_reinstall_menu_offers_preserve_clean_and_back(monkeypatch, capsys):
-    answers = iter(["x", "1", "2", "0"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    assert core._ask_reinstall_mode() == "preserve"
-    assert core._ask_reinstall_mode() == "clean"
-    assert core._ask_reinstall_mode() == "back"
-    output = capsys.readouterr().out
-    assert "Reinstall while preserving data" in output
-    assert "Clean reinstall" in output
-
-
 def test_fresh_environment_generates_independent_secrets():
     ui_path = "/AbCdEf0123456789AbCdEf0123456789/"
     first = core._fresh_environment("new-admin", "a sufficiently long password", 38127, ui_path)
