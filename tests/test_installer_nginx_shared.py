@@ -107,6 +107,7 @@ def test_route_config_only_defines_secret_path_and_loopback_proxy():
     assert f"location = {UI_PATH.rstrip('/')}" in config
     assert f"location ^~ {UI_PATH}" in config
     assert "proxy_pass http://127.0.0.1:38127;" in config
+    assert config.count("access_log off;") == 2
     assert "return 404" not in config
 
 
