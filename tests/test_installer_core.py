@@ -355,13 +355,6 @@ def test_automatic_web_access_reuses_existing_nginx_without_certbot(monkeypatch,
     assert calls == [("route", ("domain", "panel.example.com", 38127, "/AbCdEf0123456789AbCdEf0123456789/"))]
 
 
-@pytest.mark.parametrize(
-    ("mode", "host", "expected"),
-    [
-        ("ip", "89.125.129.24", "ip"),
-        ("domain", "panel.example.com", "domain"),
-    ],
-)
 def test_automatic_web_access_can_retry_tls_after_nginx_was_installed(monkeypatch, tmp_path):
     nginx = tmp_path / "nginx"
     nginx.write_text("installed by previous failed attempt", encoding="utf-8")
@@ -383,6 +376,13 @@ def test_automatic_web_access_can_retry_tls_after_nginx_was_installed(monkeypatc
     assert calls[1][0] == "route"
 
 
+@pytest.mark.parametrize(
+    ("mode", "host", "expected"),
+    [
+        ("ip", "89.125.129.24", "ip"),
+        ("domain", "panel.example.com", "domain"),
+    ],
+)
 def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
     monkeypatch, tmp_path, mode, host, expected
 ):
