@@ -74,33 +74,24 @@ The random web UI path is not a substitute for authentication. The administrativ
 
 The generator UI path, public Mihomo subscription handling, 3x-ui standard `subPath`, and 3x-ui personal `subClashPath` are distinct concepts. Never rewrite or randomize the panel's existing subscription paths.
 
-### IP-mode TLS implementation and constraints
+### Existing HTTPS server requirements
 
-Let's Encrypt issues IP-address certificates using the `shortlived` profile. They are valid for 160 hours. Certbot 5.4+ supports IP identifiers through the webroot authenticator; the Nginx installer plugin does not install these certificates automatically. The installer therefore uses a dedicated Certbot virtual environment and configures Nginx explicitly.
+The installer does not create a virtual host or obtain a certificate. Automatic integration is allowed only when all of the following can be verified:
 
-An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` receives the certificate configured by the IPv4 default TLS server. Replacing that default certificate can break existing no-SNI clients or services.
+- Nginx is installed, its configuration passes `nginx -t`, and its service is already active. The installer never installs, starts, enables, or disables Nginx.
+- The full `nginx -T` output identifies exactly one matching HTTP HTTPS server block.
+- Domain mode requires an exact `server_name` match and an HTTPS listener on port 443. Wildcard-only or alias-only matches are not guessed.
+- IP mode requires the existing IPv4 `default_server` HTTPS listener because IP literals do not provide a usable TLS SNI name.
+- The selected block has one inspectable absolute `ssl_certificate` path, and OpenSSL confirms that the existing certificate SAN contains the requested DNS name or IP address.
+- The random UI path does not overlap an existing location.
 
-The current implementation is deliberately limited to a demonstrably fresh Nginx topology:
-- IP mode currently accepts public global IPv4 addresses only.
-- If Nginx is absent, the installer asks before installing the distro `nginx` package.
-- It inspects the fully expanded `nginx -T` output and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the total active server-block count is exactly one for the enabled distro default site (or zero when no site is enabled). This also rejects extra HTTP-only server blocks introduced through other include paths.
-- Before disabling that stock default site, it asks for confirmation. On a later failure it removes its managed config and restores the original symlink. An Nginx package installed during a failed attempt is not automatically removed.
-- If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
-- It stores Certbot's account, renewal configuration, and certificate material in the app-specific `/etc/mihomo-sub-generator/letsencrypt` directory. Its work files and logs are isolated under `/var/lib/mihomo-sub-generator`, while the Nginx-readable HTTP-01 webroot is isolated at `/var/lib/mihomo-sub-generator-acme`; it never runs `certbot renew` against the host-wide `/etc/letsencrypt` store.
-- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
-- Existing Nginx topology is inspected before the installer changes an existing service's active state. If later steps fail, rollback removes only files/directories it created, restores the stock default-site symlink, and restores the previous Nginx active/enabled state where the installer changed it.
-- The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
-- A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
-- The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
+The installer backs up the selected server configuration before editing it. It adds a single managed `include` inside that server block and creates a separate route file containing only the exact secret-path redirect and reverse proxy to `127.0.0.1:<port>`. Existing root and unrelated locations are not replaced. File ownership and permissions are preserved during the atomic edit. Nginx is tested before reload; on failure, the exact backup is restored and the previous configuration is tested again.
 
-IP mode remains limited to a demonstrably fresh Nginx topology. Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
+The route include is stored under `/etc/nginx/mihomo-sub-generator/route.conf`. The original server file backup is stored under `/etc/mihomo-sub-generator/nginx-server.conf.backup`. Existing paths cause a safe refusal.
 
-References:
-- Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
-- Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
-- Certbot release notes: https://github.com/certbot/certbot/releases
-- Nginx HTTPS and default certificate selection: https://nginx.org/en/docs/http/configuring_https_servers.html
-- TLS service identity and IP addresses: https://www.rfc-editor.org/rfc/rfc9525.html
+For an unsupported Nginx layout, a missing certificate SAN, an inactive/missing Nginx service, or an Apache/Caddy-only host, automatic mode refuses to make changes. The user can skip the web step and configure a reverse proxy manually later. Skip leaves the application installed and active on loopback; it is not an installation failure.
+
+`/` and every path outside the generated secret URL continue to be handled by the pre-existing server configuration. The installer does not create HTTP listeners, HTTP redirects, ACME locations, TLS certificates, certificate renewal timers, or firewall rules.
 
 ## Installer questions
 
