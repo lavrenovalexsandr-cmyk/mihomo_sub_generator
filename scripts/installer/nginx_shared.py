@@ -438,7 +438,7 @@ def update_nginx_route(
             or ROUTE_FILE.parent.is_symlink() or not BACKUP_FILE.is_file()
             or BACKUP_FILE.is_symlink()):
         raise RuntimeError("Managed Nginx files are missing or unsafe; refusing route update")
-    insertion = f"\\n    {MARKER}\\n    include {ROUTE_FILE};\\n"
+    insertion = f"\n    {MARKER}\n    include {ROUTE_FILE};\n"
     original = BACKUP_FILE.read_text(encoding="utf-8")
     current_server = server.read_text(encoding="utf-8")
     if current_server.count(insertion) != 1 or current_server.replace(insertion, "", 1) != original:
@@ -446,6 +446,14 @@ def update_nginx_route(
     old_config = _route_config(old_port, old_ui_path)
     if include.read_text(encoding="utf-8") != old_config:
         raise RuntimeError("The managed Nginx route file was changed manually; refusing to update it")
+    blocks = _server_blocks(server, current_server)
+    managed_blocks = [
+        block for block in blocks
+        if ("include", str(ROUTE_FILE)) in block.directives
+    ]
+    if len(managed_blocks) != 1:
+        raise RuntimeError("Could not identify exactly one installer-managed Nginx server block")
+    _check_path_conflict(managed_blocks[0], new_ui_path)
     if not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", new_ui_path):
         raise ValueError("Invalid administrative UI path")
     if not isinstance(new_port, int) or isinstance(new_port, bool) or not 1024 <= new_port <= 65535:
