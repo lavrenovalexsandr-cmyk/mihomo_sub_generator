@@ -694,7 +694,13 @@ def reinstall(source_dir: Path) -> None:
         raise RuntimeError(f"Reinstallation failed; previous application files and service unit were restored: {exc}") from exc
     print(f"Protected pre-reinstall backup: {backup_root}")
     print("Reinstallation completed successfully.")
-    print("Database, generated files, credentials, secrets, templates, URL path, port and Nginx integration were preserved.")
+    print("Database, generated files, credentials, secrets, templates, URL path and port were preserved.")
+    if state.nginx_server_file and state.nginx_include_file:
+        print("The existing managed Nginx integration was left unchanged.")
+    else:
+        print("No managed Nginx route is recorded. The application is available on loopback only until reverse-proxy integration.")
+        print(f"Planned URL after manual integration: https://{state.access_host}{state.ui_path}")
+        _manual_proxy_instructions(state.internal_port, state.ui_path)
 
 
 def uninstall(preserve_data: bool) -> None:
