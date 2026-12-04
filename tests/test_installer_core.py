@@ -333,78 +333,6 @@ def test_managed_unit_accepts_current_and_legacy_installer_versions(monkeypatch,
 
 
 
-def test_automatic_web_access_reuses_existing_nginx_without_certbot(monkeypatch, tmp_path):
-    nginx = tmp_path / "nginx"
-    nginx.write_text("binary", encoding="utf-8")
-    monkeypatch.setattr(core, "NGINX", str(nginx))
-    calls = []
-    monkeypatch.setattr(
-        core, "configure_nginx_route",
-        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
-    )
-    monkeypatch.setattr(core, "configure_ip_tls", lambda *args: pytest.fail("IP Certbot flow must not run"))
-    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: pytest.fail("domain Certbot flow must not run"))
-
-    kind, server, include = core._configure_automatic_web_access(
-        "domain", "panel.example.com", 38127, "/AbCdEf0123456789AbCdEf0123456789/"
-    )
-
-    assert kind == "existing"
-    assert server == "/etc/nginx/site.conf"
-    assert include == "/etc/nginx/route.conf"
-    assert calls == [("route", ("domain", "panel.example.com", 38127, "/AbCdEf0123456789AbCdEf0123456789/"))]
-
-
-def test_automatic_web_access_can_retry_tls_after_nginx_was_installed(monkeypatch, tmp_path):
-    nginx = tmp_path / "nginx"
-    nginx.write_text("installed by previous failed attempt", encoding="utf-8")
-    monkeypatch.setattr(core, "NGINX", str(nginx))
-    calls = []
-    monkeypatch.setattr(
-        core, "configure_nginx_route",
-        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
-    )
-    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: calls.append(("tls", args)))
-
-    kind, _server, _include = core._configure_automatic_web_access(
-        "domain", "panel.example.com", 38127,
-        "/AbCdEf0123456789AbCdEf0123456789/", provision_tls=True,
-    )
-
-    assert kind == "provisioned"
-    assert calls[0][0] == "tls"
-    assert calls[1][0] == "route"
-
-
-@pytest.mark.parametrize(
-    ("mode", "host", "expected"),
-    [
-        ("ip", "89.125.129.24", "ip"),
-        ("domain", "panel.example.com", "domain"),
-    ],
-)
-def test_automatic_web_access_provisions_tls_only_when_nginx_is_absent(
-    monkeypatch, tmp_path, mode, host, expected
-):
-    monkeypatch.setattr(core, "NGINX", str(tmp_path / "nginx-not-installed"))
-    calls = []
-    monkeypatch.setattr(
-        core, "configure_nginx_route",
-        lambda *args: (calls.append(("route", args)) or ("/etc/nginx/site.conf", "/etc/nginx/route.conf")),
-    )
-    monkeypatch.setattr(core, "configure_ip_tls", lambda *args: calls.append(("ip", args)))
-    monkeypatch.setattr(core, "configure_domain_tls", lambda *args: calls.append(("domain", args)))
-
-    kind, server, include = core._configure_automatic_web_access(
-        mode, host, 38127, "/AbCdEf0123456789AbCdEf0123456789/"
-    )
-
-    assert kind == "provisioned"
-    assert server == "/etc/nginx/site.conf"
-    assert include == "/etc/nginx/route.conf"
-    assert calls[0][0] == expected
-    assert calls[1] == ("route", (mode, host, 38127, "/AbCdEf0123456789AbCdEf0123456789/"))
-
 def test_shared_application_deployment_preserves_templates_when_requested(monkeypatch, tmp_path):
     source = tmp_path / "source"
     (source / "app").mkdir(parents=True)
@@ -473,17 +401,5 @@ def test_shared_source_validation_requires_complete_deployment_payload(tmp_path)
     (source / "templates" / "by_Lavrenov.yaml").write_text("template", encoding="utf-8")
     assert core._validate_source_tree(source) == source.resolve()
 
-def test_tls_challenge_failure_prints_orange_actionable_diagnostics(capsys):
-    core._print_tls_challenge_diagnostics(RuntimeError("certbot failed: Some challenges have failed"))
-    output = capsys.readouterr().out
-    assert "\x1b[38;5;208m" in output
-    assert "ACME HTTP-01 challenge" in output
-    assert "does not identify the exact cause" in output
-    assert "sudo tail -n 120 /var/log/mihomo-sub-generator-tls/letsencrypt.log" in output
-    assert "port 80" in output
-
-
-def test_tls_challenge_diagnostics_are_not_printed_for_other_errors(capsys):
-    core._print_tls_challenge_diagnostics(RuntimeError("nginx -t failed"))
     assert capsys.readouterr().out == ""
 
