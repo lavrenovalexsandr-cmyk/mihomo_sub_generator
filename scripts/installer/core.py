@@ -564,9 +564,17 @@ def _validate_managed_unit(state: InstallState) -> None:
         f"User={SERVICE_USER}",
         f"Group={SERVICE_GROUP}",
         f"WorkingDirectory={INSTALL_DIR}",
-        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {state.internal_port} --root-path {state.ui_path.rstrip('/')}",
     )
-    if any(line not in unit.splitlines() for line in expected):
+    exec_lines = [line for line in unit.splitlines() if line.startswith("ExecStart=")]
+    current_exec = (
+        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 "
+        f"--port {state.internal_port} --root-path {state.ui_path.rstrip('/')}"
+    )
+    legacy_exec = (
+        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 "
+        f"--port {state.internal_port}"
+    )
+    if any(line not in unit.splitlines() for line in expected) or len(exec_lines) != 1 or exec_lines[0] not in {current_exec, legacy_exec}:
         raise RuntimeError("systemd unit differs from the installer-managed version; refusing to overwrite manual changes")
 
 
@@ -609,7 +617,8 @@ def reinstall(source_dir: Path) -> None:
     if had_unit:
         shutil.copy2(UNIT_FILE, backup_unit)
     try:
-        _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
+        if had_unit:
+            _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=45)
         app_dir = INSTALL_DIR / "app"
         if app_dir.exists():
             shutil.rmtree(app_dir)
@@ -633,7 +642,7 @@ def reinstall(source_dir: Path) -> None:
         os.chown(UNIT_FILE, 0, 0)
         os.chmod(UNIT_FILE, 0o644)
         _run([SYSTEMCTL, "daemon-reload"])
-        _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=60)
+        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
         _check_local_health(state.internal_port)
     except Exception as exc:
