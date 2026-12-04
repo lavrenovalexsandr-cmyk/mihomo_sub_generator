@@ -83,9 +83,9 @@ def test_port_selection_returns_unused_loopback_port():
 
 
 def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
-    unit = render_service(38127, "/AbCdEf0123456789_-AbCdEf0123456789")
+    unit = render_service(38127, "/AbCdEf0123456789AbCdEf0123456789")
     assert "--host 127.0.0.1 --port 38127" in unit
-    assert "--root-path /AbCdEf0123456789_-AbCdEf0123456789" in unit
+    assert "--root-path /AbCdEf0123456789AbCdEf0123456789" in unit
     assert "User=mihomo-sub-generator" in unit
     assert "NoNewPrivileges=true" in unit
     assert "ProtectSystem=strict" in unit
