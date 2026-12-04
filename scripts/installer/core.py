@@ -521,12 +521,12 @@ def _installation_present() -> bool:
 
 def _ask_action() -> str:
     while True:
-        print("\nMihomo Subscription Generator — управление установкой")
-        print("  1) Установить")
-        print("  2) Удалить")
-        print("  3) Переустановить")
-        print("  0) Выход")
-        choice = input("Выберите действие [0-3]: ").strip().lower()
+        print("\nMihomo Subscription Generator — Installation Manager")
+        print("  1) Install")
+        print("  2) Remove")
+        print("  3) Reinstall")
+        print("  0) Exit")
+        choice = input("Select an action [0-3]: ").strip().lower()
         if choice == "1":
             return "install"
         if choice == "2":
@@ -535,23 +535,23 @@ def _ask_action() -> str:
             return "reinstall"
         if choice in {"0", "q", "quit", "exit"}:
             return "exit"
-        print("Неверный выбор. Введите 0, 1, 2 или 3.")
+        print("Invalid choice. Enter 0, 1, 2, or 3.")
 
 
 def _ask_removal_mode() -> str:
     while True:
-        print("\nРежим удаления:")
-        print("  1) Полное удаление — приложение, настройки, база данных и сгенерированные файлы")
-        print("  2) С сохранением данных — удалить приложение, оставить настройки и данные")
-        print("  0) Назад")
-        choice = input("Выберите режим [0-2]: ").strip().lower()
+        print("\nRemoval mode:")
+        print("  1) Full removal — application, configuration, database, and generated files")
+        print("  2) Remove while preserving data — remove the application, keep configuration and data")
+        print("  0) Back")
+        choice = input("Select a mode [0-2]: ").strip().lower()
         if choice == "1":
             return "full"
         if choice == "2":
             return "preserve"
         if choice in {"0", "q", "back"}:
             return "back"
-        print("Неверный выбор. Введите 0, 1 или 2.")
+        print("Invalid choice. Enter 0, 1, or 2.")
 
 
 def _validate_managed_unit(state: InstallState) -> None:
@@ -806,7 +806,7 @@ def uninstall(preserve_data: bool) -> None:
     print(f"Protected pre-removal backup: {backup_root}")
     if preserve_data:
         print("Application and virtual environment removed. Configuration, database, generated files, templates, secrets and service account were preserved.")
-        print("Use 'Переустановить' to restore the application.")
+        print("Use 'Reinstall' to restore the application.")
     else:
         print("Full removal completed. Application, service, account, configuration, database and generated files were removed.")
 
@@ -831,17 +831,17 @@ def main() -> int:
 
     action = _ask_action()
     if action == "exit":
-        print("Выход.")
+        print("Exiting.")
         return 0
     present = _installation_present()
 
     if action == "install":
         if present:
-            print("Обнаружена существующая установка. Выберите «Переустановить» для обновления с сохранением данных.")
+            print("An existing installation was detected. Choose 'Reinstall' to update the application while preserving data.")
             return 1
-        print("\nБудет выполнена новая установка.")
+        print("\nA new installation will be performed.")
         if input("Продолжить? [y/N]: ").strip().lower() not in {"y", "yes"}:
-            print("Отменено.")
+            print("Cancelled.")
             return 0
         username, password = _ask_credentials()
         access_mode, access_host = _ask_access_target()
@@ -854,16 +854,16 @@ def main() -> int:
 
     if action == "remove":
         if not present:
-            print("Установка не обнаружена.")
+            print("No installation was detected.")
             return 1
         mode = _ask_removal_mode()
         if mode == "back":
             return 0
-        warning = ("ПОЛНОЕ УДАЛЕНИЕ вместе с базой данных и всеми данными"
-                   if mode == "full" else "удаление приложения с СОХРАНЕНИЕМ данных")
-        print(f"\nВНИМАНИЕ: {warning}.")
+        warning = ("FULL REMOVAL, including the database and all data"
+                   if mode == "full" else "application removal while PRESERVING data")
+        print(f"\nWARNING: {warning}.")
         if input("Для подтверждения введите REMOVE: ").strip() != "REMOVE":
-            print("Удаление отменено.")
+            print("Removal cancelled.")
             return 0
         try:
             uninstall(preserve_data=(mode == "preserve"))
@@ -874,12 +874,12 @@ def main() -> int:
 
     if action == "reinstall":
         if not present:
-            print("Сохранённая установка не обнаружена. Сначала выберите «Установить».")
+            print("No saved installation was detected. Choose 'Install' first.")
             return 1
-        print("\nБудут обновлены код приложения и виртуальное окружение.")
-        print("База данных, секреты, учётные данные, шаблоны, URL-путь, порт и Nginx-маршрут сохраняются.")
-        if input("Продолжить переустановку? [y/N]: ").strip().lower() not in {"y", "yes"}:
-            print("Отменено.")
+        print("\nThe application code and virtual environment will be updated.")
+        print("The database, secrets, credentials, templates, URL path, port, and Nginx route will be preserved.")
+        if input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
+            print("Cancelled.")
             return 0
         try:
             reinstall(args.source_dir)
