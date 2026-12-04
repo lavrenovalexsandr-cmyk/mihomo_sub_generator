@@ -556,26 +556,63 @@ def _ask_removal_mode() -> str:
 
 
 def _validate_managed_unit(state: InstallState) -> None:
-    try:
-        unit = UNIT_FILE.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise RuntimeError("systemd unit is missing or unreadable; refusing lifecycle operation") from exc
-    expected = (
-        f"User={SERVICE_USER}",
-        f"Group={SERVICE_GROUP}",
-        f"WorkingDirectory={INSTALL_DIR}",
-    )
-    exec_lines = [line for line in unit.splitlines() if line.startswith("ExecStart=")]
-    current_exec = (
-        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 "
-        f"--port {state.internal_port} --root-path {state.ui_path.rstrip('/')}"
-    )
-    legacy_exec = (
-        f"ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 "
-        f"--port {state.internal_port}"
-    )
-    if any(line not in unit.splitlines() for line in expected) or len(exec_lines) != 1 or exec_lines[0] not in {current_exec, legacy_exec}:
+    if UNIT_FILE.is_symlink() or not UNIT_FILE.is_file():
+        raise RuntimeError("systemd unit is missing or unsafe; refusing lifecycle operation")
+    info = UNIT_FILE.stat()
+    if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o644:
+        raise RuntimeError("systemd unit ownership or permissions changed; refusing lifecycle operation")
+    expected = render_service(state.internal_port, state.ui_path.rstrip("/"))
+    legacy = expected.replace(f" --root-path {state.ui_path.rstrip('/')}", "")
+    if UNIT_FILE.read_text(encoding="utf-8") not in {expected, legacy}:
         raise RuntimeError("systemd unit differs from the installer-managed version; refusing to overwrite manual changes")
+
+
+def _validate_lifecycle_paths() -> InstallState:
+    account = pwd.getpwnam(SERVICE_USER)
+    for directory in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError(f"Installation directory is missing or unsafe: {directory}")
+    if INSTALL_DIR.stat().st_uid != 0 or CONFIG_DIR.stat().st_uid != 0:
+        raise RuntimeError("Application or configuration directory ownership changed")
+    if STATE_DIR.stat().st_uid != account.pw_uid:
+        raise RuntimeError("Persistent data directory ownership changed")
+    for path, mode in ((STATE_FILE, 0o600), (ENV_FILE, 0o640)):
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError(f"Installation file is missing or unsafe: {path}")
+        info = path.stat()
+        if info.st_uid != 0 or stat.S_IMODE(info.st_mode) != mode:
+            raise RuntimeError(f"Installation file ownership or permissions changed: {path}")
+    return load_state(STATE_FILE)
+
+
+def _create_lifecycle_backup(label: str, paths: list[Path]) -> Path:
+    root = Path("/var/backups/mihomo-sub-generator")
+    if root.is_symlink():
+        raise RuntimeError("Lifecycle backup directory must not be a symlink")
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not root.is_dir() or root.stat().st_uid != 0:
+        raise RuntimeError("Lifecycle backup directory is unsafe")
+    os.chmod(root, 0o700)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup_root = root / f"{label}-{stamp}-{secrets.token_hex(4)}"
+    backup_root.mkdir(mode=0o700)
+    try:
+        for path in paths:
+            if not (path.exists() or path.is_symlink()):
+                continue
+            if path.is_symlink():
+                raise RuntimeError(f"Refusing to back up a symlink: {path}")
+            destination = backup_root / path.as_posix().lstrip("/")
+            destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if path.is_dir():
+                shutil.copytree(path, destination, symlinks=True)
+            else:
+                shutil.copy2(path, destination)
+        os.chmod(backup_root, 0o700)
+    except Exception:
+        shutil.rmtree(backup_root, ignore_errors=True)
+        raise
+    return backup_root
 
 
 def _check_local_health(port: int) -> None:
@@ -594,9 +631,7 @@ def _check_local_health(port: int) -> None:
 
 def reinstall(source_dir: Path) -> None:
     """Replace application code and venv while preserving deployment data."""
-    if not STATE_FILE.is_file() or not ENV_FILE.is_file() or not INSTALL_DIR.is_dir():
-        raise RuntimeError("A complete saved installation is required for reinstallation")
-    state = load_state(STATE_FILE)
+    state = _validate_lifecycle_paths()
     if UNIT_FILE.exists():
         _validate_managed_unit(state)
     elif (INSTALL_DIR / "app").exists() or (INSTALL_DIR / ".venv").exists():
@@ -609,9 +644,9 @@ def reinstall(source_dir: Path) -> None:
     except KeyError as exc:
         raise RuntimeError("The saved service account is missing; refusing automatic repair") from exc
 
-    backup_root = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-reinstall-"))
-    backup_install = backup_root / APP_NAME
-    backup_unit = backup_root / UNIT_FILE.name
+    backup_root = _create_lifecycle_backup("reinstall", [INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE])
+    backup_install = backup_root / INSTALL_DIR.as_posix().lstrip("/")
+    backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
     had_unit = UNIT_FILE.is_file()
     shutil.copytree(INSTALL_DIR, backup_install, symlinks=True)
     if had_unit:
@@ -661,8 +696,7 @@ def reinstall(source_dir: Path) -> None:
         except Exception as rollback_exc:
             raise RuntimeError(f"Reinstallation failed ({exc}); rollback also failed ({rollback_exc})") from exc
         raise RuntimeError(f"Reinstallation failed; previous application files and service unit were restored: {exc}") from exc
-    finally:
-        shutil.rmtree(backup_root, ignore_errors=True)
+    print(f"Protected pre-reinstall backup: {backup_root}")
     print("Reinstallation completed successfully.")
     print("Database, generated files, credentials, secrets, templates, URL path, port and Nginx integration were preserved.")
 
@@ -678,6 +712,8 @@ def uninstall(preserve_data: bool) -> None:
         if file_path.is_symlink():
             raise RuntimeError(f"Managed file is a symlink: {file_path}")
     state = load_state(STATE_FILE)
+    if UNIT_FILE.is_symlink():
+        raise RuntimeError("systemd unit is a symlink; refusing removal")
     unit_exists = UNIT_FILE.is_file()
     if unit_exists:
         _validate_managed_unit(state)
@@ -688,12 +724,10 @@ def uninstall(preserve_data: bool) -> None:
     if account.pw_gid != group.gr_gid:
         raise RuntimeError("Service account/group mismatch; refusing removal")
 
-    backup_root = Path(tempfile.mkdtemp(prefix=f"{APP_NAME}-uninstall-"))
-    for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
-        if path.exists():
-            shutil.copytree(path, backup_root / path.name, symlinks=True)
-    if unit_exists:
-        shutil.copy2(UNIT_FILE, backup_root / UNIT_FILE.name)
+    backup_paths = [INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE]
+    if state.nginx_server_file:
+        backup_paths.extend([Path(state.nginx_server_file), Path("/etc/nginx/mihomo-sub-generator")])
+    backup_root = _create_lifecycle_backup("uninstall", backup_paths)
     nginx_removed = False
     try:
         if unit_exists:
@@ -740,7 +774,7 @@ def uninstall(preserve_data: bool) -> None:
     except Exception as exc:
         try:
             for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
-                saved = backup_root / path.name
+                saved = backup_root / path.as_posix().lstrip("/")
                 if not saved.exists():
                     continue
                 if not path.exists():
@@ -755,13 +789,14 @@ def uninstall(preserve_data: bool) -> None:
                                 shutil.copytree(saved_item, target_item, symlinks=True)
                             else:
                                 shutil.copy2(saved_item, target_item, follow_symlinks=False)
-            if unit_exists and not UNIT_FILE.exists() and (backup_root / UNIT_FILE.name).exists():
-                shutil.copy2(backup_root / UNIT_FILE.name, UNIT_FILE)
+            saved_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
+            if unit_exists and not UNIT_FILE.exists() and saved_unit.exists():
+                shutil.copy2(saved_unit, UNIT_FILE)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
             if nginx_removed:
                 restored_server, restored_include = configure_nginx_route(
                     state.access_mode, state.access_host, state.internal_port, state.ui_path)
-                original_state = load_state(backup_root / CONFIG_DIR.name / STATE_FILE.name)
+                original_state = load_state(backup_root / STATE_FILE.as_posix().lstrip("/"))
                 save_state(STATE_FILE, replace(original_state, nginx_server_file=restored_server,
                                                nginx_include_file=restored_include))
             if unit_exists and UNIT_FILE.exists():
@@ -769,9 +804,7 @@ def uninstall(preserve_data: bool) -> None:
         except Exception as rollback_exc:
             raise RuntimeError(f"Removal failed ({exc}); rollback also failed ({rollback_exc})") from exc
         raise RuntimeError(f"Removal failed; restoration was attempted: {exc}") from exc
-    finally:
-        shutil.rmtree(backup_root, ignore_errors=True)
-
+    print(f"Protected pre-removal backup: {backup_root}")
     if preserve_data:
         print("Application and virtual environment removed. Configuration, database, generated files, templates, secrets and service account were preserved.")
         print("Use 'Переустановить' to restore the application.")
