@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Safe integration of the generator into an existing Nginx HTTPS server."""
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from .commands import run_command
+
+NGINX = "/usr/sbin/nginx"
+SYSTEMCTL = "/usr/bin/systemctl"
+OPENSSL = "/usr/bin/openssl"
+NGINX_MANAGED_DIR = Path("/etc/nginx/mihomo-sub-generator")
+ROUTE_FILE = NGINX_MANAGED_DIR / "route.conf"
+BACKUP_FILE = Path("/etc/mihomo-sub-generator/nginx-server.conf.backup")
+MARKER = "# Added by mihomo-sub-generator; preserve this managed include."
+
+
+@dataclass(frozen=True)
+class Token:
+    value: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class ServerBlock:
+    source: Path
+    text: str
+    start: int
+    end: int
+    directives: tuple[tuple[str, ...], ...]
+
+
+def _tokens(text: str) -> list[Token]:
+    result: list[Token] = []
+    i = 0
+    while i < len(text):
+        if text[i].isspace():
+            i += 1
+            continue
+        if text[i] == "#":
+            newline = text.find("\n", i)
+            i = len(text) if newline < 0 else newline + 1
+            continue
+        start = i
+        if text[i] in "{};":
+            i += 1
+            result.append(Token(text[start:i], start, i))
+            continue
+        if text[i] in {"'", '"'}:
+            quote = text[i]
+            i += 1
+            while i < len(text):
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            else:
+                raise RuntimeError("Unterminated quoted string in Nginx configuration")
+            result.append(Token(text[start + 1:i - 1], start, i))
+            continue
+        while i < len(text) and not text[i].isspace() and text[i] not in "{};#":
+            i += 1
+        if i == start:
+            raise RuntimeError("Unsupported token in Nginx configuration")
+        result.append(Token(text[start:i], start, i))
+    return result
+
+
+def _server_blocks(source: Path, text: str) -> list[ServerBlock]:
+    tokens = _tokens(text)
+    blocks: list[ServerBlock] = []
+    depth = 0
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if depth == 0 and token.value == "server" and i + 1 < len(tokens) and tokens[i + 1].value == "{":
+            open_index = i + 1
+            level = 1
+            j = open_index + 1
+            while j < len(tokens) and level:
+                if tokens[j].value == "{":
+                    level += 1
+                elif tokens[j].value == "}":
+                    level -= 1
+                j += 1
+            if level:
+                raise RuntimeError(f"Unclosed server block in {source}")
+            close_index = j - 1
+            directives: list[tuple[str, ...]] = []
+            cursor = open_index + 1
+            nested = 0
+            current: list[str] = []
+            while cursor < close_index:
+                value = tokens[cursor].value
+                if value == "{":
+                    nested += 1
+                elif value == "}":
+                    nested -= 1
+                elif value == ";" and nested == 0:
+                    if current:
+                        directives.append(tuple(current))
+                    current = []
+                    cursor += 1
+                    continue
+                if nested == 0:
+                    current.append(value)
+                cursor += 1
+            blocks.append(ServerBlock(
+                source=source,
+                text=text,
+                start=tokens[i].start,
+                end=tokens[close_index].start,
+                directives=tuple(directives),
+            ))
+            i = j
+            continue
+        if token.value == "{":
+            depth += 1
+        elif token.value == "}":
+            depth -= 1
+        i += 1
+    return blocks
+
+
+def _config_sources(dump: str) -> list[tuple[Path, str]]:
+    marker = re.compile(r"(?m)^# configuration file (.+):\s*$")
+    matches = list(marker.finditer(dump))
+    sources: list[tuple[Path, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(dump)
+        path_text = match.group(1).strip()
+        try:
+            path = Path(path_text)
+        except (OSError, ValueError):
+            continue
+        section = dump[match.end():end]
+        if section.startswith("\n"):
+            section = section[1:]
+        sources.append((path, section))
+    return sources
+
+
+def _listen_is_https(values: tuple[str, ...], require_default: bool) -> bool:
+    if not values or values[0] != "listen":
+        return False
+    endpoint = values[1] if len(values) > 1 else ""
+    if not (endpoint == "443" or endpoint.endswith(":443")):
+        return False
+    options = {value.lower() for value in values[2:]}
+    return "ssl" in options and (not require_default or "default_server" in options)
+
+
+def _candidate(block: ServerBlock, mode: str, host: str) -> bool:
+    listens = [d for d in block.directives if d and d[0] == "listen"]
+    names = [name.lower() for d in block.directives if d and d[0] == "server_name" for name in d[1:]]
+    if mode == "domain":
+        return host.lower() in names and any(_listen_is_https(d, False) for d in listens)
+    return any(_listen_is_https(d, True) for d in listens)
+
+
+def _verify_certificate(block: ServerBlock, mode: str, host: str) -> None:
+    certificates = [d[1] for d in block.directives if len(d) == 2 and d[0] == "ssl_certificate"]
+    if len(certificates) != 1 or not certificates[0].startswith("/"):
+        raise RuntimeError("The selected HTTPS server must define one absolute ssl_certificate path")
+    cert = certificates[0]
+    if "$" in cert or not Path(cert).is_file():
+        raise RuntimeError("The selected HTTPS server certificate cannot be inspected safely")
+    try:
+        result = subprocess.run(
+            [OPENSSL, "x509", "-in", cert, "-noout", "-ext", "subjectAltName"],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Unable to inspect the existing HTTPS certificate") from exc
+    san = result.stdout
+    expected = f"DNS:{host}" if mode == "domain" else f"IP Address:{host}"
+    if expected not in san:
+        raise RuntimeError(f"The existing HTTPS certificate does not contain {expected}")
+
+
+def _check_path_conflict(block: ServerBlock, ui_path: str) -> None:
+    base = ui_path.rstrip("/")
+    for directive in block.directives:
+        if not directive or directive[0] != "location":
+            continue
+        location = directive[-1] if len(directive) > 1 else ""
+        if location in {base, ui_path} or (
+            location.startswith("/") and (location.startswith(ui_path) or ui_path.startswith(location.rstrip("/") + "/"))
+        ):
+            raise RuntimeError("The generated secret path conflicts with an existing Nginx location")
+
+
+def _atomic_write(path: Path, data: str, mode: int = 0o644) -> None:
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _route_config(port: int, ui_path: str) -> str:
+    base = ui_path.rstrip("/")
+    return f"""{MARKER}
+location = {base} {{
+    return 301 {ui_path};
+}}
+
+location ^~ {ui_path} {{
+    proxy_pass http://127.0.0.1:{port};
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_redirect off;
+}}
+"""
+
+
+def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tuple[str, str]:
+    """Add one managed location include to an existing matching HTTPS server.
+
+    No vhost, certificate, listener, redirect, firewall rule, or other location
+    is created or replaced. Any ambiguity causes a refusal before modification.
+    """
+    if mode not in {"domain", "ip"}:
+        raise ValueError("Access mode must be domain or ip")
+    if mode == "ip":
+        host = str(ipaddress.IPv4Address(host))
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
+        raise ValueError("Invalid loopback application port")
+    if not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
+        raise ValueError("Invalid administrative UI path")
+    if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
+        raise RuntimeError("Nginx and systemd are required for automatic web integration")
+    active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
+    if not active:
+        raise RuntimeError("Nginx is not active; automatic integration will not start or enable it")
+    try:
+        result = run_command([NGINX, "-T"], timeout=30, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Unable to inspect the complete Nginx configuration") from exc
+    dump = (result.stdout or "") + "\n" + (result.stderr or "")
+    candidates: list[ServerBlock] = []
+    for source, section in _config_sources(dump):
+        if not source.is_file():
+            continue
+        for block in _server_blocks(source, section):
+            if _candidate(block, mode, host):
+                candidates.append(block)
+    if len(candidates) != 1:
+        raise RuntimeError(
+            "Could not identify exactly one existing HTTPS server block for this target; "
+            "no Nginx configuration was changed"
+        )
+    block = candidates[0]
+    try:
+        actual = block.source.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError("Cannot read the selected Nginx configuration file") from exc
+    if actual != block.text:
+        raise RuntimeError("Nginx source file differs from nginx -T output; refusing an unsafe edit")
+    _verify_certificate(block, mode, host)
+    _check_path_conflict(block, ui_path)
+
+    if NGINX_MANAGED_DIR.exists() or NGINX_MANAGED_DIR.is_symlink():
+        raise RuntimeError(f"Managed Nginx directory already exists: {NGINX_MANAGED_DIR}")
+    if BACKUP_FILE.exists() or BACKUP_FILE.is_symlink():
+        raise RuntimeError(f"Nginx backup path already exists: {BACKUP_FILE}")
+    backup_created = False
+    route_created = False
+    server_modified = False
+    was_active = True
+    try:
+        NGINX_MANAGED_DIR.mkdir(mode=0o755, parents=False, exist_ok=False)
+        _atomic_write(ROUTE_FILE, _route_config(port, ui_path))
+        route_created = True
+        shutil.copy2(block.source, BACKUP_FILE)
+        backup_created = True
+        insertion = f"\n    {MARKER}\n    include {ROUTE_FILE};\n"
+        updated = actual[:block.end] + insertion + actual[block.end:]
+        _atomic_write(block.source, updated, stat_mode(block.source))
+        server_modified = True
+        run_command([NGINX, "-t"], timeout=30, capture_output=True)
+        run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
+    except Exception as exc:
+        if server_modified and backup_created:
+            shutil.copy2(BACKUP_FILE, block.source)
+        if route_created:
+            ROUTE_FILE.unlink(missing_ok=True)
+        if NGINX_MANAGED_DIR.exists():
+            shutil.rmtree(NGINX_MANAGED_DIR, ignore_errors=True)
+        if backup_created:
+            BACKUP_FILE.unlink(missing_ok=True)
+        if server_modified:
+            test = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
+            if test.returncode == 0 and was_active:
+                subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True)
+        raise RuntimeError(f"Automatic Nginx integration failed and was rolled back: {exc}") from exc
+    return str(block.source), str(ROUTE_FILE)
+
+
+def stat_mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
