@@ -290,7 +290,7 @@ def collect_checks(
                                 f"could not inspect configuration ({exc.__class__.__name__})", required=False))
     else:
         checks.append(Check("Nginx configuration", False,
-                            "Nginx is not installed; installer would need explicit permission to install it",
+                            "Nginx is not installed; automatic web integration will be unavailable (loopback-only install can still be selected)",
                             required=False))
 
     ports = listening_tcp_ports(proc_net)
