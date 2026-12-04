@@ -181,16 +181,20 @@ def _verify_certificate(block: ServerBlock, mode: str, host: str) -> None:
     if "$" in cert or not Path(cert).is_file():
         raise RuntimeError("The selected HTTPS server certificate cannot be inspected safely")
     try:
+        subprocess.run(
+            [OPENSSL, "x509", "-in", cert, "-noout", "-checkend", "0"],
+            check=True, capture_output=True, text=True, timeout=15,
+        )
         result = subprocess.run(
             [OPENSSL, "x509", "-in", cert, "-noout", "-ext", "subjectAltName"],
             check=True, capture_output=True, text=True, timeout=15,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("Unable to inspect the existing HTTPS certificate") from exc
-    san = result.stdout
+        raise RuntimeError("The existing HTTPS certificate is expired or cannot be inspected") from exc
     expected = f"DNS:{host}" if mode == "domain" else f"IP Address:{host}"
-    if expected not in san:
-        raise RuntimeError(f"The existing HTTPS certificate does not contain {expected}")
+    san_entries = [entry.strip() for entry in result.stdout.replace("\\n", " ").split(",")]
+    if expected not in san_entries:
+        raise RuntimeError(f"The existing HTTPS certificate does not contain an exact {expected} SAN")
 
 
 def _check_path_conflict(block: ServerBlock, ui_path: str) -> None:
@@ -278,7 +282,11 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         result = run_command([NGINX, "-T"], timeout=30, capture_output=True)
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError("Unable to inspect the complete Nginx configuration") from exc
-    dump = (result.stdout or "") + "\n" + (result.stderr or "")
+    stdout_dump = result.stdout or ""
+    stderr_dump = result.stderr or ""
+    dump = stdout_dump if stdout_dump.count("# configuration file ") >= stderr_dump.count("# configuration file ") else stderr_dump
+    if "# configuration file " not in dump:
+        raise RuntimeError("nginx -T did not expose source-file markers; refusing to guess the configuration file")
     candidates: list[ServerBlock] = []
     for source, section in _config_sources(dump):
         if not source.is_file():
