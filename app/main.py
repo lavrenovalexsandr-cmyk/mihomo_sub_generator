@@ -237,7 +237,7 @@ def logout(_: str = Depends(require_admin), csrf_token: str = Form(...)):
 def home():
     # The public domain root must never disclose or redirect to APP_BASE_PATH.
     return Response(
-        content="Not found\\n",
+        content="Not found\n",
         status_code=404,
         media_type="text/plain",
         headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"},
