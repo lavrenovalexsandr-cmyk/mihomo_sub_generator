@@ -63,7 +63,7 @@ def test_acme_preflight_checks_nginx_response_and_removes_probe(tmp_path, monkey
 
     class FakeOpener:
         def open(self, request, timeout):
-            assert request.get_header("Host") == "panel.example.com"
+            assert request.get_header("Host") == "89.125.129.24"
             assert timeout == 5
             probe = challenge / request.full_url.rsplit("/", 1)[-1]
             return FakeResponse(probe.read_bytes())
@@ -73,5 +73,5 @@ def test_acme_preflight_checks_nginx_response_and_removes_probe(tmp_path, monkey
         "build_opener",
         lambda *args: FakeOpener(),
     )
-    nginx_ip._verify_acme_webroot("panel.example.com", challenge)
+    nginx_ip._verify_acme_webroot("89.125.129.24", challenge)
     assert list(challenge.iterdir()) == []

@@ -3,8 +3,6 @@ from __future__ import annotations
 import os
 import pytest
 from scripts.installer import nginx_domain
-
-from scripts.installer import nginx_domain
 from scripts.installer.nginx_domain import render_deploy_hook, render_https_config, validate_domain
 
 
