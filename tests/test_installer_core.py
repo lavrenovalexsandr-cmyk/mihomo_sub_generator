@@ -172,3 +172,40 @@ def test_render_service_rejects_unsafe_root_path():
     for root_path in ("", "/", "/path with spaces", "/bad;command", "/short"):
         with pytest.raises(ValueError, match="Invalid application root path"):
             render_service(38127, root_path)
+
+
+def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, capsys):
+    answers = iter(["invalid", "1", "2", "3", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_action() == "install"
+    assert core._ask_action() == "remove"
+    assert core._ask_action() == "reinstall"
+    assert core._ask_action() == "exit"
+    output = capsys.readouterr().out
+    assert "1) Установить" in output
+    assert "2) Удалить" in output
+    assert "3) Переустановить" in output
+
+
+def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
+    answers = iter(["x", "1", "2", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_removal_mode() == "full"
+    assert core._ask_removal_mode() == "preserve"
+    assert core._ask_removal_mode() == "back"
+    output = capsys.readouterr().out
+    assert "Полное удаление" in output
+    assert "С сохранением данных" in output
+
+
+def test_installation_presence_checks_all_managed_paths(monkeypatch, tmp_path):
+    paths = [tmp_path / name for name in ("app", "state", "config", "unit", "state.json", "env")]
+    monkeypatch.setattr(core, "INSTALL_DIR", paths[0])
+    monkeypatch.setattr(core, "STATE_DIR", paths[1])
+    monkeypatch.setattr(core, "CONFIG_DIR", paths[2])
+    monkeypatch.setattr(core, "UNIT_FILE", paths[3])
+    monkeypatch.setattr(core, "STATE_FILE", paths[4])
+    monkeypatch.setattr(core, "ENV_FILE", paths[5])
+    assert core._installation_present() is False
+    paths[1].mkdir()
+    assert core._installation_present() is True
