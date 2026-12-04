@@ -7,7 +7,7 @@ set -Eeuo pipefail
 REPOSITORY="lavrenovalexsandr-cmyk/mihomo_sub_generator"
 INSTALL_REF="feature/vps-installer"
 INSTALL_REF_API="${INSTALL_REF//\//%2F}"
-COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits/${INSTALL_REF_API}"
+COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits?sha=${INSTALL_REF_API}&per_page=1"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Run this installer as root." >&2
@@ -45,7 +45,7 @@ curl --fail --location --silent --show-error \
     -H "User-Agent: mihomo-sub-generator-installer" \
     "${COMMIT_API_URL}" --output "${COMMIT_METADATA}"
 
-INSTALL_COMMIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["sha"])' "${COMMIT_METADATA}")"
+INSTALL_COMMIT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["sha"])' "${COMMIT_METADATA}")"
 if [[ ! "${INSTALL_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
     echo "GitHub returned an invalid commit SHA." >&2
     exit 1
