@@ -9,7 +9,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .nginx_shared import NGINX, SYSTEMCTL, _config_sources, _server_blocks, _listen_is_https
+from .nginx_shared import NGINX, SYSTEMCTL, _config_sources, _server_blocks
+from .nginx_domain import validate_domain
+from .nginx_ip import validate_ipv4
 
 WEBROOT = Path("/var/lib/letsencrypt")
 ACME_CONFIG = Path("/etc/nginx/sites-available/mihomo-sub-generator-acme.conf")
@@ -50,7 +52,7 @@ def _install_certbot() -> str:
     if answer in {"n", "no"}:
         raise RuntimeError("Certbot installation was declined")
 
-    if not shutil.which("snap"):
+    if not (shutil.which("snap") or Path("/usr/bin/snap").is_file()):
         answer = input("snapd is missing. Install snapd using APT? [Y/n] (Enter = yes): ").strip().casefold()
         if answer in {"n", "no"}:
             raise RuntimeError("snapd installation was declined")
@@ -214,7 +216,9 @@ def _existing_valid_certificate(mode: str, host: str, cert_name: str) -> tuple[s
 def obtain_certificate(mode: str, host: str) -> tuple[str, str, str]:
     """Obtain/reuse a certificate; return full-chain path, key path and Certbot name."""
     if mode == "ip":
-        host = str(ipaddress.IPv4Address(host))
+        host = validate_ipv4(host)
+    else:
+        host = validate_domain(host)
     cert_name = certificate_name(mode, host)
     executable, _version = ensure_certbot(mode)
     existing = _existing_valid_certificate(mode, host, cert_name)
@@ -246,6 +250,16 @@ def obtain_certificate(mode: str, host: str) -> tuple[str, str, str]:
         raise RuntimeError("The issued certificate failed its expiry or SAN validation")
     return str(certificate), str(key), cert_name
 
+
+
+def renew_certificate(cert_name: str) -> None:
+    """Ask Certbot to renew one certificate only when it is due; never force renewal."""
+    if not re.fullmatch(r"mihomo-sub-generator-[a-f0-9]{12}", cert_name):
+        raise ValueError("Invalid managed Certbot certificate name")
+    executable = certbot_path()
+    if not executable:
+        raise RuntimeError("Certbot is missing; the managed Let's Encrypt certificate cannot be renewed")
+    _run([executable, "renew", "--cert-name", cert_name, "--non-interactive"], timeout=300)
 
 def renewal_timer_status() -> tuple[bool, str]:
     """Check common package timers without enabling or duplicating them."""
