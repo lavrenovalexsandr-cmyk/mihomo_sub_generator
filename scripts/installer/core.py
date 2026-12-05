@@ -306,15 +306,15 @@ def _ask_web_setup() -> str:
 def _ensure_nginx_for_automatic_setup() -> bool:
     """Offer to install Nginx when automatic web integration was explicitly selected.
 
-    Returns True only when this call installed Nginx. TLS vhosts and certificates
-    remain administrator-managed and are never provisioned here.
+    Returns True only when this call installed Nginx. The installer creates its
+    own vhost but never issues, replaces, or renews the administrator certificate.
     """
     if Path(NGINX).is_file():
         return False
 
     print("\nNginx is not installed.")
     print("Automatic web setup requires Nginx. The installer can install the Nginx package.")
-    print("This will not create an HTTPS site or issue a TLS certificate.")
+    print("This will not issue or renew a TLS certificate. You must provide an existing certificate and key.")
     answer = input("Install Nginx now? [Y/n] (Enter = yes): ").strip().casefold()
     if answer in {"n", "no"}:
         raise RuntimeError("Nginx installation was declined")
@@ -871,7 +871,7 @@ def reinstall(
         _ensure_nginx_for_automatic_setup()
         raise RuntimeError(
             "Nginx was installed, but reinstallation was stopped before changing the application. "
-            "Verify that the existing HTTPS server and certificate are available, then run Reinstall again."
+            "Verify the Nginx package and service, then run Reinstall again."
         )
     old_port, old_path = state.internal_port, state.ui_path
     new_port, new_path = choose_loopback_port(), generate_ui_path()
