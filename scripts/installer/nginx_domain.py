@@ -186,7 +186,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
+def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
     """Issue a domain certificate and add only this domain's Nginx vhost."""
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
