@@ -163,7 +163,7 @@ def remove_installation(
         if state.nginx_config_file
         else NGINX_CONFIGS
     )
-    manager = NginxConfigManager(runner=runner)
+    manager = NginxConfigManager(nginx=NGINX, systemctl=SYSTEMCTL, config_dir=NGINX_CONFIG_DIR, runner=runner)
     for path in managed_paths:
         manager.remove(path)
 
