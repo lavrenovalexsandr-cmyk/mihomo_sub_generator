@@ -291,7 +291,7 @@ def _ask_access_target(
 def _ask_web_setup() -> str:
     while True:
         print("\nExternal web access:")
-        print("  1) Configure a dedicated Nginx HTTPS virtual host (existing certificate required)")
+        print("  1) Configure a dedicated Nginx HTTPS virtual host (Let's Encrypt or existing certificate)")
         print("  2) Skip web-server configuration (install service without public access)")
         print("  3) Cancel the installation")
         choice = input("Choose [1/2/3] (Enter = 2): ").strip().lower()
