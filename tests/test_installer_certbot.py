@@ -81,3 +81,49 @@ def test_ensure_renewal_timer_enables_existing_timer_after_consent(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: "")
     assert certbot.ensure_renewal_timer() == "snap.certbot.renew.timer"
     assert commands == [[certbot.SYSTEMCTL, "enable", "--now", "snap.certbot.renew.timer"]]
+
+
+
+def test_install_certbot_defaults_to_apt(monkeypatch):
+    commands = []
+    detected = iter((None, "/usr/bin/certbot"))
+    monkeypatch.setattr(certbot, "certbot_path", lambda: next(detected))
+    monkeypatch.setattr(certbot.shutil, "which", lambda name: "/usr/bin/apt-get" if name == "apt-get" else None)
+    monkeypatch.setattr(certbot, "_run", lambda command, **kwargs: commands.append(command))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+
+    assert certbot._install_certbot() == "/usr/bin/certbot"
+    assert commands == [
+        ["/usr/bin/apt-get", "update"],
+        ["/usr/bin/apt-get", "install", "-y", "certbot"],
+    ]
+
+
+def test_port_80_listener_detects_nginx_without_regex_error(monkeypatch):
+    import subprocess
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout='LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=123,fd=6))\\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr(certbot.subprocess, "run", fake_run)
+    certbot._check_port_80_listener()
+
+
+def test_port_80_listener_rejects_non_nginx_process(monkeypatch):
+    import subprocess
+    import pytest
+
+    def fake_run(command, **kwargs):
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout='LISTEN 0 128 0.0.0.0:80 0.0.0.0:* users:(("apache2",pid=123,fd=6))\\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr(certbot.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="other than Nginx"):
+        certbot._check_port_80_listener()
