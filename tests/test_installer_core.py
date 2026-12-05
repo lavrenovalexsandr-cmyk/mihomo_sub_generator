@@ -227,7 +227,7 @@ def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, c
     ]
     output = capsys.readouterr().out
     assert "Nginx was installed, enabled, and started." in output
-    assert "will not create an HTTPS site or issue a TLS certificate" in output
+    assert "will not issue or renew a TLS certificate" in output
 
 
 def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
