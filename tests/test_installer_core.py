@@ -239,10 +239,11 @@ def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
         core._ensure_nginx_for_automatic_setup()
 
 
-def test_tls_certificate_choice_uses_existing_paths(monkeypatch, capsys):
+def test_tls_certificate_choice_uses_existing_paths(monkeypatch):
     answers = iter(["2", "/etc/letsencrypt/live/panel.example.com/fullchain.pem",
                     "/etc/letsencrypt/live/panel.example.com/privkey.pem"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(answers))
 
     paths = core._ask_tls_certificate_paths()
 
@@ -250,19 +251,27 @@ def test_tls_certificate_choice_uses_existing_paths(monkeypatch, capsys):
         "/etc/letsencrypt/live/panel.example.com/fullchain.pem",
         "/etc/letsencrypt/live/panel.example.com/privkey.pem",
     )
-    output = capsys.readouterr().out
-    assert "Obtain a new certificate" in output
-    assert "Use an existing certificate" in output
-    assert "Full-chain certificate path:" not in output
+    assert prompts == [
+        "Choose [1/2/3] (Enter = 2): ",
+        "Full-chain certificate path: ",
+        "Private key path: ",
+    ]
 
 
 def test_tls_certificate_new_choice_is_a_safe_placeholder(monkeypatch, capsys):
     answers = iter(["1", "2", "/etc/ssl/fullchain.pem", "/etc/ssl/private.key"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    prompts = []
+    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(answers))
 
     paths = core._ask_tls_certificate_paths()
 
     assert paths == ("/etc/ssl/fullchain.pem", "/etc/ssl/private.key")
+    assert prompts == [
+        "Choose [1/2/3] (Enter = 2): ",
+        "Choose [1/2/3] (Enter = 2): ",
+        "Full-chain certificate path: ",
+        "Private key path: ",
+    ]
     output = capsys.readouterr().out
     assert "Automatic certificate issuance is not implemented yet." in output
     assert "No certificate was requested, installed, changed, or renewed." in output
@@ -273,7 +282,6 @@ def test_tls_certificate_choice_can_be_cancelled(monkeypatch):
 
     with pytest.raises(RuntimeError, match="HTTPS setup was cancelled"):
         core._ask_tls_certificate_paths()
-
 
 def test_automatic_nginx_vhost_configures_even_after_installing_nginx(monkeypatch):
     expected = ("/etc/nginx/sites-available/mihomo-sub-generator.conf",
