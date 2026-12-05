@@ -832,7 +832,10 @@ def reinstall(
     if account.pw_gid != group.gr_gid or account.pw_uid != STATE_DIR.stat().st_uid:
         raise RuntimeError("Service account/group ownership mismatch; refusing reinstallation")
     if access_mode is None and access_host is None:
-        access_mode, access_host = state.access_mode, state.access_host
+        if preserve_data:
+            access_mode, access_host = state.access_mode, state.access_host
+        else:
+            raise RuntimeError("Clean reinstall requires an explicit IP address or domain name")
     elif access_mode not in {"ip", "domain"} or not access_host:
         raise RuntimeError("Reinstall requires both an access mode and target")
     if access_mode == "domain":
