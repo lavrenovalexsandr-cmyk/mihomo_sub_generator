@@ -2,6 +2,7 @@
 """Domain-based HTTPS setup using an isolated Nginx vhost and Let's Encrypt."""
 from __future__ import annotations
 
+import re
 import shutil
 import socket
 import subprocess
