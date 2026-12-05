@@ -185,6 +185,23 @@ def test_conflict_check_rejects_another_https_vhost(monkeypatch, tmp_path):
         vhost._check_server_name_conflict(HOST)
 
 
+
+def test_http_name_conflict_check_rejects_another_http_vhost(monkeypatch, tmp_path):
+    source = tmp_path / "other-http.conf"
+    source.write_text(
+        "server {\\n    listen 80;\\n    server_name generator.example.net;\\n}\\n",
+        encoding="utf-8",
+    )
+    dump = f"# configuration file {source}:\\n" + source.read_text(encoding="utf-8")
+    monkeypatch.setattr(
+        vhost, "run_command",
+        lambda *args, **kwargs: SimpleNamespace(stdout=dump, stderr=""),
+    )
+
+    with pytest.raises(RuntimeError, match="already claims"):
+        vhost._check_server_name_conflict(HOST, listen_port=80)
+
+
 def test_failed_nginx_validation_restores_previous_vhost(monkeypatch, tmp_path):
     config, link = _setup(monkeypatch, tmp_path)
     vhost.apply_nginx_vhost("domain", HOST, 38127, PATH, CERT, KEY)
