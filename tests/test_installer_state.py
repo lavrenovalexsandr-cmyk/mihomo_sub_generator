@@ -55,6 +55,32 @@ def test_state_records_standalone_nginx_vhost_and_tls_paths():
     assert data["nginx_key_file"].endswith("privkey.pem")
 
 
+
+def test_state_records_lets_encrypt_source_and_certbot_name():
+    state = sample_state(
+        nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf",
+        nginx_enabled_file="/etc/nginx/sites-enabled/mihomo-sub-generator.conf",
+        nginx_certificate_file="/etc/letsencrypt/live/mihomo-sub-generator-0123456789ab/fullchain.pem",
+        nginx_key_file="/etc/letsencrypt/live/mihomo-sub-generator-0123456789ab/privkey.pem",
+        nginx_certificate_source="letsencrypt",
+        certbot_certificate_name="mihomo-sub-generator-0123456789ab",
+    )
+    state.validate()
+    assert state.to_dict()["nginx_certificate_source"] == "letsencrypt"
+
+
+def test_state_rejects_invalid_certbot_metadata():
+    with pytest.raises(ValueError, match="Certbot certificate name"):
+        sample_state(
+            nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf",
+            nginx_enabled_file="/etc/nginx/sites-enabled/mihomo-sub-generator.conf",
+            nginx_certificate_file="/etc/letsencrypt/live/example/fullchain.pem",
+            nginx_key_file="/etc/letsencrypt/live/example/privkey.pem",
+            nginx_certificate_source="letsencrypt",
+            certbot_certificate_name="example",
+        ).validate()
+
+
 def test_state_rejects_incomplete_standalone_nginx_metadata():
     with pytest.raises(ValueError, match="Incomplete standalone"):
         sample_state(nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf").validate()
