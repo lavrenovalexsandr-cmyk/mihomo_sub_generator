@@ -323,7 +323,10 @@ def ensure_renewal_timer() -> str:
         active = subprocess.run(
             [SYSTEMCTL, "is-active", "--quiet", timer], check=False, capture_output=True, timeout=10,
         )
-        if active.returncode == 0:
+        enabled = subprocess.run(
+            [SYSTEMCTL, "is-enabled", timer], check=False, capture_output=True, text=True, timeout=10,
+        )
+        if active.returncode == 0 and enabled.returncode == 0:
             return timer
 
     available = []
