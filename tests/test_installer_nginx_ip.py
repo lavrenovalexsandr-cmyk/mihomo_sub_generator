@@ -69,9 +69,6 @@ def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_pa
     _check_fresh_nginx_topology(
         dump,
         conf_dir=conf_dir,
-        sites_enabled=sites,
-        default_link=link,
-        default_target=target,
         managed_conf=managed,
         ip="89.125.129.24",
     )
@@ -84,9 +81,6 @@ def test_topology_check_refuses_existing_tls_or_duplicate_ip_vhost(tmp_path):
     sites.mkdir()
     common = {
         "conf_dir": conf_dir,
-        "sites_enabled": sites,
-        "default_link": sites / "default",
-        "default_target": tmp_path / "default",
         "managed_conf": conf_dir / "managed.conf",
         "ip": "89.125.129.24",
     }
@@ -136,8 +130,6 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
     monkeypatch.setattr(nginx_ip, "NGINX", str(nginx_binary))
     monkeypatch.setattr(nginx_ip, "SYSTEMCTL", str(systemctl))
     # Keep this test independent of the host running pytest (which may have Nginx installed).
-    monkeypatch.setattr(nginx_ip, "DEFAULT_LINK", tmp_path / "sites-enabled" / "default")
-    monkeypatch.setattr(nginx_ip, "DEFAULT_TARGET", tmp_path / "sites-available" / "default")
     monkeypatch.setattr(nginx_ip, "_nginx_dump", lambda: "nginx config")
     monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump: None)
     monkeypatch.setattr(
@@ -360,7 +352,5 @@ def test_topology_check_refuses_additional_http_only_server_blocks(tmp_path):
             dump,
             conf_dir=conf_dir,
             sites_enabled=sites,
-            default_link=sites / "default",
-            default_target=tmp_path / "default",
-            managed_conf=conf_dir / "managed.conf",
+                    managed_conf=conf_dir / "managed.conf",
         )
