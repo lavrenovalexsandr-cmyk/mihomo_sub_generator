@@ -42,32 +42,44 @@ def certbot_path() -> str | None:
     return shutil.which("certbot")
 
 
+def _ensure_snapd() -> str:
+    snap = shutil.which("snap") or ("/usr/bin/snap" if Path("/usr/bin/snap").is_file() else None)
+    if snap:
+        return snap
+    answer = input("snapd is missing. Install snapd using APT? [Y/n] (Enter = yes): ").strip().casefold()
+    if answer in {"n", "no"}:
+        raise RuntimeError("snapd installation was declined")
+    _run(["/usr/bin/apt-get", "update"], timeout=900)
+    _run(["/usr/bin/apt-get", "install", "-y", "snapd"], timeout=900)
+    _run([SYSTEMCTL, "enable", "--now", "snapd.socket"], timeout=120)
+    snap = shutil.which("snap") or ("/usr/bin/snap" if Path("/usr/bin/snap").is_file() else None)
+    if not snap:
+        raise RuntimeError("snapd was installed but the snap command is not yet available; reboot or repair snapd, then retry")
+    return snap
+
+
+def _install_snap_certbot(*, refresh: bool = False) -> str:
+    snap = _ensure_snapd()
+    if refresh and Path("/snap/bin/certbot").is_file():
+        _run([snap, "refresh", "certbot"], timeout=900)
+    else:
+        _run([snap, "install", "certbot", "--classic"], timeout=900)
+    current = certbot_path()
+    if not current:
+        raise RuntimeError("Certbot installation completed but its executable was not found")
+    return current
+
+
 def _install_certbot() -> str:
     current = certbot_path()
     if current:
         return current
 
-    print("\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
+    print("\\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
     answer = input("Install Certbot using the official Snap package? [Y/n] (Enter = yes): ").strip().casefold()
     if answer in {"n", "no"}:
         raise RuntimeError("Certbot installation was declined")
-
-    if not (shutil.which("snap") or Path("/usr/bin/snap").is_file()):
-        answer = input("snapd is missing. Install snapd using APT? [Y/n] (Enter = yes): ").strip().casefold()
-        if answer in {"n", "no"}:
-            raise RuntimeError("snapd installation was declined")
-        _run(["/usr/bin/apt-get", "update"], timeout=900)
-        _run(["/usr/bin/apt-get", "install", "-y", "snapd"], timeout=900)
-        _run([SYSTEMCTL, "enable", "--now", "snapd.socket"], timeout=120)
-        # Ubuntu/Debian may need the snap mount point to appear after socket activation.
-        if not shutil.which("snap"):
-            raise RuntimeError("snapd was installed but the snap command is not yet available; reboot or repair snapd, then retry")
-
-    _run(["/usr/bin/snap", "install", "certbot", "--classic"], timeout=900)
-    current = certbot_path()
-    if not current:
-        raise RuntimeError("Certbot installation completed but its executable was not found")
-    return current
+    return _install_snap_certbot()
 
 
 def ensure_certbot(mode: str) -> tuple[str, tuple[int, int, int]]:
@@ -80,10 +92,15 @@ def ensure_certbot(mode: str) -> tuple[str, tuple[int, int, int]]:
     if version is None:
         raise RuntimeError("Could not parse the installed Certbot version")
     if mode == "ip" and version < CERTBOT_MIN_IP:
-        raise RuntimeError(
-            f"Certbot {'.'.join(map(str, version))} is too old for IP certificates; "
-            "Certbot 5.4.0 or newer is required. Update the Snap package and retry."
-        )
+        print(f"Installed Certbot {'.'.join(map(str, version))} does not support IP certificates.")
+        answer = input("Install or update the Snap Certbot package to 5.4.0 or newer? [Y/n] (Enter = yes): ").strip().casefold()
+        if answer in {"n", "no"}:
+            raise RuntimeError("IP certificates require Certbot 5.4.0 or newer")
+        executable = _install_snap_certbot(refresh=True)
+        result = _run([executable, "--version"], timeout=20)
+        version = parse_version((result.stdout or "") + " " + (result.stderr or ""))
+        if version is None or version < CERTBOT_MIN_IP:
+            raise RuntimeError("The Snap Certbot package is still older than 5.4.0; IP certificate issuance is unavailable")
     return executable, version
 
 
