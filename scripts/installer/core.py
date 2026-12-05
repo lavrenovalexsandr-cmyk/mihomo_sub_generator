@@ -950,10 +950,8 @@ def reinstall(
                     save_state(STATE_FILE, updated_state)
             except Exception as exc:
                 print(f"Automatic Nginx reconfiguration was not applied: {exc}")
-                print("The previous managed route will be restored if reinstallation is cancelled.")
-                fallback = input("Continue without public web access? [Y/n] (Enter = yes): ").strip().lower()
-                if fallback in {"n", "no", "cancel"}:
-                    raise RuntimeError("Reinstallation cancelled after automatic Nginx reconfiguration failed") from exc
+                print("Reinstallation will be rolled back so the previous managed Nginx route remains available.")
+                raise RuntimeError("Reinstallation cancelled because the managed Nginx route could not be moved safely") from exc
         else:
             # No installer-owned route is recorded. Do not infer ownership from
             # an installed Nginx package or edit an unrelated virtual host.
