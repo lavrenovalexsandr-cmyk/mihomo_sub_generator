@@ -1164,6 +1164,7 @@ def uninstall(preserve_data: bool) -> None:
                     original_state.internal_port, original_state.ui_path,
                     original_state.nginx_certificate_file, original_state.nginx_key_file,
                 )
+                save_state(STATE_FILE, original_state)
             elif nginx_removed:
                 restored_server, restored_include = configure_nginx_route(
                     state.access_mode, state.access_host, state.internal_port, state.ui_path)
