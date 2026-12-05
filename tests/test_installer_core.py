@@ -115,3 +115,13 @@ def test_failed_install_stops_and_disables_newly_installed_nginx(monkeypatch, tm
 def test_failed_install_preserves_preexisting_nginx(monkeypatch):
     monkeypatch.setattr(core.subprocess, "run", lambda *args, **kwargs: pytest.fail("must not change Nginx"))
     core._restore_nginx_if_newly_installed(True)
+
+
+def test_operation_menu_accepts_install_and_remove(monkeypatch, capsys):
+    answers = iter(["invalid", "2"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_operation() == "remove"
+    output = capsys.readouterr().out
+    assert "1) Install" in output
+    assert "2) Remove" in output
+    assert "Invalid choice" in output
