@@ -73,6 +73,12 @@ def test_state_rejects_non_absolute_nginx_paths():
         sample_state(nginx_server_file="sites-enabled/generator").validate()
 
 
+def test_state_records_only_dedicated_nginx_conf_d_path():
+    sample_state(nginx_config_file="/etc/nginx/conf.d/mihomo-sub-generator-domain.conf").validate()
+    with pytest.raises(ValueError, match="nginx_config_file"):
+        sample_state(nginx_config_file="/etc/nginx/sites-enabled/default").validate()
+
+
 def test_load_state_rejects_corrupt_json(tmp_path):
     path = tmp_path / "install.json"
     path.write_text("{", encoding="utf-8")
