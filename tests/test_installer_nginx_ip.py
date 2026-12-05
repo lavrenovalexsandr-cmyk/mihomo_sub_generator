@@ -170,17 +170,3 @@ def test_topology_check_allows_additional_http_only_server_blocks(tmp_path):
         conf_dir=conf_dir,
         ip="89.125.129.24",
     )
-from __future__ import annotations
-
-import subprocess
-
-import pytest
-
-from scripts.installer import nginx_ip
-from scripts.installer.nginx_ip import (
-    _check_fresh_nginx_topology,
-    render_deploy_hook,
-    render_http_config,
-    render_https_config,
-    validate_ipv4,
-)
