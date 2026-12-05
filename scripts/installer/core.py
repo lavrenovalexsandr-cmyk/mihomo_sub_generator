@@ -28,7 +28,7 @@ from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import DEFAULT_LINK, configure_ip_tls, validate_ipv4
+from .nginx_ip import configure_ip_tls, validate_ipv4
 from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
 from .nginx_config import NginxConfigManager
