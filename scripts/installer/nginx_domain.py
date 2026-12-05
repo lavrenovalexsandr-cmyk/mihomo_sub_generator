@@ -219,10 +219,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
         ipv6 = ipv6_available()
         config_manager.install(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
         created_files.append(MANAGED_CONF)
-        _run([NGINX, "-t"])
-        if nginx_was_active:
-            _run([SYSTEMCTL, "reload", "nginx"])
-        else:
+        if not nginx_was_active:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
 
         certbot = _install_certbot()
