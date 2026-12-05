@@ -39,7 +39,9 @@ SOURCE_DIR="${WORK_DIR}/source"
 mkdir -m 700 "${SOURCE_DIR}"
 
 INSTALL_REF_API="${INSTALL_REF//\//%2F}"
-COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits?sha=${INSTALL_REF_API}&per_page=1"
+# Avoid stale intermediary caches when a branch has just received a fix.
+CACHE_BUSTER="$(date +%s)"
+COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits?sha=${INSTALL_REF_API}&per_page=1&cache_bust=${CACHE_BUSTER}"
 
 echo "Resolving Mihomo Subscription Generator (${INSTALL_REF})..."
 curl --fail --location --silent --show-error \
