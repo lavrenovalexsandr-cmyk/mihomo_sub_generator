@@ -21,9 +21,11 @@ def test_validate_ipv4_accepts_only_public_ipv4():
             validate_ipv4(value)
 
 
-def test_http_config_serves_only_acme_challenges():
-    config = render_http_config()
-    assert "listen 80 default_server;" in config
+def test_http_config_serves_only_acme_challenges_without_claiming_default_server():
+    config = render_http_config("89.125.129.24")
+    assert "listen 80;" in config
+    assert "listen 80 default_server;" not in config
+    assert "server_name 89.125.129.24;" in config
     assert "location ^~ /.well-known/acme-challenge/" in config
     assert "root /var/lib/mihomo-sub-generator-acme;" in config
     assert "return 404;" in config
