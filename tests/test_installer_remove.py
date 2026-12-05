@@ -77,6 +77,7 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
         "LE_LOGS_DIR": le_logs,
         "WEBROOT": webroot,
         "NGINX_CONFIGS": nginx_configs,
+        "NGINX_CONFIG_DIR": nginx_dir,
         "DEFAULT_LINK": default_link,
         "DEFAULT_TARGET": default_target,
         "NGINX": str(tmp_path / "nginx-binary-not-installed"),
