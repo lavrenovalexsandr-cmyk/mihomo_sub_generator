@@ -331,15 +331,29 @@ def _ensure_nginx_for_automatic_setup() -> bool:
 
 
 def _ask_tls_certificate_paths() -> tuple[str, str]:
-    print("\nStandalone HTTPS configuration:")
-    print("Provide an existing certificate and its matching private key.")
-    print("The installer will not issue, renew, or modify certificates.")
-    certificate = input("Full-chain certificate path: ").strip()
-    key = input("Private key path: ").strip()
-    if not certificate or not key:
-        raise RuntimeError("Both TLS certificate and private key paths are required")
-    return certificate, key
+    """Choose a TLS certificate source; issuance is intentionally a placeholder for now."""
+    while True:
+        print("\nTLS certificate setup:")
+        print("  1) Obtain a new certificate (automatic issuance is not implemented yet)")
+        print("  2) Use an existing certificate and private key")
+        print("  3) Cancel HTTPS setup")
+        choice = input("Choose [1/2/3] (Enter = 2): ").strip() or "2"
 
+        if choice == "1":
+            print("\nAutomatic certificate issuance is not implemented yet.")
+            print("No certificate was requested, installed, changed, or renewed.")
+            print("Choose option 2 to provide an existing certificate, or option 3 to cancel HTTPS setup.")
+            continue
+        if choice == "2":
+            certificate = input("Full-chain certificate path: ").strip()
+            key = input("Private key path: ").strip()
+            if not certificate or not key:
+                print("Both TLS certificate and private key paths are required.")
+                continue
+            return certificate, key
+        if choice == "3":
+            raise RuntimeError("HTTPS setup was cancelled by the user")
+        print("Invalid choice. Select 1, 2, or 3.")
 
 def _configure_automatic_nginx_route(
     access_mode: str, access_host: str, port: int, ui_path: str,
