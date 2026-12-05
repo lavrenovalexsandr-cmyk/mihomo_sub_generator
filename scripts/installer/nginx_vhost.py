@@ -111,7 +111,7 @@ def _validate_certificate(mode: str, host: str, certificate: str, key: str) -> N
         raise RuntimeError(f"TLS certificate SAN must contain exact {expected}")
 
 
-def _check_server_name_conflict(host: str) -> None:
+def _check_server_name_conflict(host: str, *, listen_port: int = 443) -> None:
     result = run_command([NGINX, "-T"], timeout=30, capture_output=True)
     stdout, stderr = result.stdout or "", result.stderr or ""
     dump = stdout if stdout.count("# configuration file ") >= stderr.count("# configuration file ") else stderr
@@ -124,7 +124,14 @@ def _check_server_name_conflict(host: str) -> None:
             continue
         for block in _server_blocks(source, section):
             listens = [d for d in block.directives if d and d[0] == "listen"]
-            if not any(_listen_is_https(d, False) for d in listens):
+            if listen_port == 443:
+                claimed_listener = any(_listen_is_https(d, False) for d in listens)
+            else:
+                claimed_listener = any(
+                    any(re.fullmatch(r"(?:80|\\*:80|(?:[0-9.]+|\\[[^]]+\\]):80)", token) for token in d[1:])
+                    for d in listens
+                )
+            if not claimed_listener:
                 continue
             names = [name.lower() for d in block.directives if d and d[0] == "server_name" for name in d[1:]]
             for name in names:
@@ -204,6 +211,8 @@ def apply_nginx_vhost(
         # nginx -T fail before the installer can repair its own missing file.
         if config_existed:
             _check_server_name_conflict(host)
+            if certificate_source == "letsencrypt":
+                _check_server_name_conflict(host, listen_port=80)
         atomic_write_text(CONFIG_FILE, new_config, 0o644, preserve_metadata=config_existed)
         if not ENABLED_FILE.is_symlink():
             if temp_link.exists() or temp_link.is_symlink():
@@ -212,6 +221,8 @@ def apply_nginx_vhost(
             os.replace(temp_link, ENABLED_FILE)
         if not config_existed:
             _check_server_name_conflict(host)
+            if certificate_source == "letsencrypt":
+                _check_server_name_conflict(host, listen_port=80)
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
         if check_public_health:
