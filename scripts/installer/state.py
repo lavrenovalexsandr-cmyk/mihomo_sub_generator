@@ -5,10 +5,11 @@ import ipaddress
 import json
 import os
 import re
-import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
+
+from .file_ops import atomic_write_text
 from typing import Literal
 
 
@@ -130,28 +131,7 @@ def save_state(path: Path, state: InstallState) -> None:
     payload = json.dumps(state.to_dict(), ensure_ascii=False, indent=2) + "\n"
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary_path = Path(temporary_name)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
-        os.chmod(path, 0o600)
-        directory_fd = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        temporary_path.unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, payload, 0o600, fsync_directory=True)
 
 
 def load_state(path: Path) -> InstallState:
