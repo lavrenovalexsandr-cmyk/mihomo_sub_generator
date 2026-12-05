@@ -857,6 +857,12 @@ def reinstall(
 
     had_unit = UNIT_FILE.is_file()
     old_route = bool(state.nginx_server_file and state.nginx_include_file)
+    if old_route and not Path(NGINX).is_file():
+        _ensure_nginx_for_automatic_setup()
+        raise RuntimeError(
+            "Nginx was installed, but reinstallation was stopped before changing the application. "
+            "Verify that the existing HTTPS server and certificate are available, then run Reinstall again."
+        )
     old_port, old_path = state.internal_port, state.ui_path
     new_port, new_path = choose_loopback_port(), generate_ui_path()
     same_nginx_target = (
