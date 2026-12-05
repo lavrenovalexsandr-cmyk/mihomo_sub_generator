@@ -30,9 +30,11 @@ def test_state_round_trips_atomically_with_restrictive_permissions(tmp_path):
     assert not list(path.parent.glob(f".{path.name}.*"))
 
 
-def test_ip_mode_accepts_ipv4_and_ipv6():
-    sample_state(access_mode="ip", access_host="203.0.113.10").validate()
-    sample_state(access_mode="ip", access_host="2001:db8::10").validate()
+def test_ip_mode_accepts_only_public_global_ipv4():
+    sample_state(access_mode="ip", access_host="8.8.8.8").validate()
+    for host in ("192.168.1.10", "203.0.113.10", "2001:4860:4860::8888"):
+        with pytest.raises(ValueError):
+            sample_state(access_mode="ip", access_host=host).validate()
 
 
 @pytest.mark.parametrize("host", ["not-an-ip", "example", "bad host", "example..net"])
@@ -51,6 +53,12 @@ def test_state_rejects_invalid_internal_ports(port):
 def test_state_rejects_weak_or_invalid_ui_paths(path):
     with pytest.raises(ValueError):
         sample_state(ui_path=path).validate()
+
+
+@pytest.mark.parametrize("host", ["Generator.Example.net", "generator.example.net.", "панель.example"])
+def test_domain_state_requires_normalized_ascii_hostname(host):
+    with pytest.raises(ValueError, match="normalized canonical form"):
+        sample_state(access_host=host).validate()
 
 
 def test_state_rejects_unknown_fields_in_json():
