@@ -440,7 +440,8 @@ def update_nginx_route(
                 "--connect-to", f"{host}:443:127.0.0.1:443",
                 f"https://{host}{new_ui_path}login",
             ], timeout=20, capture_output=True)
-\n    except Exception as exc:
+
+    except Exception as exc:
         try:
             atomic_write_text(
                 include, old_config, stat_mode(include),
