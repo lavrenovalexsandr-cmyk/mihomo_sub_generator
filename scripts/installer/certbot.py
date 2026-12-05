@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import re
 import shutil
 import subprocess
@@ -12,6 +11,7 @@ from pathlib import Path
 from .nginx_shared import NGINX, SYSTEMCTL, _config_sources, _server_blocks
 from .nginx_domain import validate_domain
 from .nginx_ip import validate_ipv4
+from .file_ops import atomic_write_text
 
 WEBROOT = Path("/var/lib/letsencrypt")
 ACME_CONFIG = Path("/etc/nginx/sites-available/mihomo-sub-generator-acme.conf")
@@ -117,7 +117,7 @@ def _check_http_name_conflict(host: str) -> None:
         for block in _server_blocks(source, section):
             listens = [d for d in block.directives if d and d[0] == "listen"]
             if not any(d and d[0] == "listen" and any(
-                token == "80" or token.startswith("80") or token == "[::]:80" or token.startswith("[::]:80")
+                re.fullmatch(r"(?:80|[*]:80|(?:[0-9.]+|\\[[^]]+\\]):80)", token)
                 for token in d[1:]
             ) for d in listens):
                 continue
@@ -175,8 +175,7 @@ def _apply_temporary_http_vhost(host: str) -> None:
     WEBROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     challenge = WEBROOT / ".well-known" / "acme-challenge"
     challenge.mkdir(mode=0o755, parents=True, exist_ok=True)
-    ACME_CONFIG.write_text(_render_acme_vhost(host), encoding="utf-8")
-    ACME_CONFIG.chmod(0o644)
+    atomic_write_text(ACME_CONFIG, _render_acme_vhost(host), 0o644)
     ACME_ENABLED.symlink_to(ACME_CONFIG)
     try:
         _run([NGINX, "-t"], timeout=30)
@@ -184,17 +183,26 @@ def _apply_temporary_http_vhost(host: str) -> None:
     except Exception:
         ACME_ENABLED.unlink(missing_ok=True)
         ACME_CONFIG.unlink(missing_ok=True)
+        check = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True, timeout=30)
+        if check.returncode == 0:
+            subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True, timeout=30)
         raise
 
 
-def _remove_temporary_http_vhost() -> None:
-    if ACME_CONFIG.exists() and ACME_CONFIG.read_text(encoding="utf-8").startswith(
-        "# Managed temporarily by mihomo-sub-generator for ACME HTTP-01."
-    ):
-        ACME_ENABLED.unlink(missing_ok=True)
-        ACME_CONFIG.unlink()
-        _run([NGINX, "-t"], timeout=30)
-        _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
+def _remove_temporary_http_vhost(host: str) -> None:
+    if not ACME_CONFIG.exists():
+        return
+    if ACME_CONFIG.is_symlink() or ACME_CONFIG.read_text(encoding="utf-8") != _render_acme_vhost(host):
+        raise RuntimeError("Temporary ACME Nginx configuration was changed manually; refusing to remove it")
+    if ACME_ENABLED.is_symlink():
+        if ACME_ENABLED.resolve(strict=False) != ACME_CONFIG:
+            raise RuntimeError("Temporary ACME Nginx symlink points elsewhere; refusing to remove it")
+        ACME_ENABLED.unlink()
+    elif ACME_ENABLED.exists():
+        raise RuntimeError("Temporary ACME enabled path was replaced; refusing to remove it")
+    ACME_CONFIG.unlink()
+    _run([NGINX, "-t"], timeout=30)
+    _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
 
 
 def _existing_valid_certificate(mode: str, host: str, cert_name: str) -> tuple[str, str] | None:
@@ -240,7 +248,7 @@ def obtain_certificate(mode: str, host: str) -> tuple[str, str, str]:
             command.extend(["--ip-address", host, "--preferred-profile", "shortlived"])
         _run(command, timeout=300)
     finally:
-        _remove_temporary_http_vhost()
+        _remove_temporary_http_vhost(host)
 
     certificate = Path("/etc/letsencrypt/live") / cert_name / "fullchain.pem"
     key = Path("/etc/letsencrypt/live") / cert_name / "privkey.pem"
