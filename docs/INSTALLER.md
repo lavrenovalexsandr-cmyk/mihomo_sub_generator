@@ -104,6 +104,7 @@ Nginx package installation and application-route ownership are separate decision
 
 - If the Nginx executable is available, the installer does not install or replace the package.
 - If it is unavailable and automatic integration was explicitly selected, the installer asks for consent before installing the distro Nginx package. It does not install Nginx merely because the package is absent.
+- If a saved installer-managed route exists but the Nginx executable has disappeared, Reinstall offers the package installation before touching the application. After installing it, the current reinstall stops safely; verify the existing HTTPS server and certificate, then run Reinstall again. This avoids changing the application while its reverse-proxy state is unavailable.
 - The installer never removes Nginx during application removal or uninstall. The package can continue serving other sites.
 - An application route is considered installer-managed only when the saved installation state records both the selected server file and the dedicated route include, and the on-disk files still match the installer's marker, include, and backup checks.
 - The installer updates or removes only that verified route. An unrelated Nginx virtual host, a manually edited managed server file, an orphaned include, or an ambiguous configuration is not claimed or overwritten. If ownership cannot be proven, the operation stops or leaves the application on loopback.
