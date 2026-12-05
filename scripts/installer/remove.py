@@ -119,13 +119,22 @@ def remove_installation(
     state = load_state(STATE_FILE)
     warnings: list[str] = []
 
-    # Stop both application and certificate-renewal activity before deleting files.
-    for unit in (f"{APP_NAME}.service", RENEW_TIMER.name, RENEW_SERVICE.name):
-        result = _run([SYSTEMCTL, "disable", "--now", unit], runner=runner)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            if detail:
-                warnings.append(f"Could not disable {unit}: {detail.splitlines()[-1]}")
+    # Stop active units and disable enabled units before deleting their files.
+    managed_units = (
+        (f"{APP_NAME}.service", UNIT_FILE),
+        (RENEW_TIMER.name, RENEW_TIMER),
+        (RENEW_SERVICE.name, RENEW_SERVICE),
+    )
+    for unit, unit_file in managed_units:
+        active = _run([SYSTEMCTL, "is-active", "--quiet", unit], runner=runner)
+        enabled = _run([SYSTEMCTL, "is-enabled", "--quiet", unit], runner=runner)
+        if unit_file.exists() or unit_file.is_symlink() or active.returncode == 0 or enabled.returncode == 0:
+            result = _run([SYSTEMCTL, "disable", "--now", unit], runner=runner)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "systemctl disable --now failed").strip()
+                raise RuntimeError(
+                    f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
+                )
 
     # Remove only the two Nginx vhosts owned by this installer.
     for path in NGINX_CONFIGS:
@@ -143,7 +152,10 @@ def remove_installation(
     _remove_path(RENEW_TIMER)
     _remove_path(UNIT_FILE)
 
-    _run([SYSTEMCTL, "daemon-reload"], runner=runner)
+    daemon_reload = _run([SYSTEMCTL, "daemon-reload"], runner=runner)
+    if daemon_reload.returncode != 0:
+        detail = (daemon_reload.stderr or daemon_reload.stdout or "systemctl daemon-reload failed").strip()
+        warnings.append("Could not reload systemd unit definitions: " + detail.splitlines()[-1])
 
     # Test the remaining Nginx configuration before asking a running server to reload.
     if Path(NGINX).is_file():
