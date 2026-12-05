@@ -86,7 +86,7 @@ def test_clients_page_lists_only_enabled_clients_with_subscription_ids(monkeypat
     assert 'id="copy-subscription"' in response.text
     assert 'id="download-yaml"' in response.text
     assert "Скачать YAML" in response.text
-    assert "Скопировать ссылку Clash/Mihomo" in response.text
+    assert "Скопировать общую ссылку подписки" in response.text
     assert "Сгенерировать" in response.text
     assert response.text.index('for="template_name"') < response.text.index('for="client_email"')
     assert response.text.index('for="client_email"') < response.text.index('for="interval"')
@@ -444,11 +444,11 @@ def test_subscription_url_endpoint_returns_only_selected_enabled_client_url(monk
             {"email": "selected", "sub_id": "sub-123", "enabled": True},
             {"email": "disabled", "sub_id": "sub-456", "enabled": False},
         ],
-        {"subClashEnable": True},
+        {"subEnable": True, "subClashEnable": False},
     ))
     monkeypatch.setattr(
         main.ThreeXUI,
-        "subscription_url",
+        "standard_subscription_url",
         staticmethod(lambda config, settings, sub_id: "https://assets.example.net/sub/" + sub_id),
     )
 

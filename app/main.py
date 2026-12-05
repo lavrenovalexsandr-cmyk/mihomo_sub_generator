@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -19,7 +19,33 @@ from .generator import GenerationError, provider_name, render_template
 from .panel import PanelError, ThreeXUI
 from .storage import get_panel, save_panel
 
-app = FastAPI(title="Mihomo Subscription Generator")
+def _configured_base_path() -> str:
+    value = os.getenv("APP_BASE_PATH", "").strip()
+    if not value or value == "/":
+        return ""
+    if (
+        not value.startswith("/")
+        or value.endswith("/")
+        or "//" in value
+        or "?" in value
+        or "#" in value
+        or ".." in value.split("/")
+        or any(char in value for char in ("\\x00", "\\r", "\\n", "\\\\"))
+    ):
+        raise RuntimeError("APP_BASE_PATH is invalid")
+    return value
+
+
+APP_BASE_PATH = _configured_base_path()
+
+
+def _app_path(path: str) -> str:
+    if not path.startswith("/"):
+        raise ValueError("Application path must be absolute")
+    return f"{APP_BASE_PATH}{path}" if APP_BASE_PATH else path
+
+
+app = FastAPI(title="Mihomo Subscription Generator", root_path=APP_BASE_PATH)
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = Path(os.getenv("APP_TEMPLATE_PATH", "templates/by_Lavrenov.yaml"))
 TEMPLATE_DIR = APP_DIR.parent / "templates"
@@ -112,22 +138,25 @@ def require_admin(request: Request) -> str:
         raise HTTPException(
             status_code=303,
             detail="Authentication required",
-            headers={"Location": "/login"},
+            headers={"Location": _app_path("/login")},
         )
     return authenticated
 
 
 def _safe_next(value: str | None) -> str:
-    if value and value.startswith("/") and not value.startswith("//") and not urlsplit(value).netloc:
-        return value
-    return "/"
+    fallback = _app_path("/")
+    if not value or not value.startswith("/") or value.startswith("//") or urlsplit(value).netloc:
+        return fallback
+    if APP_BASE_PATH and value not in {APP_BASE_PATH, APP_BASE_PATH + "/"} and not value.startswith(APP_BASE_PATH + "/"):
+        return fallback
+    return value
 
 
 def _render(request: Request, name: str, **context) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name=name,
-        context={"request": request, **context},
+        context={"request": request, "base_path": APP_BASE_PATH, **context},
     )
 
 
@@ -146,12 +175,12 @@ def panel_data():
 
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, next: str = "/"):
+def login_page(request: Request, next: str | None = None):
     username, password = _admin_credentials()
     if not username or not password:
         raise HTTPException(status_code=503, detail="Admin credentials are not configured")
     if _session_username(request.cookies.get(SESSION_COOKIE)):
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse(_app_path("/"), status_code=303)
     return _render(request, "login.html", csrf_token=make_csrf_token(), next_url=_safe_next(next), error=None)
 
 
@@ -176,6 +205,7 @@ def login(
             name="login.html",
             context={
                 "request": request,
+                "base_path": APP_BASE_PATH,
                 "csrf_token": make_csrf_token(),
                 "next_url": _safe_next(next),
                 "error": "Неверный логин или пароль",
@@ -190,7 +220,7 @@ def login(
         httponly=True,
         secure=os.getenv("APP_COOKIE_SECURE", "false").strip().lower() in {"1", "true", "yes"},
         samesite="lax",
-        path="/",
+        path=(_app_path("/") if APP_BASE_PATH else "/"),
     )
     return response
 
@@ -198,14 +228,14 @@ def login(
 @app.post("/logout")
 def logout(_: str = Depends(require_admin), csrf_token: str = Form(...)):
     verify_csrf(csrf_token)
-    response = RedirectResponse("/login", status_code=303)
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response = RedirectResponse(_app_path("/login"), status_code=303)
+    response.delete_cookie(SESSION_COOKIE, path=(_app_path("/") if APP_BASE_PATH else "/"))
     return response
 
 
 @app.get("/")
 def home(_: str = Depends(require_admin)):
-    return RedirectResponse("/clients", status_code=303)
+    return RedirectResponse(_app_path("/clients"), status_code=303)
 
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -244,7 +274,7 @@ def settings(
         "api_path": api_path,
         "api_token": token,
     })
-    return RedirectResponse("/settings?message=Настройки%20сохранены", status_code=303)
+    return RedirectResponse(_app_path("/settings") + "?message=Настройки%20сохранены", status_code=303)
 
 
 def _template_catalog() -> dict[str, Path]:
@@ -293,7 +323,7 @@ def clients(request: Request, _: str = Depends(require_admin)):
     )
 
 
-def _selected_subscription(client_email: str) -> tuple[dict, dict, dict, str]:
+def _selected_client(client_email: str) -> tuple[dict, dict, dict]:
     config, entries, settings = panel_data()
     matches = [item for item in entries if item["email"] == client_email]
     if len(matches) != 1:
@@ -301,11 +331,7 @@ def _selected_subscription(client_email: str) -> tuple[dict, dict, dict, str]:
     client = matches[0]
     if not client["enabled"] or not client["sub_id"]:
         raise HTTPException(400, "Клиент отключён или не имеет subId")
-    try:
-        subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
-    except PanelError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return config, client, settings, subscription
+    return config, client, settings
 
 
 @app.post("/subscription-url")
@@ -315,7 +341,11 @@ def subscription_url(
     _: str = Depends(require_admin),
 ):
     verify_csrf(csrf_token)
-    _, _, _, subscription = _selected_subscription(client_email)
+    config, client, settings = _selected_client(client_email)
+    try:
+        subscription = ThreeXUI.standard_subscription_url(config, settings, client["sub_id"])
+    except PanelError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return JSONResponse(
         {"url": subscription},
         headers={"Cache-Control": "no-store"},
@@ -338,10 +368,13 @@ def generate(
         raise HTTPException(400, "Выбран неизвестный YAML-шаблон")
     if not template_path.is_file():
         raise HTTPException(500, "Файл YAML-шаблона не найден")
-    _, _, _, subscription = _selected_subscription(client_email)
+    config, client, settings = _selected_client(client_email)
     try:
+        subscription = ThreeXUI.subscription_url(config, settings, client["sub_id"])
         template = template_path.read_text(encoding="utf-8")
         output = render_template(template, subscription, interval)
+    except PanelError as exc:
+        raise HTTPException(400, str(exc)) from exc
     except (GenerationError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -361,6 +394,60 @@ def generate(
         target,
         media_type="application/yaml",
         filename=f"mihomo-{name}.yaml",
+    )
+
+
+@app.get("/_internal/subscription/mihomo/{sub_id}")
+def public_mihomo_subscription(sub_id: str, request: Request):
+    """Serve the shared subscription's Mihomo response to the local Nginx proxy only."""
+    expected_token = os.getenv("APP_INTERNAL_SUBSCRIPTION_SECRET", "")
+    supplied_token = request.headers.get("X-Generator-Internal-Token", "")
+    if not expected_token or not secrets.compare_digest(supplied_token, expected_token):
+        # Do not reveal whether this internal-only endpoint exists.
+        raise HTTPException(404, "Not found")
+
+    if not sub_id or len(sub_id) > 512 or any(char in sub_id for char in ("/", "\\x00", "\\r", "\\n")):
+        raise HTTPException(404, "Subscription unavailable")
+
+    try:
+        config, entries, settings = panel_data()
+        matches = [item for item in entries if item["sub_id"] == sub_id]
+        if len(matches) != 1 or not matches[0]["enabled"]:
+            raise HTTPException(404, "Subscription unavailable")
+
+        subscription = ThreeXUI.subscription_url(config, settings, sub_id)
+        standard_subscription = ThreeXUI.standard_subscription_url(config, settings, sub_id)
+        ThreeXUI.validate_non_recursive_subscription_url(
+            config, settings, subscription, standard_subscription
+        )
+        template_path = TEMPLATE_PATH
+        if not template_path.is_absolute():
+            template_path = Path.cwd() / template_path
+        if not template_path.is_file():
+            raise HTTPException(503, "Subscription template is unavailable")
+
+        try:
+            interval = int(os.getenv("APP_PUBLIC_SUBSCRIPTION_INTERVAL", "3600"))
+        except ValueError as exc:
+            raise HTTPException(503, "Subscription service is not configured") from exc
+
+        template = template_path.read_text(encoding="utf-8")
+        output = render_template(template, subscription, interval)
+    except HTTPException:
+        raise
+    except (PanelError, GenerationError, OSError, ValueError) as exc:
+        # Keep panel errors, subscription identifiers, and filesystem details out
+        # of public responses. Detailed diagnostics belong in protected admin logs.
+        raise HTTPException(503, "Subscription temporarily unavailable") from exc
+
+    return Response(
+        content=output,
+        media_type="application/yaml",
+        headers={
+            "Cache-Control": "no-store",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

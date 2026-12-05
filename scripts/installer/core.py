@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Initial application deployment for Ubuntu 24.04 and Debian 12.
+
+Default mode is a read-only plan. Pass --apply to make host changes.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import getpass
+import grp
+import os
+import platform
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import venv
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .commands import run_command
+from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
+from .nginx_ip import DEFAULT_LINK, configure_ip_tls, validate_ipv4
+from .nginx_domain import configure_domain_tls, validate_domain
+from .state import InstallState, save_state
+from .remove import remove_installation
+
+
+APP_NAME = "mihomo-sub-generator"
+SERVICE_NAME = APP_NAME
+SERVICE_USER = APP_NAME
+SERVICE_GROUP = APP_NAME
+INSTALL_DIR = Path("/opt") / APP_NAME
+STATE_DIR = Path("/var/lib") / APP_NAME
+CONFIG_DIR = Path("/etc") / APP_NAME
+STATE_FILE = CONFIG_DIR / "install.json"
+ENV_FILE = CONFIG_DIR / "app.env"
+UNIT_FILE = Path("/etc/systemd/system") / f"{SERVICE_NAME}.service"
+SYSTEMCTL = "/usr/bin/systemctl"
+USERADD = "/usr/sbin/useradd"
+APT_GET = "/usr/bin/apt-get"
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
+IGNORED_SOURCE = shutil.ignore_patterns(
+    ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
+    "data", "backups", ".pytest_cache", ".mypy_cache",
+)
+
+
+def validate_admin_username(value: str) -> str:
+    if not USERNAME_RE.fullmatch(value):
+        raise ValueError("Username must be 3-64 characters: letters, digits, dot, underscore or hyphen")
+    return value
+
+
+def validate_admin_password(value: str) -> str:
+    if len(value) < 14:
+        raise ValueError("Password must contain at least 14 characters")
+    if any(char in value for char in ("\x00", "\r", "\n")):
+        raise ValueError("Password must not contain NUL or newline characters")
+    return value
+
+
+def choose_loopback_port() -> int:
+    """Ask the kernel for an unused high port on IPv4 loopback."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def generate_ui_path() -> str:
+    return f"/{secrets.token_urlsafe(24)}/"
+
+
+def systemd_environment_value(value: str) -> str:
+    """Quote one value for systemd EnvironmentFile syntax, not shell syntax."""
+    if any(char in value for char in ("\x00", "\r", "\n")):
+        raise ValueError("Environment values cannot contain NUL or newline characters")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render_environment(values: dict[str, str]) -> str:
+    return "".join(f"{key}={systemd_environment_value(value)}\n" for key, value in values.items())
+
+
+def render_service(port: int) -> str:
+    return f"""[Unit]
+Description=Mihomo Subscription Generator
+After=network.target
+
+[Service]
+Type=simple
+User={SERVICE_USER}
+Group={SERVICE_GROUP}
+WorkingDirectory={INSTALL_DIR}
+EnvironmentFile={ENV_FILE}
+ExecStart={INSTALL_DIR}/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port {port}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={STATE_DIR}
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    fd = os.open(path, flags, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
+    return run_command(command, timeout=timeout)
+
+
+def _preflight_for_apply() -> None:
+    try:
+        os_info = parse_os_release(Path("/etc/os-release").read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise RuntimeError("Cannot read /etc/os-release") from exc
+    if not supported_distribution(os_info):
+        raise RuntimeError("Supported systems are Ubuntu 24.04 and Debian 12 only")
+    if supported_architecture(platform.machine()) is None:
+        raise RuntimeError("Supported architectures are amd64 and arm64 only")
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Python 3.11 or newer is required to run the installer")
+    for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE):
+        if path.exists():
+            raise RuntimeError(f"Refusing to overwrite existing path: {path}")
+    if not Path(SYSTEMCTL).is_file() or not Path(USERADD).is_file() or not Path(APT_GET).is_file():
+        raise RuntimeError("systemctl, useradd and apt-get are required")
+    try:
+        pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        pass
+    else:
+        raise RuntimeError(f"System account {SERVICE_USER!r} already exists; refusing to reuse it")
+
+
+def _ask_access_target() -> tuple[str, str]:
+    while True:
+        print("Administrative UI access mode:")
+        print("  1) IP address")
+        print("  2) Domain name")
+        mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
+
+        if mode in {"2", "domain", "dns"}:
+            host = input("Public domain name (example: panel.example.com): ").strip()
+            try:
+                host = validate_domain(host)
+            except ValueError as exc:
+                print(f"Invalid domain: {exc}")
+                continue
+            result = check_target(host, None)
+            if result and result.ok:
+                return "domain", host
+            print(f"Invalid domain: {result.detail if result else 'not provided'}")
+            continue
+
+        if mode not in {"1", "ip", "ip only"}:
+            print("Invalid choice. Enter 1 for IP address or 2 for domain name.")
+            continue
+
+        host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
+        result = check_target(None, host)
+        if result and result.ok:
+            try:
+                return "ip", validate_ipv4(host)
+            except ValueError as exc:
+                print(f"Invalid IP: {exc}")
+                continue
+        print(f"Invalid IP: {result.detail if result else 'not provided'}")
+
+
+def _ask_credentials() -> tuple[str, str]:
+    while True:
+        try:
+            username = validate_admin_username(input("Administrative username: ").strip())
+            password = validate_admin_password(getpass.getpass("Administrative password: "))
+            confirmation = getpass.getpass("Repeat password: ")
+            if not secrets.compare_digest(password, confirmation):
+                raise ValueError("Passwords do not match")
+            return username, password
+        except ValueError as exc:
+            print(f"Invalid credentials: {exc}")
+
+
+def _create_account() -> tuple[int, int]:
+    _run([USERADD, "--system", "--user-group", "--home-dir", str(STATE_DIR),
+          "--no-create-home", "--shell", "/usr/sbin/nologin", SERVICE_USER])
+    account = pwd.getpwnam(SERVICE_USER)
+    return account.pw_uid, account.pw_gid
+
+
+def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
+    """Undo service activation caused by installing Nginx on a previously clean host."""
+    if nginx_existed_before or not Path("/usr/sbin/nginx").is_file():
+        return
+    # APT's nginx post-install scripts may enable and start the service before
+    # our topology checks run. Keep a failed first install from leaving it active.
+    subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, text=True, timeout=30)
+    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, text=True, timeout=30)
+
+
+def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
+    """Perform a first install. Existing product paths are never overwritten."""
+    if access_mode not in {"ip", "domain"}:
+        raise RuntimeError("Access mode must be ip or domain")
+    if access_mode == "domain":
+        access_host = validate_domain(access_host)
+    username = validate_admin_username(username)
+    password = validate_admin_password(password)
+    _preflight_for_apply()
+    source_dir = source_dir.resolve()
+    if (not (source_dir / "app" / "main.py").is_file()
+            or not (source_dir / "requirements.txt").is_file()
+            or not (source_dir / "templates" / "by_Lavrenov.yaml").is_file()):
+        raise RuntimeError("Source directory must contain app/main.py and requirements.txt")
+    target = check_target(access_host if access_mode == "domain" else None,
+                          access_host if access_mode == "ip" else None)
+    if target is None or not target.ok:
+        raise RuntimeError(target.detail if target else "Invalid access target")
+
+    port = choose_loopback_port()
+    ui_path = generate_ui_path()
+    secrets_map = {
+        "APP_SESSION_SECRET": secrets.token_urlsafe(48),
+        "APP_CSRF_SECRET": secrets.token_urlsafe(48),
+        "APP_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+        "APP_INTERNAL_SUBSCRIPTION_SECRET": secrets.token_urlsafe(48),
+    }
+    environment = {
+        **secrets_map,
+        "APP_ADMIN_USERNAME": username,
+        "APP_ADMIN_PASSWORD": password,
+        "APP_BASE_PATH": ui_path.rstrip("/"),
+        "APP_COOKIE_SECURE": "true",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "APP_DATABASE_PATH": str(STATE_DIR / "app.sqlite3"),
+        "APP_OUTPUT_DIR": str(STATE_DIR / "generated"),
+        "APP_TEMPLATE_PATH": str(INSTALL_DIR / "templates" / "by_Lavrenov.yaml"),
+        "APP_PUBLIC_SUBSCRIPTION_INTERVAL": "3600",
+    }
+    state = InstallState(
+        schema_version=1,
+        access_mode=access_mode,
+        access_host=access_host,
+        internal_port=port,
+        ui_path=ui_path,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        nginx_default_site_disabled=(access_mode == "ip" and DEFAULT_LINK.is_symlink()),
+    )
+
+    nginx_existed_before = Path("/usr/sbin/nginx").is_file()
+    created_account = False
+    created_paths: list[Path] = []
+    unit_installed = False
+    try:
+        # python3-venv is not guaranteed to be present on minimal Ubuntu/Debian images.
+        _run([APT_GET, "update"], timeout=900)
+        _run([APT_GET, "install", "-y", "python3-venv"], timeout=900)
+        uid, gid = _create_account()
+        created_account = True
+
+        for directory, mode, owner, group in (
+            (INSTALL_DIR, 0o755, 0, 0),
+            (STATE_DIR, 0o750, uid, gid),
+            (STATE_DIR / "generated", 0o700, uid, gid),
+            (CONFIG_DIR, 0o750, 0, gid),
+        ):
+            directory.mkdir(mode=mode, parents=False, exist_ok=False)
+            created_paths.append(directory)
+            os.chown(directory, owner, group)
+            os.chmod(directory, mode)
+
+        shutil.copytree(source_dir / "app", INSTALL_DIR / "app", ignore=IGNORED_SOURCE)
+        shutil.copytree(source_dir / "templates", INSTALL_DIR / "templates", ignore=IGNORED_SOURCE)
+        shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
+        for path in (INSTALL_DIR / "app", INSTALL_DIR / "templates", INSTALL_DIR / "requirements.txt"):
+            if path.is_dir():
+                for child in path.rglob("*"):
+                    if child.is_file():
+                        os.chown(child, 0, 0)
+                        os.chmod(child, 0o644)
+                    elif child.is_dir():
+                        os.chown(child, 0, 0)
+                        os.chmod(child, 0o755)
+            else:
+                os.chown(path, 0, 0)
+                os.chmod(path, 0o644)
+
+        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(INSTALL_DIR / ".venv")
+        pip = INSTALL_DIR / ".venv" / "bin" / "pip"
+        _run([str(pip), "install", "--disable-pip-version-check", "-r",
+              str(INSTALL_DIR / "requirements.txt")], timeout=900)
+
+        _write_new_file(ENV_FILE, render_environment(environment), 0o640, 0, gid)
+        created_paths.append(ENV_FILE)
+        save_state(STATE_FILE, state)
+        created_paths.append(STATE_FILE)
+
+        _write_new_file(UNIT_FILE, render_service(port), 0o644, 0, 0)
+        created_paths.append(UNIT_FILE)
+        unit_installed = True
+        _run([SYSTEMCTL, "daemon-reload"])
+        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+        health_url = f"http://127.0.0.1:{port}/health"
+        for attempt in range(10):
+            try:
+                with urllib.request.urlopen(health_url, timeout=3) as response:
+                    if response.status == 200:
+                        break
+            except (OSError, urllib.error.URLError):
+                if attempt == 9:
+                    raise RuntimeError("Service is active but the local /health endpoint did not respond")
+                time.sleep(1)
+        else:
+            raise RuntimeError("Local application health check failed")
+
+        if access_mode == "ip":
+            configure_ip_tls(access_host, port, ui_path)
+        else:
+            configure_domain_tls(access_host, port, ui_path)
+    except Exception:
+        _restore_nginx_if_newly_installed(nginx_existed_before)
+        if unit_installed:
+            # Also remove an enable symlink if enable succeeded but start/health failed.
+            subprocess.run([SYSTEMCTL, "disable", "--now", f"{SERVICE_NAME}.service"],
+                           check=False, text=True, timeout=30)
+        if unit_installed:
+            subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, text=True, timeout=30)
+        for path in reversed(created_paths):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        if created_account:
+            subprocess.run(
+                ["/usr/sbin/userdel", SERVICE_USER],
+                check=False, text=True, capture_output=True, timeout=30,
+            )
+            # userdel may already remove the private user group. Only try
+            # groupdel if the group still exists, avoiding a misleading error.
+            try:
+                grp.getgrnam(SERVICE_GROUP)
+            except KeyError:
+                pass
+            else:
+                subprocess.run(
+                    ["/usr/sbin/groupdel", SERVICE_GROUP],
+                    check=False, text=True, capture_output=True, timeout=30,
+                )
+        raise
+
+    print("Installation core deployed successfully.")
+    print(f"Service: {SERVICE_NAME}.service")
+    print(f"Internal listener: 127.0.0.1:{port}")
+    print(f"Administrative URL path: {ui_path}")
+    print("Credentials and generated secrets were written to a root-managed environment file.")
+    if access_mode == "ip":
+        print(f"HTTPS URL: https://{access_host}{ui_path}")
+        print("IP certificate renewal is managed by a daily systemd timer.")
+        print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
+    else:
+        print(f"HTTPS URL: https://{access_host}{ui_path}")
+        print("Domain certificate renewal is managed by a daily systemd timer.")
+        print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
+
+
+def _ask_operation() -> str:
+    while True:
+        print("Mihomo Subscription Generator")
+        print("  1) Install")
+        print("  2) Remove")
+        choice = input("Choose operation [1/2]: ").strip().casefold()
+        if choice in {"1", "install", "i"}:
+            return "install"
+        if choice in {"2", "remove", "r"}:
+            return "remove"
+        print("Invalid choice. Enter 1 for Install or 2 for Remove.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator installer")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="open the interactive Install/Remove menu and perform the selected operation",
+    )
+    parser.add_argument(
+        "--source-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="repository checkout containing app/ and requirements.txt",
+    )
+    args = parser.parse_args()
+
+    if not args.apply:
+        print("Read-only installer plan")
+        print("Available operations: Install or Remove")
+        print(f"Application code: {INSTALL_DIR}")
+        print(f"Mutable data: {STATE_DIR}")
+        print(f"Protected config and local certificates: {CONFIG_DIR}")
+        print(f"systemd unit: {UNIT_FILE}")
+        print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
+        print("Run with --apply to open the interactive Install/Remove menu.")
+        return 0
+
+    if os.geteuid() != 0:
+        print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
+        return 2
+
+    operation = _ask_operation()
+    if operation == "remove":
+        print()
+        print("WARNING: this permanently removes the generator, its database and generated files,")
+        print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
+        print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
+        if input('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
+            print("Removal cancelled.")
+            return 0
+        try:
+            remove_installation()
+        except Exception as exc:
+            print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    print("This will create the application account, directories, Python venv and systemd service.")
+    print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
+    print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
+    if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
+        print("Cancelled.")
+        return 0
+    username, password = _ask_credentials()
+    access_mode, access_host = _ask_access_target()
+    try:
+        install(args.source_dir, username, password, access_mode, access_host)
+    except Exception as exc:
+        print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())
