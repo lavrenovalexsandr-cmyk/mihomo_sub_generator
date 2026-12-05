@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .validation import normalize_domain, validate_public_ipv4
+
 
 @dataclass(frozen=True)
 class Check:
@@ -69,23 +71,22 @@ def listening_tcp_ports(proc_net: Path = Path("/proc/net")) -> set[int] | None:
 
 
 def check_target(domain: str | None, ip: str | None, resolver: Callable = socket.getaddrinfo) -> Check | None:
+    """Validate target syntax here; perform DNS/network checks only in preflight."""
     if domain and ip:
         return Check("Access target", False, "provide either --domain or --ip, not both")
     if ip:
         try:
-            parsed = ipaddress.ip_address(ip)
-        except ValueError:
-            return Check("Access target", False, "invalid IP address")
-        return Check("Access target", parsed.is_global,
-                     f"{parsed} ({'global' if parsed.is_global else 'not a public global address'})")
+            normalized_ip = validate_public_ipv4(ip)
+        except ValueError as exc:
+            return Check("Access target", False, str(exc))
+        return Check("Access target", True, f"{normalized_ip} (public global IPv4)")
     if domain:
-        if len(domain) > 253 or not re.fullmatch(
-            r"(?=.{1,253}\.?$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}\.?",
-            domain,
-        ):
-            return Check("Access target", False, "invalid DNS domain syntax")
         try:
-            answers = resolver(domain, 443, type=socket.SOCK_STREAM)
+            normalized_domain = normalize_domain(domain)
+        except ValueError as exc:
+            return Check("Access target", False, f"invalid DNS domain syntax: {exc}")
+        try:
+            answers = resolver(normalized_domain, 443, type=socket.SOCK_STREAM)
         except OSError:
             return Check("Access target DNS", False, "domain does not currently resolve")
         addresses = sorted({item[4][0] for item in answers})
