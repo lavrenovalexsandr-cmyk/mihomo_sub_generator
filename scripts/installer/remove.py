@@ -155,6 +155,9 @@ def remove_installation(
     )
     manager = NginxConfigManager(nginx=NGINX, systemctl=SYSTEMCTL, config_dir=NGINX_CONFIG_DIR, runner=runner)
     for path in managed_paths:
+        # A missing owned config is normal (for example, Nginx was removed
+        # separately). NginxConfigManager.remove() returns False and removal
+        # continues; an existing unowned or unsafe path still raises.
         manager.remove(path)
 
     _remove_path(DEPLOY_HOOK)
