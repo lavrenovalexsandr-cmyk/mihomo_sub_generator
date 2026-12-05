@@ -914,7 +914,6 @@ def reinstall(
     backup_state = backup_root / STATE_DIR.as_posix().lstrip("/")
     backup_config = backup_root / CONFIG_DIR.as_posix().lstrip("/")
     backup_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
-    route_created = False
     route_updated = False
     old_route_removed = False
     vhost_created = False
@@ -971,10 +970,9 @@ def reinstall(
             )
             route_updated = True
         elif old_route:
-            # A previously managed route is an explicit opt-in to automatic Nginx
-            # integration. Move it to the newly selected target without asking the
-            # user to opt in again; configure_nginx_route validates the new HTTPS
-            # server and certificate before writing anything.
+            # Migrate a legacy include-based route to the dedicated vhost format.
+            # The old route is removed only after its exact ownership checks pass;
+            # rollback restores it if creation of the new standalone vhost fails.
             rollback_nginx_route(
                 state.nginx_server_file, state.nginx_include_file, old_port, old_path
             )
@@ -1025,10 +1023,6 @@ def reinstall(
         try:
             subprocess.run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"],
                            check=False, capture_output=True, timeout=30)
-            if route_created:
-                rollback_nginx_route(
-                    updated_state.nginx_server_file, updated_state.nginx_include_file, new_port, new_path
-                )
             if vhost_created:
                 remove_nginx_vhost(updated_state.to_dict())
             for target, saved in (
@@ -1085,7 +1079,7 @@ def reinstall(
         print("Database, generated files, local templates, credentials and application secrets were reset.")
     print(f"New internal listener: 127.0.0.1:{new_port}")
     print(f"New administrative URL path: {new_path}")
-    if route_updated or route_created or vhost_updated or vhost_created:
+    if route_updated or vhost_updated or vhost_created:
         print(f"Administrative URL: https://{access_host}{new_path}")
         print("The standalone managed Nginx configuration now uses the new port and secret URL path.")
     else:
