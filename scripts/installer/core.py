@@ -32,7 +32,7 @@ from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
-from .file_ops import atomic_write_text, write_new_text
+from .file_ops import atomic_write_text, restore_tree, write_new_text
 
 
 APP_NAME = "mihomo-sub-generator"
@@ -735,10 +735,7 @@ def _reset_persistent_data(uid: int, gid: int) -> None:
 
 
 def _restore_lifecycle_tree(source: Path, target: Path, uid: int, gid: int) -> None:
-    if target.exists():
-        shutil.rmtree(target)
-    if source.exists():
-        shutil.copytree(source, target, symlinks=True)
+    restore_tree(source, target, replace_existing=True)
     if target == STATE_DIR and target.exists():
         os.chown(target, uid, gid)
         os.chmod(target, 0o750)
@@ -1034,20 +1031,10 @@ def uninstall(preserve_data: bool) -> None:
         try:
             for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
                 saved = backup_root / path.as_posix().lstrip("/")
-                if not saved.exists():
-                    continue
-                if not path.exists():
-                    shutil.copytree(saved, path, symlinks=True)
-                elif path == INSTALL_DIR:
-                    # Preserve mode keeps the templates directory in place; restore
-                    # only runtime entries that were removed before the failure.
-                    for saved_item in saved.iterdir():
-                        target_item = path / saved_item.name
-                        if not target_item.exists():
-                            if saved_item.is_dir() and not saved_item.is_symlink():
-                                shutil.copytree(saved_item, target_item, symlinks=True)
-                            else:
-                                shutil.copy2(saved_item, target_item, follow_symlinks=False)
+                if saved.exists() and (not path.exists() or path == INSTALL_DIR):
+                    # Restore missing trees, or only missing runtime entries when
+                    # preserve-data removal has retained the templates directory.
+                    restore_tree(saved, path, replace_existing=False)
             saved_unit = backup_root / UNIT_FILE.as_posix().lstrip("/")
             if unit_exists and not UNIT_FILE.exists() and saved_unit.exists():
                 shutil.copy2(saved_unit, UNIT_FILE)
