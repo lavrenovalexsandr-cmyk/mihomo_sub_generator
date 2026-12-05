@@ -35,6 +35,8 @@ def validate_domain(value: str) -> str:
 
 def _validate_app(port: int, ui_path: str) -> None:
     nginx_common.validate_app_settings(port, ui_path)
+
+
 def ipv6_available() -> bool:
     try:
         with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
@@ -127,12 +129,16 @@ server {{
 
 def render_deploy_hook() -> str:
     return nginx_common.render_deploy_hook()
+
+
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
     return nginx_common.run_checked(command, timeout=timeout)
 
 
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
+
+
 def _check_domain_available(dump: str, domain: str) -> None:
     """Refuse to shadow an existing vhost for this exact hostname."""
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
@@ -186,6 +192,8 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
         write_file=_write_atomic,
         runner=_run,
     )
+
+
 def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
     """Issue a domain certificate and add only this domain's Nginx vhost."""
     domain = validate_domain(domain)

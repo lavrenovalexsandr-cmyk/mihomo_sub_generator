@@ -9,11 +9,10 @@ import venv
 from pathlib import Path
 from typing import Callable
 
-from .commands import run_command
+from .commands import APT_GET, run_command
 
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
-APT_GET = "/usr/bin/apt-get"
 CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
 WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
 LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
@@ -120,7 +119,7 @@ def install_renewal_units(
     systemctl: str,
     service_description: str,
     timer_description: str,
-    write_file: Callable[[Path, str, int], None],
+    write_file: Callable[..., None],
     runner: Callable[..., subprocess.CompletedProcess],
 ) -> None:
     service = f"""[Unit]

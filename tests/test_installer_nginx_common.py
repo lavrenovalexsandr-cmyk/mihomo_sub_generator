@@ -43,6 +43,8 @@ def test_ensure_paths_absent_reports_conflicting_path(tmp_path):
 
 
 def test_create_acme_directories_tracks_created_paths(tmp_path):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "var").mkdir()
     config = tmp_path / "etc" / "letsencrypt"
     work = tmp_path / "var" / "work"
     logs = tmp_path / "var" / "logs"
@@ -70,7 +72,7 @@ def test_install_renewal_units_uses_shared_service_and_timer_generation(tmp_path
     writes = {}
     commands = []
 
-    def write_file(path, content, mode):
+    def write_file(path, content, mode=0o644):
         writes[path] = (content, mode)
 
     def runner(command, **kwargs):

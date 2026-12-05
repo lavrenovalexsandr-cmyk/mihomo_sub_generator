@@ -20,8 +20,7 @@ from .nginx_common import (
 )
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
-DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
-DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
+MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
 DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
 DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
@@ -35,6 +34,8 @@ def validate_ipv4(value: str) -> str:
 
 def render_deploy_hook() -> str:
     return nginx_common.render_deploy_hook()
+
+
 def render_http_config() -> str:
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
@@ -114,6 +115,8 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
 
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
+
+
 def _check_fresh_nginx_topology(
     dump: str,
     *,
@@ -195,6 +198,8 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
         write_file=_write_atomic,
         runner=_run,
     )
+
+
 def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     """Configure HTTPS only when the Nginx host is demonstrably fresh.
 
