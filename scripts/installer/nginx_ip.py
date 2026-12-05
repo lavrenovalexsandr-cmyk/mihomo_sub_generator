@@ -62,8 +62,8 @@ def render_https_config(ip: str, port: int, ui_path: str) -> str:
     cert_dir = str(LE_CONFIG_DIR / "live" / ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
-    listen 80 default_server;
-    server_name _;
+    listen 80;
+    server_name {ip};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -200,7 +200,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
+def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
     """Configure HTTPS only when the Nginx host is demonstrably fresh.
 
     Nginx package installation is explicitly confirmed when it is absent.
