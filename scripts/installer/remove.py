@@ -81,8 +81,8 @@ def _validate_managed_files() -> None:
                 )
 
 
-def _restore_default_site(access_mode: str) -> bool:
-    if access_mode != "ip" or DEFAULT_LINK.exists() or DEFAULT_LINK.is_symlink():
+def _restore_default_site(access_mode: str, previously_disabled: bool | None) -> bool:
+    if access_mode != "ip" or previously_disabled is not True or DEFAULT_LINK.exists() or DEFAULT_LINK.is_symlink():
         return False
     if not DEFAULT_TARGET.is_file():
         return False
@@ -105,7 +105,7 @@ def remove_installation(
     warnings: list[str] = []
 
     # Stop both application and certificate-renewal activity before deleting files.
-    for unit in (f"{APP_NAME}.service", RENEW_TIMER.name):
+    for unit in (f"{APP_NAME}.service", RENEW_TIMER.name, RENEW_SERVICE.name):
         result = _run([SYSTEMCTL, "disable", "--now", unit], runner=runner)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip()
@@ -116,7 +116,7 @@ def remove_installation(
     for path in NGINX_CONFIGS:
         _remove_path(path)
 
-    restored_default = _restore_default_site(state.access_mode)
+    restored_default = _restore_default_site(state.access_mode, state.nginx_default_site_disabled)
     _remove_path(DEPLOY_HOOK)
     _remove_path(RENEW_SERVICE)
     _remove_path(RENEW_TIMER)
