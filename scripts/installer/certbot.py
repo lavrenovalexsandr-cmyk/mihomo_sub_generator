@@ -113,9 +113,10 @@ def _check_port_80_listener() -> None:
     if result.returncode != 0:
         raise RuntimeError("Could not inspect TCP port 80 with ss; refusing to alter web-server configuration")
     output = result.stdout.strip()
-    if output and "nginx" not in output.lower():
+    processes = re.findall(r'users:\\(\\("([^"]+)"', output)
+    if output and (not processes or any(name != "nginx" for name in processes)):
         raise RuntimeError(
-            "TCP port 80 is already occupied by a process other than Nginx. "
+            "TCP port 80 is already occupied by a process other than Nginx, or its owner cannot be verified. "
             "The installer will not stop or reconfigure that service."
         )
 
