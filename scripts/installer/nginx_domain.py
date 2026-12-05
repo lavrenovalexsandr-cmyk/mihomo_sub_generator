@@ -2,7 +2,6 @@
 """Domain-based HTTPS setup using an isolated Nginx vhost and Let's Encrypt."""
 from __future__ import annotations
 
-import re
 import shutil
 import socket
 import subprocess
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from .commands import run_command
 from . import nginx_common
+from .validation import normalize_domain
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -20,18 +20,7 @@ MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
 
 
 def validate_domain(value: str) -> str:
-    if not isinstance(value, str):
-        raise ValueError("Domain must be a string")
-    value = value.strip().rstrip(".").lower()
-    try:
-        value = value.encode("idna").decode("ascii")
-    except UnicodeError as exc:
-        raise ValueError("Invalid internationalized domain name") from exc
-    if len(value) > 253 or not re.fullmatch(
-        r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value
-    ):
-        raise ValueError("A fully qualified DNS domain name is required")
-    return value
+    return normalize_domain(value)
 
 
 def _validate_app(port: int, ui_path: str) -> None:
