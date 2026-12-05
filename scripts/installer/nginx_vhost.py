@@ -130,17 +130,19 @@ def apply_nginx_vhost(
         raise RuntimeError("Nginx is not installed")
     if not Path(SYSTEMCTL).is_file():
         raise RuntimeError("systemd is unavailable")
+    for directory in (CONFIG_FILE.parent, ENABLED_FILE.parent):
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError(f"Nginx configuration directory is missing or unsafe: {directory}")
     if subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode:
         raise RuntimeError("Nginx is not active")
     _validate_certificate(mode, host, certificate, key)
-    _check_server_name_conflict(host)
 
     previous_config = None
     previous_link = None
     if previous:
         if previous.get("nginx_config_file") != str(CONFIG_FILE) or previous.get("nginx_enabled_file") != str(ENABLED_FILE):
             raise RuntimeError("Saved Nginx ownership metadata does not match the dedicated managed paths")
-        if CONFIG_FILE.is_symlink() or ENABLED_FILE.is_file() and not ENABLED_FILE.is_symlink():
+        if CONFIG_FILE.is_symlink() or (ENABLED_FILE.exists() and not ENABLED_FILE.is_symlink()):
             raise RuntimeError("Managed Nginx path was replaced by a non-regular file; refusing to overwrite")
         if CONFIG_FILE.exists():
             if CONFIG_FILE.read_text(encoding="utf-8") != _expected_old_config(previous):
@@ -150,23 +152,27 @@ def apply_nginx_vhost(
             if ENABLED_FILE.resolve(strict=False) != CONFIG_FILE:
                 raise RuntimeError("Managed Nginx enabled symlink points elsewhere; refusing to replace it")
             previous_link = os.readlink(ENABLED_FILE)
-        elif previous_config is not None:
-            raise RuntimeError("Managed Nginx enabled symlink is missing; refusing an unsafe update")
-    else:
-        if CONFIG_FILE.exists() or CONFIG_FILE.is_symlink() or ENABLED_FILE.exists() or ENABLED_FILE.is_symlink():
-            raise RuntimeError("A file already occupies the dedicated Nginx path but is not recorded as installer-owned")
+    elif CONFIG_FILE.exists() or CONFIG_FILE.is_symlink() or ENABLED_FILE.exists() or ENABLED_FILE.is_symlink():
+        raise RuntimeError("A file already occupies the dedicated Nginx path but is not recorded as installer-owned")
 
     config_existed = CONFIG_FILE.exists()
     link_existed = ENABLED_FILE.is_symlink()
     new_config = render_vhost(mode, host, port, ui_path, certificate, key)
+    temp_link = ENABLED_FILE.with_name(ENABLED_FILE.name + ".tmp")
     try:
+        # When the recorded file is missing, defer nginx -T until it has been
+        # recreated; otherwise a leftover broken sites-enabled symlink makes
+        # nginx -T fail before the installer can repair its own missing file.
+        if config_existed:
+            _check_server_name_conflict(host)
         atomic_write_text(CONFIG_FILE, new_config, 0o644, preserve_metadata=config_existed)
         if not ENABLED_FILE.is_symlink():
-            temp_link = ENABLED_FILE.with_name(ENABLED_FILE.name + ".tmp")
             if temp_link.exists() or temp_link.is_symlink():
                 raise RuntimeError("Temporary Nginx symlink path already exists")
             temp_link.symlink_to(CONFIG_FILE)
             os.replace(temp_link, ENABLED_FILE)
+        if not config_existed:
+            _check_server_name_conflict(host)
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
         if check_public_health:
@@ -178,6 +184,7 @@ def apply_nginx_vhost(
             ], timeout=20, capture_output=True)
     except Exception as exc:
         try:
+            temp_link.unlink(missing_ok=True)
             if previous_config is not None:
                 atomic_write_text(CONFIG_FILE, previous_config.decode("utf-8"), 0o644)
             elif not config_existed:
