@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import re
 import stat
@@ -509,3 +510,22 @@ def test_service_account_cleanup_can_require_user_removal(monkeypatch):
     )
 
     assert calls == [["/usr/sbin/userdel", core.SERVICE_USER]]
+
+
+
+def test_atomic_write_text_calls_use_keyword_only_ownership_arguments():
+    source = (core.Path(__file__).resolve().parents[1] / "scripts" / "installer" / "core.py").read_text(
+        encoding="utf-8"
+    )
+    tree = ast.parse(source)
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "atomic_write_text"
+    ]
+
+    assert len(calls) == 3
+    for call in calls:
+        assert len(call.args) == 3
+        assert {keyword.arg for keyword in call.keywords} >= {"uid", "gid"}
