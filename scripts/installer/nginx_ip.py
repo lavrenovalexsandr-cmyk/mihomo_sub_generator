@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .commands import run_command
 from . import nginx_common
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
@@ -110,7 +111,7 @@ server {{
 
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
-    return nginx_common.run_checked(command, timeout=timeout)
+    return nginx_common.run_checked(command, timeout=timeout, runner=run_command)
 
 
 def _nginx_dump() -> str:
