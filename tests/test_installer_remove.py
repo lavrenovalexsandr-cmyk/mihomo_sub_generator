@@ -113,6 +113,10 @@ def test_full_removal_deletes_only_application_resources_and_preserves_nginx(
     warnings = remove.remove_installation(runner=fake_run)
 
     assert warnings == []
+    assert not any(
+        "apt-get" in command[0] and any(arg in {"remove", "purge"} for arg in command)
+        for command in calls
+    )
     assert not install_dir.exists()
     assert not state_dir.exists()
     assert not config_dir.exists()
