@@ -4,6 +4,8 @@ import subprocess
 
 from scripts.installer.preflight import (
     check_target,
+    check_domain_matches_ip,
+    detect_public_ipv4,
     collect_checks,
     detect_firewall,
     parse_os_release,
@@ -243,3 +245,65 @@ def test_collect_platform_checks_can_be_strict_about_missing_os_release(tmp_path
         pass
     else:
         raise AssertionError("strict platform checks must propagate unreadable os-release")
+
+
+
+def test_detect_public_ipv4_uses_valid_global_ipv4():
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return b"203.0.113.10"
+
+    # TEST-NET addresses are deliberately rejected as non-global.
+    assert detect_public_ipv4(lambda *args, **kwargs: Response()) is None
+
+    class PublicResponse(Response):
+        def read(self, size):
+            return b"8.8.8.8"
+
+    assert detect_public_ipv4(lambda *args, **kwargs: PublicResponse()) == "8.8.8.8"
+
+
+def test_detect_public_ipv4_falls_back_when_first_endpoint_fails():
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, size):
+            return b"1.1.1.1"
+
+    def fake_urlopen(url, timeout):
+        calls.append(url)
+        if len(calls) == 1:
+            raise OSError("network unavailable")
+        return Response()
+
+    assert detect_public_ipv4(fake_urlopen) == "1.1.1.1"
+    assert len(calls) == 2
+
+
+def test_check_domain_matches_ip_detects_match_and_mismatch():
+    matching = check_domain_matches_ip(
+        "panel.example.com", "8.8.8.8",
+        lambda *args, **kwargs: [(None, None, None, None, ("8.8.8.8", 443))],
+    )
+    assert matching.ok
+    assert "present in DNS" in matching.detail
+
+    mismatch = check_domain_matches_ip(
+        "panel.example.com", "8.8.8.8",
+        lambda *args, **kwargs: [(None, None, None, None, ("1.1.1.1", 443))],
+    )
+    assert not mismatch.ok
+    assert not mismatch.required
+    assert "not present in DNS" in mismatch.detail
