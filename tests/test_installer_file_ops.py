@@ -5,7 +5,7 @@ import stat
 
 import pytest
 
-from scripts.installer.file_ops import atomic_write_text, write_new_text
+from scripts.installer.file_ops import atomic_write_text, restore_tree, write_new_text
 
 
 def test_write_new_text_creates_file_with_requested_mode_and_owner(tmp_path):
@@ -49,8 +49,6 @@ def test_restore_tree_replaces_existing_directory_when_requested(tmp_path):
     (source / "saved.txt").write_text("saved", encoding="utf-8")
     (target / "obsolete.txt").write_text("obsolete", encoding="utf-8")
 
-    from scripts.installer.file_ops import restore_tree
-
     restore_tree(source, target, replace_existing=True)
 
     assert (target / "saved.txt").read_text(encoding="utf-8") == "saved"
@@ -67,8 +65,6 @@ def test_restore_tree_fills_only_missing_entries_when_requested(tmp_path):
     (source / "templates" / "default.yaml").write_text("default", encoding="utf-8")
     (target / "templates").mkdir()
     (target / "templates" / "local.yaml").write_text("keep", encoding="utf-8")
-
-    from scripts.installer.file_ops import restore_tree
 
     restore_tree(source, target, replace_existing=False)
 
