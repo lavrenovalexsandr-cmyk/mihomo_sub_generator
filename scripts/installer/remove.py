@@ -94,7 +94,7 @@ def _validate_managed_files() -> None:
     )
     for path in managed_paths:
         if path.exists() or path.is_symlink():
-            validate_managed_path(path)
+            validate_managed_path(path, NGINX_CONFIG_DIR)
             if path.is_symlink() or not path.is_file():
                 raise RuntimeError(f"Refusing to remove a non-regular Nginx path: {path}")
             content = path.read_text(encoding="utf-8")
