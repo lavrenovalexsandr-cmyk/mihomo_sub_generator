@@ -239,22 +239,30 @@ def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
         core._ensure_nginx_for_automatic_setup()
 
 
-def test_automatic_nginx_route_skips_route_after_installing_nginx(monkeypatch):
+def test_automatic_nginx_vhost_configures_even_after_installing_nginx(monkeypatch):
+    expected = ("/etc/nginx/sites-available/mihomo-sub-generator.conf",
+                "/etc/nginx/sites-enabled/mihomo-sub-generator.conf")
+    calls = []
     monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: True)
-    monkeypatch.setattr(
-        core, "configure_nginx_route",
-        lambda *args, **kwargs: pytest.fail("must not configure a route without an HTTPS site"),
-    )
+    monkeypatch.setattr(core, "apply_nginx_vhost", lambda *args, **kwargs: calls.append((args, kwargs)) or expected)
 
-    assert core._configure_automatic_nginx_route("ip", "192.0.2.10", 12345, "/secret/") is None
+    assert core._configure_automatic_nginx_route(
+        "ip", "192.0.2.10", 12345, "/secret/", "/etc/ssl/cert.pem", "/etc/ssl/key.pem"
+    ) == expected
+    assert calls[0][0] == ("ip", "192.0.2.10", 12345, "/secret/", "/etc/ssl/cert.pem", "/etc/ssl/key.pem")
 
 
-def test_automatic_nginx_route_configures_existing_nginx(monkeypatch):
-    expected = ("/etc/nginx/sites-enabled/example", "/etc/nginx/mihomo-sub-generator/example.conf")
+def test_automatic_nginx_vhost_passes_previous_ownership_state(monkeypatch):
+    expected = ("/etc/nginx/sites-available/mihomo-sub-generator.conf",
+                "/etc/nginx/sites-enabled/mihomo-sub-generator.conf")
+    previous = {"nginx_config_file": expected[0]}
     monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: False)
-    monkeypatch.setattr(core, "configure_nginx_route", lambda *args: expected)
+    monkeypatch.setattr(core, "apply_nginx_vhost", lambda *args, **kwargs: expected)
 
-    assert core._configure_automatic_nginx_route("domain", "example.com", 12345, "/secret/") == expected
+    assert core._configure_automatic_nginx_route(
+        "domain", "example.com", 12345, "/secret/", "/etc/ssl/cert.pem", "/etc/ssl/key.pem",
+        previous=previous,
+    ) == expected
 
 
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
