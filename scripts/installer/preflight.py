@@ -304,6 +304,8 @@ def collect_checks(
 
     for command in ("apt-get", "systemctl", "nginx", "openssl", "curl", "certbot"):
         path = command_exists(command)
+        if command == "certbot" and path is None and Path("/snap/bin/certbot").is_file():
+            path = "/snap/bin/certbot"
         required = command not in {"nginx", "certbot"}
         checks.append(Check(command, path is not None, path or "not found", required=required))
         if command == "certbot" and path:
@@ -313,7 +315,7 @@ def collect_checks(
                 match = re.search(r"(\d+\.\d+(?:\.\d+)?)", version_text)
                 detail = f"version {match.group(1)}" if version_result.returncode == 0 and match else "version could not be determined"
                 checks.append(Check("Certbot version", version_result.returncode == 0 and bool(match),
-                                    detail + ("; IP certificates require 5.4.0 or newer" if not match or tuple(int(x) for x in match.group(1).split(".")) < (5, 4, 0) else ""),
+                                    detail + ("; IP certificates require 5.4.0 or newer" if not match or tuple((list(int(x) for x in match.group(1).split(".")) + [0, 0])[:3]) < (5, 4, 0) else ""),
                                     required=False))
             except (OSError, subprocess.SubprocessError) as exc:
                 checks.append(Check("Certbot version", False,
