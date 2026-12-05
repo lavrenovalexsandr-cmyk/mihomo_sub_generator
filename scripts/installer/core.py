@@ -31,6 +31,7 @@ from .preflight import check_target, check_domain_matches_ip, collect_platform_c
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
+from .nginx_vhost import apply_nginx_vhost, remove_nginx_vhost
 from .state import InstallState, load_state, save_state
 from .file_ops import atomic_write_text, restore_tree, write_new_text
 
@@ -330,21 +331,27 @@ def _ensure_nginx_for_automatic_setup() -> bool:
     return True
 
 
-def _configure_automatic_nginx_route(
-    access_mode: str, access_host: str, port: int, ui_path: str
-) -> tuple[str, str] | None:
-    """Install Nginx if needed, but add a route only to a ready HTTPS site.
+def _ask_tls_certificate_paths() -> tuple[str, str]:
+    print("\nStandalone HTTPS configuration:")
+    print("Provide an existing certificate and its matching private key.")
+    print("The installer will not issue, renew, or modify certificates.")
+    certificate = input("Full-chain certificate path: ").strip()
+    key = input("Private key path: ").strip()
+    if not certificate or not key:
+        raise RuntimeError("Both TLS certificate and private key paths are required")
+    return certificate, key
 
-    A newly installed Nginx package has no administrator-configured HTTPS
-    virtual host or certificate. In that case, keep the application on
-    loopback and let the administrator finish TLS setup before Reinstall.
-    """
-    nginx_was_installed = _ensure_nginx_for_automatic_setup()
-    if nginx_was_installed:
-        print("Nginx is ready, but public access was not configured.")
-        print("Create a matching HTTPS server and install its certificate, then choose Reinstall.")
-        return None
-    return configure_nginx_route(access_mode, access_host, port, ui_path)
+
+def _configure_automatic_nginx_route(
+    access_mode: str, access_host: str, port: int, ui_path: str,
+    certificate: str, certificate_key: str, *, previous: dict | None = None,
+) -> tuple[str, str]:
+    """Create/update only the standalone installer-owned Nginx virtual host."""
+    _ensure_nginx_for_automatic_setup()
+    return apply_nginx_vhost(
+        access_mode, access_host, port, ui_path, certificate, certificate_key,
+        previous=previous,
+    )
 
 
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
@@ -501,8 +508,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_include_file = None
         if web_choice == "automatic":
             try:
+                certificate, certificate_key = _ask_tls_certificate_paths()
                 route = _configure_automatic_nginx_route(
-                    access_mode, access_host, port, ui_path
+                    access_mode, access_host, port, ui_path, certificate, certificate_key
                 )
                 if route is None:
                     web_choice = "skip"
@@ -510,8 +518,10 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                     nginx_server_file, nginx_include_file = route
                     state = replace(
                         state,
-                        nginx_server_file=nginx_server_file,
-                        nginx_include_file=nginx_include_file,
+                        nginx_config_file=nginx_server_file,
+                        nginx_enabled_file=nginx_include_file,
+                        nginx_certificate_file=certificate,
+                        nginx_key_file=certificate_key,
                     )
                     try:
                         save_state(STATE_FILE, state)
@@ -550,8 +560,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print("Credentials and generated secrets were written to a root-managed environment file.")
     if web_choice == "automatic":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("The existing HTTPS certificate and Nginx server block were reused.")
-        print("Only the generator's secret-path location was added; the root URL and other paths were left untouched.")
+        print("A dedicated installer-owned HTTPS virtual host was created in its own Nginx configuration file.")
+        print("Existing Nginx virtual hosts and configuration files were not modified.")
     else:
         print("Web-server configuration: skipped.")
         print("The application is installed and running on loopback only; it is not publicly reachable yet.")
@@ -857,6 +867,7 @@ def reinstall(
 
     had_unit = UNIT_FILE.is_file()
     old_route = bool(state.nginx_server_file and state.nginx_include_file)
+    old_vhost = bool(state.nginx_config_file and state.nginx_enabled_file)
     if old_route and not Path(NGINX).is_file():
         _ensure_nginx_for_automatic_setup()
         raise RuntimeError(
@@ -876,6 +887,10 @@ def reinstall(
         ui_path=new_path,
         nginx_server_file=state.nginx_server_file if same_nginx_target else None,
         nginx_include_file=state.nginx_include_file if same_nginx_target else None,
+        nginx_config_file=state.nginx_config_file if same_nginx_target else None,
+        nginx_enabled_file=state.nginx_enabled_file if same_nginx_target else None,
+        nginx_certificate_file=state.nginx_certificate_file if same_nginx_target else None,
+        nginx_key_file=state.nginx_key_file if same_nginx_target else None,
         standard_subscription_path=state.standard_subscription_path if preserve_data else None,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -903,6 +918,8 @@ def reinstall(
     route_created = False
     route_updated = False
     old_route_removed = False
+    vhost_created = False
+    vhost_updated = False
 
     try:
         _remove_runtime_payload()
@@ -930,8 +947,25 @@ def reinstall(
         atomic_write_text(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, uid=0, gid=0)
         _activate_and_check_service(new_port)
 
-        if old_route and same_nginx_target:
-            # The saved installer-owned route is verified and updated in place.
+        if old_vhost:
+            # Synchronize the dedicated vhost with the freshly generated port/path.
+            # Reuse the saved certificate for the same target; ask for new paths otherwise.
+            if same_nginx_target:
+                certificate, certificate_key = state.nginx_certificate_file, state.nginx_key_file
+            else:
+                certificate, certificate_key = _ask_tls_certificate_paths()
+            config_file, enabled_file = _configure_automatic_nginx_route(
+                access_mode, access_host, new_port, new_path,
+                certificate, certificate_key, previous=state.to_dict(),
+            )
+            vhost_updated = True
+            updated_state = replace(
+                updated_state, nginx_config_file=config_file, nginx_enabled_file=enabled_file,
+                nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+            )
+            save_state(STATE_FILE, updated_state)
+        elif old_route and same_nginx_target:
+            # Backward compatibility for the previous include-based manager.
             update_nginx_route(
                 state.nginx_server_file, state.nginx_include_file,
                 old_port, old_path, new_port, new_path, access_host,
@@ -947,8 +981,9 @@ def reinstall(
             )
             old_route_removed = True
             try:
+                certificate, certificate_key = _ask_tls_certificate_paths()
                 route = _configure_automatic_nginx_route(
-                    access_mode, access_host, new_port, new_path
+                    access_mode, access_host, new_port, new_path, certificate, certificate_key
                 )
                 if route is not None:
                     server_file, include_file = route
@@ -974,7 +1009,8 @@ def reinstall(
                         server_file, include_file = route
                         route_created = True
                         updated_state = replace(
-                            updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                            updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
+                            nginx_certificate_file=certificate, nginx_key_file=certificate_key,
                         )
                         save_state(STATE_FILE, updated_state)
                 except Exception as exc:
@@ -994,6 +1030,8 @@ def reinstall(
                 rollback_nginx_route(
                     updated_state.nginx_server_file, updated_state.nginx_include_file, new_port, new_path
                 )
+            if vhost_created:
+                remove_nginx_vhost(updated_state.to_dict())
             for target, saved in (
                 (INSTALL_DIR, backup_install), (STATE_DIR, backup_state), (CONFIG_DIR, backup_config)
             ):
@@ -1010,6 +1048,12 @@ def reinstall(
                     state.nginx_server_file, state.nginx_include_file,
                     new_port, new_path, old_port, old_path, state.access_host,
                     check_public_health=False,
+                )
+            if vhost_updated:
+                apply_nginx_vhost(
+                    state.access_mode, state.access_host, old_port, old_path,
+                    state.nginx_certificate_file, state.nginx_key_file,
+                    previous=updated_state.to_dict(), check_public_health=False,
                 )
             if had_unit:
                 _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
@@ -1042,9 +1086,9 @@ def reinstall(
         print("Database, generated files, local templates, credentials and application secrets were reset.")
     print(f"New internal listener: 127.0.0.1:{new_port}")
     print(f"New administrative URL path: {new_path}")
-    if route_updated or route_created:
+    if route_updated or route_created or vhost_updated or vhost_created:
         print(f"Administrative URL: https://{access_host}{new_path}")
-        print("The managed Nginx route now uses the new port and secret URL path.")
+        print("The standalone managed Nginx configuration now uses the new port and secret URL path.")
     else:
         print("No managed Nginx route is configured. The application is available on loopback only.")
         print(f"Planned URL after manual integration: https://{access_host}{new_path}")
@@ -1074,6 +1118,15 @@ def uninstall(preserve_data: bool) -> None:
     try:
         if unit_exists:
             _run([SYSTEMCTL, "stop", f"{SERVICE_NAME}.service"], timeout=60)
+        if state.nginx_config_file or state.nginx_enabled_file:
+            if not state.nginx_config_file or not state.nginx_enabled_file:
+                raise RuntimeError("Incomplete standalone Nginx integration metadata; refusing removal")
+            remove_nginx_vhost(state.to_dict())
+            nginx_removed = True
+            if preserve_data:
+                state = replace(state, nginx_config_file=None, nginx_enabled_file=None,
+                                nginx_certificate_file=None, nginx_key_file=None)
+                save_state(STATE_FILE, state)
         if state.nginx_server_file or state.nginx_include_file:
             if not state.nginx_server_file or not state.nginx_include_file:
                 raise RuntimeError("Incomplete Nginx integration metadata; refusing removal")
@@ -1111,7 +1164,12 @@ def uninstall(preserve_data: bool) -> None:
             if unit_exists and not UNIT_FILE.exists() and saved_unit.exists():
                 shutil.copy2(saved_unit, UNIT_FILE)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
-            if nginx_removed:
+            if nginx_removed and state.nginx_config_file:
+                apply_nginx_vhost(
+                    state.access_mode, state.access_host, state.internal_port, state.ui_path,
+                    state.nginx_certificate_file, state.nginx_key_file,
+                )
+            elif nginx_removed:
                 restored_server, restored_include = configure_nginx_route(
                     state.access_mode, state.access_host, state.internal_port, state.ui_path)
                 original_state = load_state(backup_root / STATE_FILE.as_posix().lstrip("/"))
