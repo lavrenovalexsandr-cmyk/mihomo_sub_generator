@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import configure_ip_tls, validate_ipv4
+from .nginx_ip import DEFAULT_LINK, configure_ip_tls, validate_ipv4
 from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
 from .remove import remove_installation
@@ -269,6 +269,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         internal_port=port,
         ui_path=ui_path,
         created_at=datetime.now(timezone.utc).isoformat(),
+        nginx_default_site_disabled=(access_mode == "ip" and DEFAULT_LINK.is_symlink()),
     )
 
     nginx_existed_before = Path("/usr/sbin/nginx").is_file()
