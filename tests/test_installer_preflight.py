@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 from scripts.installer.preflight import (
     check_target,
@@ -41,7 +42,7 @@ def test_supported_architecture_is_limited_to_amd64_and_arm64():
     assert supported_architecture("mipsel") is None
 
 
-def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path):
+def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path, monkeypatch):
     os_release = tmp_path / "os-release"
     os_release.write_text(
         'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n',
@@ -51,6 +52,13 @@ def test_collect_checks_reports_supported_ubuntu_and_valid_nginx(tmp_path):
         name: f"/usr/bin/{name}"
         for name in ("apt-get", "systemctl", "nginx", "openssl", "curl")
     }
+    # Keep this test independent of whether the developer host has Snap Certbot.
+    original_is_file = Path.is_file
+    monkeypatch.setattr(
+        Path,
+        "is_file",
+        lambda path: False if path == Path("/snap/bin/certbot") else original_is_file(path),
+    )
 
     def fake_run(command, **kwargs):
         if command == ["/usr/bin/nginx", "-t"]:
