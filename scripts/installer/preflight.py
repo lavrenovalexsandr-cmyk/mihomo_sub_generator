@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import subprocess
+import urllib.request
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,6 +67,48 @@ def listening_tcp_ports(proc_net: Path = Path("/proc/net")) -> set[int] | None:
                 except (ValueError, IndexError):
                     continue
     return ports if found else None
+
+
+def detect_public_ipv4(urlopen: Callable = urllib.request.urlopen) -> str | None:
+    """Discover the VPS public IPv4 using small plain-text IP echo endpoints."""
+    for url in ("https://api.ipify.org", "https://ipv4.icanhazip.com"):
+        try:
+            with urlopen(url, timeout=5) as response:
+                value = response.read(64).decode("ascii").strip()
+            address = ipaddress.ip_address(value)
+            if isinstance(address, ipaddress.IPv4Address) and address.is_global:
+                return str(address)
+        except (OSError, UnicodeError, ValueError, TimeoutError):
+            continue
+    return None
+
+
+def check_domain_matches_ip(
+    domain: str,
+    expected_ip: str,
+    resolver: Callable = socket.getaddrinfo,
+) -> Check:
+    """Compare public DNS answers with the VPS public IPv4."""
+    try:
+        answers = resolver(domain, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return Check("Domain-to-VPS match", False, "DNS lookup failed during address comparison")
+    addresses: set[str] = set()
+    for item in answers:
+        try:
+            address = ipaddress.ip_address(item[4][0])
+        except (ValueError, IndexError, TypeError):
+            continue
+        if address.is_global:
+            addresses.add(str(address))
+    ordered = sorted(addresses)
+    matched = expected_ip in addresses
+    detail = (
+        f"VPS IPv4 {expected_ip} is present in DNS"
+        if matched else
+        f"VPS IPv4 {expected_ip} is not present in DNS; domain resolves to: {', '.join(ordered) or 'no public addresses'}"
+    )
+    return Check("Domain-to-VPS match", matched, detail, required=False)
 
 
 def check_target(domain: str | None, ip: str | None, resolver: Callable = socket.getaddrinfo) -> Check | None:
