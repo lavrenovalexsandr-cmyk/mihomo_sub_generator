@@ -2,30 +2,20 @@
 """Domain-based HTTPS setup using an isolated Nginx vhost and Let's Encrypt."""
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import socket
 import subprocess
-import tempfile
-import venv
 from pathlib import Path
 
-from .commands import run_command
+from . import nginx_common
+from .nginx_common import (
+    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+)
 
-NGINX = "/usr/sbin/nginx"
-SYSTEMCTL = "/usr/bin/systemctl"
-APT_GET = "/usr/bin/apt-get"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
-LE_ARGS = ["--config-dir", str(LE_CONFIG_DIR), "--work-dir", str(LE_WORK_DIR), "--logs-dir", str(LE_LOGS_DIR)]
+LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
-RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
-RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
-DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
 
 
 def validate_domain(value: str) -> str:
@@ -44,12 +34,7 @@ def validate_domain(value: str) -> str:
 
 
 def _validate_app(port: int, ui_path: str) -> None:
-    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
-        raise ValueError("Invalid loopback application port")
-    if not isinstance(ui_path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
-        raise ValueError("Invalid administrative UI path")
-
-
+    nginx_common.validate_app_settings(port, ui_path)
 def ipv6_available() -> bool:
     try:
         with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as listener:
@@ -141,23 +126,13 @@ server {{
 
 
 def render_deploy_hook() -> str:
-    return "#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/usr/bin/systemctl reload nginx\n"
-
-
+    return nginx_common.render_deploy_hook()
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
-    try:
-        return run_command(command, timeout=timeout, capture_output=True)
-    except subprocess.CalledProcessError as exc:
-        detail = (exc.stderr or exc.stdout or "").strip()
-        detail = "; ".join(detail.splitlines()[-3:]) if detail else f"exit status {exc.returncode}"
-        raise RuntimeError(f"{Path(command[0]).name} failed: {detail}") from exc
+    return nginx_common.run_checked(command, timeout=timeout)
 
 
 def _nginx_dump() -> str:
-    result = _run([NGINX, "-T"])
-    return result.stdout + "\n" + result.stderr
-
-
+    return nginx_common.nginx_dump(NGINX, _run)
 def _check_domain_available(dump: str, domain: str) -> None:
     """Refuse to shadow an existing vhost for this exact hostname."""
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
@@ -187,84 +162,47 @@ def _check_domain_available(dump: str, domain: str) -> None:
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
+    nginx_common.write_atomic(path, content, mode)
 
 
 def _install_certbot() -> Path:
-    if not CERTBOT_VENV.exists():
-        venv.EnvBuilder(with_pip=True).create(CERTBOT_VENV)
-    certbot = CERTBOT_VENV / "bin" / "certbot"
-    pip = CERTBOT_VENV / "bin" / "pip"
-    _run([str(pip), "install", "--disable-pip-version-check", "--upgrade", "certbot>=2.0,<6"], timeout=900)
-    _run([str(certbot), "--version"])
-    return certbot
+    return nginx_common.install_certbot(
+        CERTBOT_VENV,
+        runner=_run,
+        package_spec="certbot>=2.0,<6",
+    )
 
 
 def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
-    service = f"""[Unit]
-Description=Renew Mihomo Subscription Generator TLS certificate
-
-[Service]
-Type=oneshot
-ExecStart={certbot} {" ".join(LE_ARGS)} renew --quiet
-"""
-    timer = """[Unit]
-Description=Daily renewal check for Mihomo Subscription Generator TLS certificate
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=1h
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-"""
-    _write_atomic(RENEW_SERVICE, service)
-    created_files.append(RENEW_SERVICE)
-    _write_atomic(RENEW_TIMER, timer)
-    created_files.append(RENEW_TIMER)
-    _run([SYSTEMCTL, "daemon-reload"])
-    _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
-
-
+    nginx_common.install_renewal_units(
+        certbot,
+        created_files,
+        le_args=LE_ARGS,
+        service_path=RENEW_SERVICE,
+        timer_path=RENEW_TIMER,
+        systemctl=SYSTEMCTL,
+        service_description="Renew Mihomo Subscription Generator TLS certificate",
+        timer_description="Daily renewal check for Mihomo Subscription Generator TLS certificate",
+        write_file=_write_atomic,
+        runner=_run,
+    )
 def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
     """Issue a domain certificate and add only this domain's Nginx vhost."""
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
-    if not Path(NGINX).is_file():
-        answer = input(
-            "Nginx is not installed. Install the Ubuntu/Debian nginx package? "
-            "[y/N] (enter y or n; Enter = n): "
-        ).strip().lower()
-        if answer not in {"y", "yes"}:
-            raise RuntimeError("Nginx installation was declined; aborting the initial installation")
-        _run([APT_GET, "update"], timeout=900)
-        _run([APT_GET, "install", "-y", "nginx"], timeout=900)
+    nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
     if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
         raise RuntimeError("Nginx or systemd is unavailable")
 
     _check_domain_available(_nginx_dump(), domain)
-    for path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
-        if path.exists() or path.is_symlink():
-            raise RuntimeError(f"An existing Certbot path would conflict: {path}")
-    for path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
-        if path.exists() or path.is_symlink():
-            raise RuntimeError(f"Refusing to overwrite existing renewal path: {path}")
+    nginx_common.ensure_paths_absent(
+        (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
+        "An existing Certbot path would conflict",
+    )
+    nginx_common.ensure_paths_absent(
+        (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
+        "Refusing to overwrite existing renewal path",
+    )
 
     nginx_was_active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
     nginx_was_enabled = subprocess.run([SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False).returncode == 0
@@ -273,15 +211,9 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
     certbot: Path | None = None
     timer_attempted = False
     try:
-        for directory, mode in (
-            (LE_CONFIG_DIR, 0o700), (LE_WORK_DIR, 0o700),
-            (LE_LOGS_DIR, 0o700), (WEBROOT, 0o755),
-        ):
-            directory.mkdir(mode=mode, parents=False, exist_ok=False)
-            created_dirs.append(directory)
-        challenge = WEBROOT / ".well-known" / "acme-challenge"
-        challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
-        created_dirs.append(challenge.parent)
+        nginx_common.create_acme_directories(
+            LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_dirs
+        )
 
         ipv6 = ipv6_available()
         _write_atomic(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))

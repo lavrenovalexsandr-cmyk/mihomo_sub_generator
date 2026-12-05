@@ -8,29 +8,20 @@ served by the IPv4 default TLS server.
 from __future__ import annotations
 
 import ipaddress
-import os
 import re
 import shutil
 import subprocess
-import tempfile
-import venv
 from pathlib import Path
 
-from .commands import run_command
+from . import nginx_common
+from .nginx_common import (
+    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+)
 
-NGINX = "/usr/sbin/nginx"
-SYSTEMCTL = "/usr/bin/systemctl"
-APT_GET = "/usr/bin/apt-get"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
-LE_ARGS = ["--config-dir", str(LE_CONFIG_DIR), "--work-dir", str(LE_WORK_DIR), "--logs-dir", str(LE_LOGS_DIR)]
-MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
-RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
-RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
-DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
+LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
+DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
+DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
 DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
@@ -43,13 +34,7 @@ def validate_ipv4(value: str) -> str:
 
 
 def render_deploy_hook() -> str:
-    return """#!/bin/sh
-set -eu
-/usr/sbin/nginx -t
-/usr/bin/systemctl reload nginx
-"""
-
-
+    return nginx_common.render_deploy_hook()
 def render_http_config() -> str:
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
@@ -72,10 +57,7 @@ server {{
 
 def render_https_config(ip: str, port: int, ui_path: str) -> str:
     ip = validate_ipv4(ip)
-    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
-        raise ValueError("Invalid loopback application port")
-    if not isinstance(ui_path, str) or not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
-        raise ValueError("Invalid administrative UI path")
+    nginx_common.validate_app_settings(port, ui_path)
     cert_dir = str(LE_CONFIG_DIR / "live" / ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
@@ -127,22 +109,11 @@ server {{
 
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
-    try:
-        return run_command(command, timeout=timeout, capture_output=True)
-    except subprocess.CalledProcessError as exc:
-        detail = (exc.stderr or exc.stdout or "").strip()
-        if detail:
-            detail = "; ".join(detail.splitlines()[-3:])
-        else:
-            detail = f"exit status {exc.returncode}"
-        raise RuntimeError(f"{Path(command[0]).name} failed: {detail}") from exc
+    return nginx_common.run_checked(command, timeout=timeout)
 
 
 def _nginx_dump() -> str:
-    result = _run([NGINX, "-T"])
-    return result.stdout + "\n" + result.stderr
-
-
+    return nginx_common.nginx_dump(NGINX, _run)
 def _check_fresh_nginx_topology(
     dump: str,
     *,
@@ -198,67 +169,32 @@ def _check_fresh_nginx_topology(
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
+    nginx_common.write_atomic(path, content, mode)
 
 
 def _install_certbot() -> Path:
-    if not CERTBOT_VENV.exists():
-        venv.EnvBuilder(with_pip=True).create(CERTBOT_VENV)
-    certbot = CERTBOT_VENV / "bin" / "certbot"
-    pip = CERTBOT_VENV / "bin" / "pip"
-    _run([str(pip), "install", "--disable-pip-version-check", "--upgrade", "certbot>=5.4,<6"], timeout=900)
-    version = _run([str(certbot), "--version"]).stdout.strip()
-    try:
-        major, minor = (int(part) for part in version.split()[-1].split(".")[:2])
-    except (ValueError, IndexError) as exc:
-        raise RuntimeError("Unable to verify Certbot version") from exc
-    if (major, minor) < (5, 4):
-        raise RuntimeError(f"Certbot {version} lacks IP webroot support; version 5.4 or newer is required")
-    return certbot
+    return nginx_common.install_certbot(
+        CERTBOT_VENV,
+        runner=_run,
+        package_spec="certbot>=5.4,<6",
+        minimum_version=(5, 4),
+        minimum_version_error="lacks IP webroot support; version 5.4 or newer is required",
+    )
 
 
 def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
-    service = f"""[Unit]
-Description=Renew Mihomo Subscription Generator IP TLS certificate
-
-[Service]
-Type=oneshot
-ExecStart={certbot} {" ".join(LE_ARGS)} renew --quiet
-"""
-    timer = """[Unit]
-Description=Daily renewal check for Mihomo Subscription Generator IP TLS certificate
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=1h
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-"""
-    _write_atomic(RENEW_SERVICE, service)
-    created_files.append(RENEW_SERVICE)
-    _write_atomic(RENEW_TIMER, timer)
-    created_files.append(RENEW_TIMER)
-    _run([SYSTEMCTL, "daemon-reload"])
-    _run([SYSTEMCTL, "enable", "--now", RENEW_TIMER.name])
-
-
+    nginx_common.install_renewal_units(
+        certbot,
+        created_files,
+        le_args=LE_ARGS,
+        service_path=RENEW_SERVICE,
+        timer_path=RENEW_TIMER,
+        systemctl=SYSTEMCTL,
+        service_description="Renew Mihomo Subscription Generator IP TLS certificate",
+        timer_description="Daily renewal check for Mihomo Subscription Generator IP TLS certificate",
+        write_file=_write_atomic,
+        runner=_run,
+    )
 def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     """Configure HTTPS only when the Nginx host is demonstrably fresh.
 
@@ -266,16 +202,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     Existing custom Nginx sites or TLS listeners cause a safe refusal.
     """
     ip = validate_ipv4(ip)
-    nginx_was_installed = Path(NGINX).is_file()
-    if not nginx_was_installed:
-        answer = input(
-            "Nginx is not installed. Install the Ubuntu/Debian nginx package? "
-            "[y/N] (enter y or n; Enter = n): "
-        ).strip().lower()
-        if answer not in {"y", "yes"}:
-            raise RuntimeError("Nginx installation was declined; aborting the initial installation")
-        _run([APT_GET, "update"], timeout=900)
-        _run([APT_GET, "install", "-y", "nginx"], timeout=900)
+    nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
 
     if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
         raise RuntimeError("Nginx or systemd is unavailable")
@@ -301,9 +228,10 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     renewal_timer_enable_attempted = False
     certbot: Path | None = None
     try:
-        for cert_path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
-            if cert_path.exists() or cert_path.is_symlink():
-                raise RuntimeError(f"An existing Certbot certificate path would conflict: {cert_path}")
+        nginx_common.ensure_paths_absent(
+            (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
+            "An existing Certbot certificate path would conflict",
+        )
         if DEFAULT_LINK.is_symlink():
             answer = input(
                 "The enabled Nginx default-site file will be disabled so the IP certificate "
@@ -318,20 +246,13 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
 
         if WEBROOT.exists() or WEBROOT.is_symlink():
             raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
-        for directory, mode in (
-            (LE_CONFIG_DIR, 0o700),
-            (LE_WORK_DIR, 0o700),
-            (LE_LOGS_DIR, 0o700),
-            (WEBROOT, 0o755),
-        ):
-            directory.mkdir(mode=mode, parents=False, exist_ok=False)
-            created_directories.append(directory)
-        challenge = WEBROOT / ".well-known" / "acme-challenge"
-        challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
-        created_directories.append(challenge.parent)
-        for managed_path in (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER):
-            if managed_path.exists() or managed_path.is_symlink():
-                raise RuntimeError(f"Refusing to overwrite existing renewal path: {managed_path}")
+        nginx_common.create_acme_directories(
+            LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_directories
+        )
+        nginx_common.ensure_paths_absent(
+            (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
+            "Refusing to overwrite existing renewal path",
+        )
         _write_atomic(MANAGED_CONF, render_http_config())
         created_files.append(MANAGED_CONF)
         nginx_config_touched = True
