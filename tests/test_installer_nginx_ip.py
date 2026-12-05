@@ -62,9 +62,9 @@ def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_pa
     link.symlink_to(target)
     managed = conf_dir / "mihomo-sub-generator-ip.conf"
     dump = (
-        f"include {conf_dir}/*.conf;\\n"
-        "server { listen 80 default_server; server_name _; }\\n"
-        "server { listen 8080; server_name internal.example; }\\n"
+        f"include {conf_dir}/*.conf;\n"
+        "server { listen 80 default_server; server_name _; }\n"
+        "server { listen 8080; server_name internal.example; }\n"
     )
     _check_fresh_nginx_topology(
         dump,
@@ -92,13 +92,13 @@ def test_topology_check_refuses_existing_tls_or_duplicate_ip_vhost(tmp_path):
     }
     with pytest.raises(RuntimeError, match="HTTPS listener"):
         _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;\\nserver {{ listen 443 ssl; }}",
+            f"include {conf_dir}/*.conf;\nserver {{ listen 443 ssl; }}",
             **common,
         )
 
     with pytest.raises(RuntimeError, match="already has a virtual host"):
         _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;\\nserver {{ listen 80; server_name 89.125.129.24; }}",
+            f"include {conf_dir}/*.conf;\nserver {{ listen 80; server_name 89.125.129.24; }}",
             **common,
         )
 
@@ -170,8 +170,8 @@ def test_topology_check_allows_additional_http_only_server_blocks(tmp_path):
     conf_dir = tmp_path / "conf.d"
     conf_dir.mkdir()
     dump = (
-        f"include {conf_dir}/*.conf;\\n"
-        "server { listen 8080; server_name internal.example; }\\n"
+        f"include {conf_dir}/*.conf;\n"
+        "server { listen 8080; server_name internal.example; }\n"
     )
     _check_fresh_nginx_topology(
         dump,
@@ -242,9 +242,9 @@ def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_pa
     link.symlink_to(target)
     managed = conf_dir / "mihomo-sub-generator-ip.conf"
     dump = (
-        f"include {conf_dir}/*.conf;\\n"
-        "server { listen 80 default_server; server_name _; }\\n"
-        "server { listen 8080; server_name internal.example; }\\n"
+        f"include {conf_dir}/*.conf;\n"
+        "server { listen 80 default_server; server_name _; }\n"
+        "server { listen 8080; server_name internal.example; }\n"
     )
     _check_fresh_nginx_topology(
         dump,
@@ -272,13 +272,13 @@ def test_topology_check_refuses_existing_tls_or_duplicate_ip_vhost(tmp_path):
     }
     with pytest.raises(RuntimeError, match="HTTPS listener"):
         _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;\\nserver {{ listen 443 ssl; }}",
+            f"include {conf_dir}/*.conf;\nserver {{ listen 443 ssl; }}",
             **common,
         )
 
     with pytest.raises(RuntimeError, match="already has a virtual host"):
         _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;\\nserver {{ listen 80; server_name 89.125.129.24; }}",
+            f"include {conf_dir}/*.conf;\nserver {{ listen 80; server_name 89.125.129.24; }}",
             **common,
         )
 
