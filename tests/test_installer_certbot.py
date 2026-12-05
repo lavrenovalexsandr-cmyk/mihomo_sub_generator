@@ -40,3 +40,40 @@ def test_ip_certbot_version_requirement_is_explicit(monkeypatch):
     import pytest
     with pytest.raises(RuntimeError, match="5.4.0 or newer"):
         certbot.ensure_certbot("ip")
+
+
+
+def test_ensure_renewal_timer_accepts_active_snap_timer(monkeypatch):
+    import subprocess
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command == [certbot.SYSTEMCTL, "is-active", "--quiet", "snap.certbot.renew.timer"]:
+            return subprocess.CompletedProcess(command, 0)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(certbot.subprocess, "run", fake_run)
+    assert certbot.ensure_renewal_timer() == "snap.certbot.renew.timer"
+    assert len(calls) == 1
+
+
+def test_ensure_renewal_timer_enables_existing_timer_after_consent(monkeypatch):
+    import subprocess
+    active_checks = 0
+    commands = []
+
+    def fake_run(command, **kwargs):
+        nonlocal active_checks
+        if command[:3] == [certbot.SYSTEMCTL, "is-active", "--quiet"]:
+            active_checks += 1
+            return subprocess.CompletedProcess(command, 0 if active_checks == 3 else 1)
+        if command[:2] == [certbot.SYSTEMCTL, "cat"]:
+            return subprocess.CompletedProcess(command, 0 if command[-1] == "snap.certbot.renew.timer" else 1, stdout="unit")
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(certbot.subprocess, "run", fake_run)
+    monkeypatch.setattr(certbot, "_run", lambda command, **kwargs: commands.append(command))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    assert certbot.ensure_renewal_timer() == "snap.certbot.renew.timer"
+    assert commands == [[certbot.SYSTEMCTL, "enable", "--now", "snap.certbot.renew.timer"]]
