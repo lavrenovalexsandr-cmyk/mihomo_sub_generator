@@ -7,7 +7,6 @@ served by the IPv4 default TLS server.
 """
 from __future__ import annotations
 
-import ipaddress
 import re
 import shutil
 import subprocess
@@ -15,6 +14,7 @@ from pathlib import Path
 
 from .commands import run_command
 from . import nginx_common
+from .validation import validate_public_ipv4
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -27,10 +27,7 @@ DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
 
 def validate_ipv4(value: str) -> str:
-    parsed = ipaddress.ip_address(value)
-    if not isinstance(parsed, ipaddress.IPv4Address) or not parsed.is_global:
-        raise ValueError("IP TLS mode currently requires a public global IPv4 address")
-    return str(parsed)
+    return validate_public_ipv4(value)
 
 
 def render_deploy_hook() -> str:
