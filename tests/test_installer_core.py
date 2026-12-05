@@ -227,7 +227,7 @@ def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, c
     ]
     output = capsys.readouterr().out
     assert "Nginx was installed, enabled, and started." in output
-    assert "will not issue or renew a TLS certificate" in output
+    assert "obtain a Let's Encrypt certificate" in output
 
 
 def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
@@ -252,7 +252,7 @@ def test_tls_certificate_choice_uses_existing_paths(monkeypatch):
         "/etc/letsencrypt/live/panel.example.com/privkey.pem",
     )
     assert prompts == [
-        "Choose [1/2/3] (Enter = 2): ",
+        "Choose [1/2/3] (Enter = 1): ",
         "Full-chain certificate path: ",
         "Private key path: ",
     ]
