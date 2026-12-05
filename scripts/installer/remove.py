@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .state import load_state
+from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
 
 APP_NAME = "mihomo-sub-generator"
 INSTALL_DIR = Path("/opt") / APP_NAME
@@ -74,8 +75,8 @@ def _validate_managed_files() -> None:
         if directory.exists() and not directory.is_symlink() and os.path.ismount(directory):
             raise RuntimeError(f"Refusing to recursively remove a mount point: {directory}")
 
-    # A valid state file identifies this product installation and its TLS mode.
-    load_state(STATE_FILE)
+    # A valid state file identifies this product installation and its owned resources.
+    state = load_state(STATE_FILE)
 
     if UNIT_FILE.exists():
         unit = UNIT_FILE.read_text(encoding="utf-8")
@@ -87,10 +88,18 @@ def _validate_managed_files() -> None:
                 f"Existing systemd unit does not match this application: {UNIT_FILE}"
             )
 
-    for path in NGINX_CONFIGS:
-        if path.exists():
+    managed_paths = (
+        (Path(state.nginx_config_file),)
+        if state.nginx_config_file
+        else NGINX_CONFIGS
+    )
+    for path in managed_paths:
+        if path.exists() or path.is_symlink():
+            validate_managed_path(path)
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError(f"Refusing to remove a non-regular Nginx path: {path}")
             content = path.read_text(encoding="utf-8")
-            if "Managed by mihomo-sub-generator. Do not edit." not in content:
+            if MANAGED_MARKER not in content:
                 raise RuntimeError(
                     f"Refusing to remove an Nginx file without the application marker: {path}"
                 )
@@ -147,9 +156,16 @@ def remove_installation(
                     f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
                 )
 
-    # Remove only the two Nginx vhosts owned by this installer.
-    for path in NGINX_CONFIGS:
-        _remove_path(path)
+    # Remove only the exact Nginx config recorded by this installation.
+    # Older state files did not record the path; retain a bounded legacy fallback.
+    managed_paths = (
+        (Path(state.nginx_config_file),)
+        if state.nginx_config_file
+        else NGINX_CONFIGS
+    )
+    manager = NginxConfigManager(runner=runner)
+    for path in managed_paths:
+        manager.remove(path)
 
     restored_default = _restore_default_site(state.access_mode, state.nginx_default_site_disabled)
     if (state.access_mode == "ip" and state.nginx_default_site_disabled is None
@@ -167,26 +183,6 @@ def remove_installation(
     if daemon_reload.returncode != 0:
         detail = (daemon_reload.stderr or daemon_reload.stdout or "systemctl daemon-reload failed").strip()
         warnings.append("Could not reload systemd unit definitions: " + detail.splitlines()[-1])
-
-    # Test the remaining Nginx configuration before asking a running server to reload.
-    if Path(NGINX).is_file():
-        test = _run([NGINX, "-t"], timeout=30, runner=runner)
-        if test.returncode != 0:
-            detail = (test.stderr or test.stdout or "nginx -t failed").strip()
-            warnings.append(
-                "Nginx configuration test failed after removing the managed vhost; "
-                "Nginx was not reloaded: " + detail.splitlines()[-1]
-            )
-        else:
-            active = _run([SYSTEMCTL, "is-active", "--quiet", "nginx"], runner=runner)
-            if active.returncode == 0:
-                reload_result = _run([SYSTEMCTL, "reload", "nginx"], runner=runner)
-                if reload_result.returncode != 0:
-                    detail = (reload_result.stderr or reload_result.stdout or "").strip()
-                    warnings.append(
-                        "Could not reload Nginx: "
-                        + (detail.splitlines()[-1] if detail else "systemctl reload failed")
-                    )
 
     # These directories are exclusively allocated to this application's Certbot
     # installation; certificates are removed locally, not revoked at Let's Encrypt.
