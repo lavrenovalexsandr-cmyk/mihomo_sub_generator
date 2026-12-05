@@ -9,6 +9,7 @@ from scripts.installer.preflight import (
     parse_os_release,
     supported_architecture,
     supported_distribution,
+    collect_platform_checks,
 )
 
 
@@ -208,3 +209,37 @@ def test_detect_firewall_recognizes_restrictive_iptables_policy():
     check = detect_firewall(command_exists=lambda name: commands.get(name), run=fake_run)
     assert check.ok
     assert "iptables/ip6tables" in check.detail
+
+
+
+def test_collect_platform_checks_is_shared_and_injectable(tmp_path):
+    os_release = tmp_path / "os-release"
+    os_release.write_text(
+        'ID=ubuntu\\nVERSION_ID="24.04"\\nPRETTY_NAME="Ubuntu 24.04 LTS"\\n',
+        encoding="utf-8",
+    )
+
+    checks = collect_platform_checks(
+        os_release_path=os_release,
+        machine="x86_64",
+        python_version=(3, 11),
+    )
+
+    assert [check.name for check in checks] == [
+        "Operating system", "Architecture", "Python"
+    ]
+    assert all(check.ok for check in checks)
+
+
+def test_collect_platform_checks_can_be_strict_about_missing_os_release(tmp_path):
+    missing = tmp_path / "missing-os-release"
+
+    checks = collect_platform_checks(os_release_path=missing)
+    assert not checks[0].ok
+
+    try:
+        collect_platform_checks(os_release_path=missing, strict_os_release=True)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("strict platform checks must propagate unreadable os-release")
