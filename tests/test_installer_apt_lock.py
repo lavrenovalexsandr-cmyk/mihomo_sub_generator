@@ -37,7 +37,7 @@ def test_every_apt_operation_waits_for_dpkg_lock(monkeypatch, operation):
     assert kwargs == {
         "check": True,
         "text": True,
-        "capture_output": True,
+        "capture_output": False,
         "timeout": 900,
     }
     assert result.returncode == 0
