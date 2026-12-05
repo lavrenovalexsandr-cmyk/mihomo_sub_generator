@@ -30,6 +30,16 @@ def test_state_round_trips_atomically_with_restrictive_permissions(tmp_path):
     assert not list(path.parent.glob(f".{path.name}.*"))
 
 
+def test_state_records_installer_managed_nginx_files():
+    state = sample_state(
+        nginx_server_file="/etc/nginx/sites-enabled/panel.conf",
+        nginx_include_file="/etc/nginx/mihomo-sub-generator/route.conf",
+    )
+    state.validate()
+    assert state.to_dict()["nginx_server_file"] == "/etc/nginx/sites-enabled/panel.conf"
+    assert state.to_dict()["nginx_include_file"] == "/etc/nginx/mihomo-sub-generator/route.conf"
+
+
 def test_ip_mode_accepts_ipv4_and_ipv6():
     sample_state(access_mode="ip", access_host="203.0.113.10").validate()
     sample_state(access_mode="ip", access_host="2001:db8::10").validate()
