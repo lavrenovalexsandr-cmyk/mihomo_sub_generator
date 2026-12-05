@@ -34,6 +34,7 @@ def render_vhost(mode: str, host: str, port: int, ui_path: str,
         raise ValueError("Invalid administrative UI path")
     for value in (certificate, certificate_key):
         if (not isinstance(value, str) or not value.startswith("/")
+                or "\\" in value
                 or any(char.isspace() or char in "'\";{}#$" for char in value)):
             raise ValueError("TLS certificate paths must be absolute safe paths without whitespace or Nginx metacharacters")
     base = ui_path.rstrip("/")
