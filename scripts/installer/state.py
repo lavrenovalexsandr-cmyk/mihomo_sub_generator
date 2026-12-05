@@ -94,8 +94,12 @@ class InstallState:
             if value is not None and (not isinstance(value, str) or not Path(value).is_absolute()):
                 raise ValueError(f"{field_name} must be an absolute path")
 
+        if bool(self.nginx_server_file) != bool(self.nginx_include_file):
+            raise ValueError("Incomplete legacy Nginx route ownership metadata")
         if bool(self.nginx_config_file) != bool(self.nginx_enabled_file):
             raise ValueError("Incomplete standalone Nginx ownership metadata")
+        if self.nginx_config_file and self.nginx_server_file:
+            raise ValueError("Legacy Nginx route and standalone vhost metadata cannot coexist")
         if bool(self.nginx_certificate_file) != bool(self.nginx_key_file):
             raise ValueError("Incomplete Nginx TLS certificate metadata")
         if self.nginx_config_file and not (self.nginx_certificate_file and self.nginx_key_file):
