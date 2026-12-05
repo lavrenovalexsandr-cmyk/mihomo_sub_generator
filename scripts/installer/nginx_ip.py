@@ -23,8 +23,6 @@ from .nginx_common import (
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
-DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
-DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
 
 def validate_ipv4(value: str) -> str:
@@ -121,9 +119,6 @@ def _check_fresh_nginx_topology(
     dump: str,
     *,
     conf_dir: Path = Path("/etc/nginx/conf.d"),
-    sites_enabled: Path = Path("/etc/nginx/sites-enabled"),
-    default_link: Path = DEFAULT_LINK,
-    default_target: Path = DEFAULT_TARGET,
     managed_conf: Path = MANAGED_CONF,
     ip: str | None = None,
 ) -> None:
