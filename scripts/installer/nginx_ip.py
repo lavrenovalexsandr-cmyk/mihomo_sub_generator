@@ -218,7 +218,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
     config_manager = NginxConfigManager()
     created_directories: list[Path] = []
     created_files: list[Path] = []
-    nginx_config_touched = False
     nginx_started_by_installer = False
     nginx_enabled_by_installer = False
     renewal_timer_enable_attempted = False
@@ -239,11 +238,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         )
         config_manager.install(MANAGED_CONF, render_http_config(ip))
         created_files.append(MANAGED_CONF)
-        nginx_config_touched = True
-        _run([NGINX, "-t"])
-        if nginx_was_active:
-            _run([SYSTEMCTL, "reload", "nginx"])
-        else:
+        if not nginx_was_active:
             nginx_started_by_installer = True
             nginx_enabled_by_installer = not nginx_was_enabled
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
@@ -278,8 +273,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         if f"IP Address:{ip}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
         config_manager.update(MANAGED_CONF, render_https_config(ip, port, ui_path))
-        _run([NGINX, "-t"])
-        _run([SYSTEMCTL, "reload", "nginx"])
         # Verify the no-SNI IP certificate and the reverse-proxied login page
         # locally, without depending on external NAT loopback support.
         _run([
@@ -308,22 +301,14 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         for directory in reversed(created_directories):
             shutil.rmtree(directory, ignore_errors=True)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        if nginx_config_touched:
-            restored_test = subprocess.run(
-                [NGINX, "-t"], check=False, capture_output=True, text=True
+        if nginx_started_by_installer:
+            subprocess.run(
+                [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
             )
-            if nginx_was_active and restored_test.returncode == 0:
-                subprocess.run(
-                    [SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True
-                )
-            elif nginx_started_by_installer:
-                subprocess.run(
-                    [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
-                )
-            if nginx_enabled_by_installer:
-                subprocess.run(
-                    [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
-                )
+        if nginx_enabled_by_installer:
+            subprocess.run(
+                [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
+            )
         raise
 
     return MANAGED_CONF
