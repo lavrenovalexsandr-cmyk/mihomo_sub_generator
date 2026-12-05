@@ -31,7 +31,8 @@ def test_acme_vhost_serves_only_challenge_path():
 
 
 def test_ip_certbot_version_requirement_is_explicit(monkeypatch):
-    monkeypatch.setattr(certbot, "_install_certbot", lambda: "/snap/bin/certbot")
+    monkeypatch.setattr(certbot, "_install_certbot", lambda: "/usr/bin/certbot")
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
     monkeypatch.setattr(
         certbot, "_run",
         lambda *args, **kwargs: type("Result", (), {"stdout": "certbot 5.3.0", "stderr": ""})(),
