@@ -128,7 +128,7 @@ def _check_server_name_conflict(host: str, *, listen_port: int = 443) -> None:
                 claimed_listener = any(_listen_is_https(d, False) for d in listens)
             else:
                 claimed_listener = any(
-                    any(re.fullmatch(r"(?:80|[*]:80|(?:[0-9.]+|\[[^]]+\]):80)", token) for token in d[1:])
+                    any((token == "80" or token == "*:80" or (token.endswith(":80") and (token[0].isdigit() or token.startswith("[")))) for token in d[1:])
                     for d in listens
                 )
             if not claimed_listener:
