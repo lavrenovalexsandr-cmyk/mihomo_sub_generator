@@ -440,11 +440,12 @@ def update_nginx_route(
                 "--connect-to", f"{host}:443:127.0.0.1:443",
                 f"https://{host}{new_ui_path}login",
             ], timeout=20, capture_output=True)
-    
-    except Exception as exc:
+\n    except Exception as exc:
         try:
-            atomic_write_text(include, old_config, stat_mode(include),
-                          uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True)
+            atomic_write_text(
+                include, old_config, stat_mode(include),
+                uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True,
+            )
             run_command([NGINX, "-t"], timeout=30, capture_output=True)
             run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
         except Exception as rollback_exc:
