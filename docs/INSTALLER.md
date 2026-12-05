@@ -94,7 +94,7 @@ Automatic mode creates an isolated Nginx virtual host for the generator. Nginx m
 - The installer writes only `/etc/nginx/sites-available/mihomo-sub-generator.conf` and creates `/etc/nginx/sites-enabled/mihomo-sub-generator.conf` as a symlink to it.
 - The file contains a dedicated `server` block listening on HTTPS port 443 and proxies only the random administrative path to the application's loopback port.
 - The administrator supplies absolute paths to an existing full-chain certificate and matching private key. The installer checks that the certificate is currently valid and its SAN contains the exact selected domain or IP. Nginx configuration testing verifies that the private key matches the certificate.
-- Before creating or updating the file, the installer checks active HTTPS server blocks for an exact or wildcard name conflict. An ambiguous/conflicting target is rejected; existing vhosts are never edited.
+- Before creating or updating the file, the installer checks active HTTPS server blocks for exact, wildcard, and regex name conflicts. An ambiguous/conflicting target is rejected; existing vhosts are never edited.
 - The installer writes atomically, runs `nginx -t`, reloads Nginx, and checks the local HTTPS route. If any step fails, the previous dedicated config and symlink are restored.
 - If the dedicated file is missing during Reinstall, it is recreated. If it exists but is not recorded as installer-owned, or has been manually changed, the installer refuses to overwrite or delete it.
 - Skip mode does not configure Nginx or Certbot; the application remains available only on loopback.
@@ -142,7 +142,7 @@ Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host
 1. If Nginx is missing, offer to install and start it only after explicit user consent. Never install Certbot or issue, replace, or renew certificates.
 2. Ask for existing certificate and private-key paths. Validate certificate expiry and exact SAN match for the selected DNS name or IPv4 address.
 3. Create only the dedicated file `/etc/nginx/sites-available/mihomo-sub-generator.conf` and the symlink `/etc/nginx/sites-enabled/mihomo-sub-generator.conf`.
-4. Reject exact/wildcard HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
+4. Reject exact, wildcard, and regex HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
 5. Validate with `nginx -t`, reload Nginx, and check the HTTPS route. Restore the previous dedicated file/symlink on failure.
 6. During Reinstall, always synchronize the managed vhost with the newly generated port and UI path, even when the public target is unchanged.
 7. If the dedicated config is missing, recreate it. If it is unowned or manually modified, refuse to overwrite or delete it.
