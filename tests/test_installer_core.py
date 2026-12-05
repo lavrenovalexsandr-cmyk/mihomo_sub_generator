@@ -202,6 +202,24 @@ def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
         core._ensure_nginx_for_automatic_setup()
 
 
+def test_automatic_nginx_route_skips_route_after_installing_nginx(monkeypatch):
+    monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: True)
+    monkeypatch.setattr(
+        core, "configure_nginx_route",
+        lambda *args, **kwargs: pytest.fail("must not configure a route without an HTTPS site"),
+    )
+
+    assert core._configure_automatic_nginx_route("ip", "192.0.2.10", 12345, "/secret/") is None
+
+
+def test_automatic_nginx_route_configures_existing_nginx(monkeypatch):
+    expected = ("/etc/nginx/sites-enabled/example", "/etc/nginx/mihomo-sub-generator/example.conf")
+    monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: False)
+    monkeypatch.setattr(core, "configure_nginx_route", lambda *args: expected)
+
+    assert core._configure_automatic_nginx_route("domain", "example.com", 12345, "/secret/") == expected
+
+
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core, "_preflight_for_apply",
