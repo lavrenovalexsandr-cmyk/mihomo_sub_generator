@@ -27,6 +27,8 @@ _ALLOWED_FIELDS = {
     "nginx_enabled_file",
     "nginx_certificate_file",
     "nginx_key_file",
+    "nginx_certificate_source",
+    "certbot_certificate_name",
     "standard_subscription_path",
 }
 
@@ -104,6 +106,15 @@ class InstallState:
             raise ValueError("Incomplete Nginx TLS certificate metadata")
         if self.nginx_config_file and not (self.nginx_certificate_file and self.nginx_key_file):
             raise ValueError("Managed Nginx vhost requires saved TLS certificate paths")
+        if self.nginx_certificate_source not in {None, "existing", "letsencrypt"}:
+            raise ValueError("nginx_certificate_source must be existing or letsencrypt")
+        if self.nginx_certificate_source == "letsencrypt":
+            if not isinstance(self.certbot_certificate_name, str) or not re.fullmatch(
+                r"mihomo-sub-generator-[a-f0-9]{12}", self.certbot_certificate_name
+            ):
+                raise ValueError("Let's Encrypt state requires a valid Certbot certificate name")
+        elif self.certbot_certificate_name is not None:
+            raise ValueError("Certbot certificate name is valid only for Let's Encrypt certificates")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path
