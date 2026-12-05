@@ -90,7 +90,7 @@ The generator UI path, public Mihomo subscription handling, 3x-ui standard `subP
 
 Automatic mode creates an isolated Nginx virtual host for the generator. Nginx must be installed and active. TLS setup then offers to obtain a new certificate or use an existing certificate and matching private key for the selected IP or domain.
 
-- If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. It does not currently install Certbot or issue, replace, or renew certificates; issuance and renewal are planned.
+- If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. Certbot is installed only after explicit consent; the installer does not install Certbot in skip mode.
 - The installer writes only `/etc/nginx/sites-available/mihomo-sub-generator.conf` and creates `/etc/nginx/sites-enabled/mihomo-sub-generator.conf` as a symlink to it.
 - The file contains a dedicated `server` block listening on HTTPS port 443 and proxies only the random administrative path to the application's loopback port.
 - TLS setup offers a Let's Encrypt certificate or an existing certificate. The Let's Encrypt path installs Certbot from Snap only after consent, uses HTTP-01 webroot validation, and retains the ACME challenge location for automatic renewal. IP certificates require Certbot 5.4.0+ and the short-lived profile. The existing-certificate option asks for absolute paths to a full-chain certificate and matching private key. Both paths validate expiry and exact SAN match. Nginx configuration testing verifies that the private key matches the certificate.
@@ -142,14 +142,14 @@ Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host
 1. If Nginx is missing, offer to install and start it only after explicit user consent.
 2. Offer TLS setup choices: obtain/reuse a Let's Encrypt certificate or use existing certificate and private-key paths. For Let's Encrypt, offer Certbot installation if absent, verify local TCP 80 occupancy, reject HTTP server-name conflicts, use HTTP-01 webroot validation, and validate the resulting certificate's expiry and exact SAN match. IP certificates require Certbot 5.4.0 or newer and the short-lived profile. Existing certificates are also validated for expiry and exact SAN match.
 3. Create only the dedicated file `/etc/nginx/sites-available/mihomo-sub-generator.conf` and the symlink `/etc/nginx/sites-enabled/mihomo-sub-generator.conf`.
-4. Reject exact, wildcard, and regex HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
+4. Reject exact, wildcard, and regex HTTP/HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
 5. Validate with `nginx -t`, reload Nginx, and check the HTTPS route. Restore the previous dedicated file/symlink on failure.
 6. During Reinstall, always synchronize the managed vhost with the newly generated port and UI path, even when the public target is unchanged.
 7. If the dedicated config is missing, recreate it. If it is unowned or manually modified, refuse to overwrite or delete it.
 8. Skip mode must not configure Nginx or Certbot.
 9. Never modify UFW, nftables, iptables, or provider firewall settings.
 
-The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Let's Encrypt certificates are renewed by Certbot's package timer; a deploy hook reloads Nginx only after successful renewal. The installer never forces renewal, revokes certificates, deletes Certbot accounts, or removes Certbot. Uninstall retains host-level certificate material; because the application-owned HTTP challenge route is removed with the application vhost, automatic renewal for that certificate will not work until the managed route is installed again.
+The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Let's Encrypt certificates are renewed by Certbot's package timer; if no supported timer is active, the installer offers to enable the package-provided timer. A deploy hook reloads Nginx only after successful renewal. The installer never forces renewal, revokes certificates, deletes Certbot accounts, or removes Certbot. Uninstall retains host-level certificate material; because the application-owned HTTP challenge route is removed with the application vhost, automatic renewal for that certificate will not work until the managed route is installed again.
 
 ## 3x-ui and subscription integration
 
@@ -235,7 +235,7 @@ Initial supported targets:
 
 Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
 
-Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. The installer does not currently install or invoke Certbot; automatic certificate acquisition and renewal are planned. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
+Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. Certbot is a host-level dependency used only when Let's Encrypt is selected; it is not installed or invoked in skip mode. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
 
 ## Safe execution and rollback
 
