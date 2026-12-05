@@ -14,6 +14,8 @@ from .file_ops import atomic_write_text
 from .nginx_shared import (
     NGINX, SYSTEMCTL, CURL, _config_sources, _server_blocks, _listen_is_https,
 )
+from .nginx_domain import validate_domain
+from .nginx_ip import validate_ipv4
 
 CONFIG_FILE = Path("/etc/nginx/sites-available/mihomo-sub-generator.conf")
 ENABLED_FILE = Path("/etc/nginx/sites-enabled/mihomo-sub-generator.conf")
@@ -25,9 +27,9 @@ def render_vhost(mode: str, host: str, port: int, ui_path: str,
     if mode not in {"ip", "domain"}:
         raise ValueError("Access mode must be ip or domain")
     if mode == "ip":
-        host = str(ipaddress.IPv4Address(host))
-    elif not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host):
-        raise ValueError("Invalid domain name")
+        host = validate_ipv4(host)
+    else:
+        host = validate_domain(host)
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         raise ValueError("Invalid loopback application port")
     if not re.fullmatch(r"/[A-Za-z0-9_-]{24,64}/", ui_path):
