@@ -32,7 +32,7 @@ from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .nginx_vhost import apply_nginx_vhost, remove_nginx_vhost
-from .certbot import obtain_certificate, certificate_name, renewal_timer_status
+from .certbot import obtain_certificate, certificate_name, renewal_timer_status, renew_certificate
 from .state import InstallState, load_state, save_state
 from .file_ops import atomic_write_text, restore_tree, write_new_text
 
@@ -990,6 +990,8 @@ def reinstall(
                     active, timer = renewal_timer_status()
                     if not active:
                         raise RuntimeError(f"Let's Encrypt renewal timer is not active ({timer})")
+                    if state.certbot_certificate_name:
+                        renew_certificate(state.certbot_certificate_name)
             else:
                 certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
             config_file, enabled_file = _configure_automatic_nginx_route(
