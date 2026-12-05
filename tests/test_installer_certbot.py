@@ -71,7 +71,7 @@ def test_ensure_renewal_timer_enables_existing_timer_after_consent(monkeypatch):
             active_checks += 1
             return subprocess.CompletedProcess(command, 0 if active_checks == 3 else 1)
         if command[:2] == [certbot.SYSTEMCTL, "is-enabled"]:
-            return subprocess.CompletedProcess(command, 1)
+            return subprocess.CompletedProcess(command, 0 if commands else 1)
         if command[:2] == [certbot.SYSTEMCTL, "cat"]:
             return subprocess.CompletedProcess(command, 0 if command[-1] == "snap.certbot.renew.timer" else 1, stdout="unit")
         return subprocess.CompletedProcess(command, 1)
