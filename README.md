@@ -107,11 +107,21 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 ## VPS deployment
 
-The universal VPS installer and management CLI are under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access. IP mode requires a demonstrably fresh Nginx topology. Domain mode adds a dedicated vhost only when the hostname does not conflict with an existing exact or wildcard Nginx vhost; unrelated sites are left intact. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
+The VPS installer is under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access. IP mode requires a demonstrably fresh Nginx topology. Domain mode adds a dedicated vhost only when the hostname does not conflict with an existing exact or wildcard Nginx vhost; unrelated sites are left intact. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
 The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
 Read the full [VPS installer architecture and deployment requirements](docs/INSTALLER.md).
+
+### Install directly from GitHub
+
+On a supported VPS, the bootstrap installer can be started without installing Git or cloning the repository:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lavrenovalexsandr-cmyk/mihomo_sub_generator/main/install.sh | sudo bash
+```
+
+The bootstrap requires root, curl, tar, and Python 3.11 or newer. It resolves the selected ref to an exact Git commit, downloads that source archive into a private temporary directory, validates the archive and required files, then opens the existing interactive Install/Remove flow. The temporary source is removed when the installer exits. The bootstrap does not bypass the installer's OS, architecture, or host preflight checks.
 
 Run the current read-only preflight checks on a supported VPS with:
 
