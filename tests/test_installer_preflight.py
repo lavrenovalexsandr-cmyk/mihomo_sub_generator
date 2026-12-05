@@ -215,7 +215,7 @@ def test_detect_firewall_recognizes_restrictive_iptables_policy():
 def test_collect_platform_checks_is_shared_and_injectable(tmp_path):
     os_release = tmp_path / "os-release"
     os_release.write_text(
-        'ID=ubuntu\\nVERSION_ID="24.04"\\nPRETTY_NAME="Ubuntu 24.04 LTS"\\n',
+        'ID=ubuntu\nVERSION_ID="24.04"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n',
         encoding="utf-8",
     )
 
