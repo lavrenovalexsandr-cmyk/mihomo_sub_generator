@@ -117,7 +117,7 @@ def _check_http_name_conflict(host: str) -> None:
         for block in _server_blocks(source, section):
             listens = [d for d in block.directives if d and d[0] == "listen"]
             if not any(d and d[0] == "listen" and any(
-                re.fullmatch(r"(?:80|[*]:80|(?:[0-9.]+|\\[[^]]+\\]):80)", token)
+                (token == "80" or token == "*:80" or (token.endswith(":80") and (token[0].isdigit() or token.startswith("["))))
                 for token in d[1:]
             ) for d in listens):
                 continue
