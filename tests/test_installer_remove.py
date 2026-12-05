@@ -125,7 +125,7 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
     assert default_link.resolve() == default_target
     assert [remove.SYSTEMCTL, "disable", "--now", f"{remove.APP_NAME}.service"] in calls
     assert [remove.SYSTEMCTL, "disable", "--now", renew_timer.name] in calls
-    assert [remove.SYSTEMCTL, "disable", "--now", renew_service.name] in calls
+    assert [remove.SYSTEMCTL, "stop", renew_service.name] in calls
     assert [remove.SYSTEMCTL, "daemon-reload"] in calls
 
 
