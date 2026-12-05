@@ -40,8 +40,9 @@ def test_removal_refuses_to_run_without_valid_install_state(monkeypatch, tmp_pat
         remove.remove_installation(runner=lambda *args, **kwargs: pytest.fail("must not run commands"))
 
 
+@pytest.mark.parametrize("nginx_configs_present", [True, False])
 def test_full_removal_deletes_only_application_resources_and_preserves_nginx(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, nginx_configs_present
 ):
     install_dir = tmp_path / "opt" / remove.APP_NAME
     state_dir = tmp_path / "var" / "lib" / remove.APP_NAME
@@ -91,9 +92,10 @@ def test_full_removal_deletes_only_application_resources_and_preserves_nginx(
     unit_file.write_text(
         f"[Service]\nUser={remove.APP_NAME}\nWorkingDirectory={install_dir}\n"
     )
-    for path in nginx_configs:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
+    if nginx_configs_present:
+        for path in nginx_configs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
     for path in (renew_service, renew_timer, deploy_hook):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("managed")
