@@ -871,16 +871,16 @@ def reinstall(
             env_text = assignment.sub(
                 render_environment({"APP_BASE_PATH": new_path.rstrip("/")}).rstrip("\n"), env_text
             )
-            atomic_write_text(ENV_FILE, env_text, 0o640, 0, account.pw_gid)
+            atomic_write_text(ENV_FILE, env_text, 0o640, uid=0, gid=account.pw_gid)
         else:
             _reset_persistent_data(account.pw_uid, account.pw_gid)
             atomic_write_text(
                 ENV_FILE, render_environment(_fresh_environment(username, password, new_port, new_path)),
-                0o640, 0, account.pw_gid,
+                0o640, uid=0, gid=account.pw_gid,
             )
 
         save_state(STATE_FILE, updated_state)
-        atomic_write_text(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, 0, 0)
+        atomic_write_text(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, uid=0, gid=0)
         _activate_and_check_service(new_port)
 
         if old_route and same_nginx_target:
