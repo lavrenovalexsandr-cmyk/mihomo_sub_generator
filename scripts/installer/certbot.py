@@ -189,9 +189,11 @@ def _apply_temporary_http_vhost(host: str) -> None:
     if ACME_CONFIG.exists() or ACME_CONFIG.is_symlink() or ACME_ENABLED.exists() or ACME_ENABLED.is_symlink():
         raise RuntimeError("The temporary ACME Nginx path is already occupied; refusing to overwrite it")
 
-    WEBROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     challenge = WEBROOT / ".well-known" / "acme-challenge"
-    challenge.mkdir(mode=0o755, parents=True, exist_ok=True)
+    for directory in (WEBROOT, WEBROOT / ".well-known", challenge):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise RuntimeError(f"ACME webroot path is unsafe: {directory}")
+        directory.mkdir(mode=0o755, parents=True, exist_ok=True)
     content = _render_acme_vhost(host)
     try:
         atomic_write_text(ACME_CONFIG, content, 0o644)
