@@ -38,7 +38,7 @@ COMMIT_METADATA="${WORK_DIR}/commit.json"
 SOURCE_DIR="${WORK_DIR}/source"
 mkdir -m 700 "${SOURCE_DIR}"
 
-INSTALL_REF_API="${INSTALL_REF//\\//%2F}"
+INSTALL_REF_API="${INSTALL_REF//\//%2F}"
 COMMIT_API_URL="https://api.github.com/repos/${REPOSITORY}/commits?sha=${INSTALL_REF_API}&per_page=1"
 
 echo "Resolving Mihomo Subscription Generator (${INSTALL_REF})..."
@@ -65,7 +65,7 @@ curl --fail --location --silent --show-error \
 tar -tzf "${ARCHIVE}" | python3 -c '
 import pathlib, sys
 for raw in sys.stdin:
-    name = raw.rstrip("\\n")
+    name = raw.rstrip("\n")
     path = pathlib.PurePosixPath(name)
     if path.is_absolute() or ".." in path.parts:
         raise SystemExit("Unsafe path in downloaded source archive")
