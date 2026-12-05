@@ -83,6 +83,10 @@ class InstallState:
             value = getattr(self, field_name)
             if value is not None and (not isinstance(value, str) or not Path(value).is_absolute()):
                 raise ValueError(f"{field_name} must be an absolute path")
+        if self.nginx_config_file is not None:
+            nginx_path = Path(self.nginx_config_file)
+            if nginx_path.parent != Path("/etc/nginx/conf.d") or nginx_path.suffix != ".conf":
+                raise ValueError("nginx_config_file must be a .conf file directly inside /etc/nginx/conf.d")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path
