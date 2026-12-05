@@ -231,7 +231,7 @@ def obtain_certificate(mode: str, host: str) -> tuple[str, str, str]:
             "--deploy-hook", "systemctl reload nginx",
         ]
         if mode == "domain":
-            command.extend(["--domain", host])
+            command.extend(["-d", host])
         else:
             command.extend(["--ip-address", host, "--preferred-profile", "shortlived"])
         _run(command, timeout=300)
