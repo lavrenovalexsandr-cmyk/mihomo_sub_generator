@@ -105,9 +105,23 @@ def _check_server_name_conflict(host: str) -> None:
                 continue
             names = [name.lower() for d in block.directives if d and d[0] == "server_name" for name in d[1:]]
             for name in names:
-                if name == host.lower() or name == f".{host.lower()}" or (
-                    name.startswith("*.") and host.lower().endswith(name[1:])
-                ):
+                normalized = host.lower()
+                matches = (
+                    name == normalized
+                    or name == f".{normalized}"
+                    or (name.startswith("*.") and normalized.endswith(name[1:]))
+                    or (name.startswith(".") and normalized.endswith(name))
+                    or (name.endswith(".*") and normalized.startswith(name[:-1]))
+                )
+                if name.startswith("~"):
+                    pattern = name[2:] if name.startswith("~*") else name[1:]
+                    try:
+                        matches = matches or re.search(pattern, normalized, re.IGNORECASE) is not None
+                    except re.error as exc:
+                        raise RuntimeError(
+                            f"Cannot safely evaluate an HTTPS server_name regex in {source}"
+                        ) from exc
+                if matches:
                     raise RuntimeError(
                         f"Another HTTPS server block already claims {host} ({source}); "
                         "remove the conflict or choose another domain"
