@@ -39,3 +39,39 @@ def test_atomic_write_text_replaces_file_and_applies_mode(tmp_path):
     assert path.read_text(encoding="utf-8") == "new\n"
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert sorted(item.name for item in tmp_path.iterdir()) == ["managed.conf"]
+
+
+def test_restore_tree_replaces_existing_directory_when_requested(tmp_path):
+    source = tmp_path / "backup"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    (source / "saved.txt").write_text("saved", encoding="utf-8")
+    (target / "obsolete.txt").write_text("obsolete", encoding="utf-8")
+
+    from scripts.installer.file_ops import restore_tree
+
+    restore_tree(source, target, replace_existing=True)
+
+    assert (target / "saved.txt").read_text(encoding="utf-8") == "saved"
+    assert not (target / "obsolete.txt").exists()
+
+
+def test_restore_tree_fills_only_missing_entries_when_requested(tmp_path):
+    source = tmp_path / "backup"
+    target = tmp_path / "target"
+    source.mkdir()
+    target.mkdir()
+    (source / "runtime.txt").write_text("restore", encoding="utf-8")
+    (source / "templates").mkdir()
+    (source / "templates" / "default.yaml").write_text("default", encoding="utf-8")
+    (target / "templates").mkdir()
+    (target / "templates" / "local.yaml").write_text("keep", encoding="utf-8")
+
+    from scripts.installer.file_ops import restore_tree
+
+    restore_tree(source, target, replace_existing=False)
+
+    assert (target / "runtime.txt").read_text(encoding="utf-8") == "restore"
+    assert (target / "templates" / "local.yaml").read_text(encoding="utf-8") == "keep"
+    assert (target / "templates" / "default.yaml").read_text(encoding="utf-8") == "default"
