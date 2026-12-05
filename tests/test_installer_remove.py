@@ -17,6 +17,7 @@ def _state(access_mode: str = "ip") -> InstallState:
         internal_port=38127,
         ui_path="/abcdefghijklmnopqrstuvwxyz123456/",
         created_at="2026-12-05T10:00:00+00:00",
+        nginx_default_site_disabled=(access_mode == "ip"),
     )
 
 
@@ -132,5 +133,5 @@ def test_removal_does_not_restore_default_site_for_domain_mode(monkeypatch, tmp_
     target.write_text("default")
     monkeypatch.setattr(remove, "DEFAULT_TARGET", target)
     monkeypatch.setattr(remove, "DEFAULT_LINK", tmp_path / "enabled" / "default")
-    assert remove._restore_default_site("domain") is False
+    assert remove._restore_default_site("domain", True) is False
     assert not (tmp_path / "enabled").exists()
