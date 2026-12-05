@@ -125,3 +125,8 @@ def test_operation_menu_accepts_install_and_remove(monkeypatch, capsys):
     assert "1) Install" in output
     assert "2) Remove" in output
     assert "Invalid choice" in output
+
+
+def test_operation_menu_accepts_install(monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _prompt: "1")
+    assert core._ask_operation() == "install"
