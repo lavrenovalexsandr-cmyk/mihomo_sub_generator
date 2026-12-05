@@ -985,7 +985,7 @@ def reinstall(
             if same_nginx_target:
                 certificate, certificate_key = state.nginx_certificate_file, state.nginx_key_file
             else:
-                certificate, certificate_key = _ask_tls_certificate_paths()
+                certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
             config_file, enabled_file = _configure_automatic_nginx_route(
                 access_mode, access_host, new_port, new_path,
                 certificate, certificate_key, previous=state.to_dict(),
@@ -1013,7 +1013,7 @@ def reinstall(
             )
             old_route_removed = True
             try:
-                certificate, certificate_key = _ask_tls_certificate_paths()
+                certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
                 route = _configure_automatic_nginx_route(
                     access_mode, access_host, new_port, new_path, certificate, certificate_key
                 )
@@ -1035,7 +1035,7 @@ def reinstall(
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
-                    certificate, certificate_key = _ask_tls_certificate_paths()
+                    certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
                     route = _configure_automatic_nginx_route(
                         access_mode, access_host, new_port, new_path, certificate, certificate_key
                     )
@@ -1044,6 +1044,7 @@ def reinstall(
                     updated_state = replace(
                         updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
                         nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+                        **_tls_state_fields(certificate, access_mode, access_host),
                     )
                     save_state(STATE_FILE, updated_state)
                 except Exception as exc:
