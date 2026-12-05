@@ -32,7 +32,16 @@ def certificate_name(mode: str, host: str) -> str:
 
 
 def _run(args: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=timeout)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()
+        if len(detail) > 2000:
+            detail = detail[-2000:]
+        raise RuntimeError(
+            f"Command {args[0]!r} failed with exit code {result.returncode}"
+            + (f": {detail}" if detail else "")
+        )
+    return result
 
 
 def certbot_path() -> str | None:
@@ -250,7 +259,7 @@ def _existing_valid_certificate(mode: str, host: str, cert_name: str) -> tuple[s
     try:
         _run(["/usr/bin/openssl", "x509", "-in", str(certificate), "-noout", "-checkend", "86400"], timeout=15)
         result = _run(["/usr/bin/openssl", "x509", "-in", str(certificate), "-noout", "-ext", "subjectAltName"], timeout=15)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, RuntimeError):
         return None
     expected = f"IP Address:{host}" if mode == "ip" else f"DNS:{host}"
     if expected not in re.findall(r"(?:DNS|IP Address):[^,\s]+", result.stdout):
