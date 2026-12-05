@@ -104,6 +104,7 @@ server {{
 
 def test_route_config_only_defines_secret_path_and_loopback_proxy():
     config = _route_config(38127, UI_PATH)
+    assert "# Added by mihomo-sub-generator; preserve this managed include." in config
     assert f"location = {UI_PATH.rstrip('/')}" in config
     assert f"location ^~ {UI_PATH}" in config
     assert "proxy_pass http://127.0.0.1:38127;" in config
