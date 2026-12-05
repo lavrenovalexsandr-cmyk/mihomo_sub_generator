@@ -24,7 +24,7 @@ from scripts.installer.core import (
 def test_access_mode_menu_accepts_domain(monkeypatch, capsys):
     answers = iter(["2", "panel.example.com"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    monkeypatch.setattr("scripts.installer.core.check_target", lambda domain, ip: type("Check", (), {"ok": True})())
+    monkeypatch.setattr(core, "check_target", lambda domain, ip: type("Check", (), {"ok": True})())
     monkeypatch.setattr(core, "detect_public_ipv4", lambda: "89.125.129.24")
     monkeypatch.setattr(
         core, "check_domain_matches_ip",
@@ -64,19 +64,19 @@ def test_admin_username_validation():
 def test_admin_password_validation():
     password = "correct horse battery"
     assert validate_admin_password(password) == password
-    for value in ("short", "line\\nbreak", "nul\\x00value"):
+    for value in ("short", "line\nbreak", "nul\x00value"):
         with pytest.raises(ValueError):
             validate_admin_password(value)
 
 
 def test_environment_values_are_quoted_and_newlines_rejected():
-    assert systemd_environment_value('quote" and slash\\\\') == '"quote\\\\" and slash\\\\\\\\' + '"'
-    rendered = render_environment({"APP_ADMIN_PASSWORD": 'p@ss"word\\\\tail'})
+    assert systemd_environment_value('quote" and slash\\') == '"quote\\" and slash\\\\' + '"'
+    rendered = render_environment({"APP_ADMIN_PASSWORD": 'p@ss"word\\tail'})
     assert rendered.startswith('APP_ADMIN_PASSWORD="')
-    assert "\\\\\"" in rendered
-    assert rendered.endswith('"\\n')
+    assert "\\\"" in rendered
+    assert rendered.endswith('"\n')
     with pytest.raises(ValueError):
-        systemd_environment_value("line\\nvalue")
+        systemd_environment_value("line\nvalue")
 
 
 def test_generated_ui_path_has_high_entropy_shape():
@@ -106,7 +106,7 @@ def test_service_entrypoint_rejects_directories_not_traversable_by_service_user(
     bin_dir = venv_dir / "bin"
     bin_dir.mkdir(parents=True)
     entrypoint = bin_dir / "uvicorn"
-    entrypoint.write_text("#!/usr/bin/python3\\n", encoding="utf-8")
+    entrypoint.write_text("#!/usr/bin/python3\n", encoding="utf-8")
     entrypoint.chmod(0o755)
     for path in (install_dir, venv_dir, bin_dir):
         path.chmod(0o755)
@@ -118,10 +118,11 @@ def test_service_entrypoint_rejects_directories_not_traversable_by_service_user(
     with pytest.raises(RuntimeError, match="cannot traverse"):
         core._validate_service_entrypoint()
 
+
 def test_venv_creation_temporarily_uses_safe_permissions_and_restores_umask(monkeypatch, tmp_path):
     install_dir = tmp_path / "app"
     install_dir.mkdir()
-    (install_dir / "requirements.txt").write_text("example==1.0\\n", encoding="utf-8")
+    (install_dir / "requirements.txt").write_text("example==1.0\n", encoding="utf-8")
     monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
 
     class FakeEnvBuilder:
@@ -131,10 +132,10 @@ def test_venv_creation_temporarily_uses_safe_permissions_and_restores_umask(monk
         def create(self, path):
             (path / "bin").mkdir(parents=True)
             pip = path / "bin" / "pip"
-            pip.write_text("#!/bin/sh\\n", encoding="utf-8")
+            pip.write_text("#!/bin/sh\n", encoding="utf-8")
             pip.chmod(0o755)
             uvicorn = path / "bin" / "uvicorn"
-            uvicorn.write_text("#!/bin/sh\\n", encoding="utf-8")
+            uvicorn.write_text("#!/bin/sh\n", encoding="utf-8")
             uvicorn.chmod(0o755)
 
     monkeypatch.setattr(core.venv, "EnvBuilder", FakeEnvBuilder)
@@ -157,20 +158,23 @@ def test_web_setup_menu_defaults_to_skip(monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _prompt: "")
     assert core._ask_web_setup() == "skip"
 
+
 def test_web_setup_menu_accepts_automatic_and_cancel(monkeypatch):
     answers = iter(["1", "3"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     assert core._ask_web_setup() == "automatic"
     assert core._ask_web_setup() == "cancel"
 
+
 def test_ensure_nginx_returns_without_prompt_when_already_installed(monkeypatch, tmp_path):
     nginx = tmp_path / "nginx"
-    nginx.write_text("#!/bin/sh\\\\n", encoding="utf-8")
+    nginx.write_text("#!/bin/sh\\n", encoding="utf-8")
     monkeypatch.setattr(core, "NGINX", str(nginx))
     monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("unexpected prompt"))
     monkeypatch.setattr(core, "_run", lambda *args, **kwargs: pytest.fail("unexpected package operation"))
 
     assert core._ensure_nginx_for_automatic_setup() is False
+
 
 def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, capsys):
     nginx = tmp_path / "nginx"
@@ -181,7 +185,7 @@ def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, c
     def fake_run(command, **kwargs):
         calls.append(command)
         if command == [core.APT_GET, "install", "-y", "nginx"]:
-            nginx.write_text("#!/bin/sh\\\\n", encoding="utf-8")
+            nginx.write_text("#!/bin/sh\\n", encoding="utf-8")
 
     monkeypatch.setattr(core, "_run", fake_run)
 
@@ -195,6 +199,7 @@ def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, c
     assert "Nginx was installed, enabled, and started." in output
     assert "will not create an HTTPS site or issue a TLS certificate" in output
 
+
 def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "NGINX", str(tmp_path / "nginx"))
     monkeypatch.setattr("builtins.input", lambda _prompt: "n")
@@ -202,6 +207,7 @@ def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
 
     with pytest.raises(RuntimeError, match="Nginx installation was declined"):
         core._ensure_nginx_for_automatic_setup()
+
 
 def test_automatic_nginx_route_skips_route_after_installing_nginx(monkeypatch):
     monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: True)
@@ -212,12 +218,14 @@ def test_automatic_nginx_route_skips_route_after_installing_nginx(monkeypatch):
 
     assert core._configure_automatic_nginx_route("ip", "192.0.2.10", 12345, "/secret/") is None
 
+
 def test_automatic_nginx_route_configures_existing_nginx(monkeypatch):
     expected = ("/etc/nginx/sites-enabled/example", "/etc/nginx/mihomo-sub-generator/example.conf")
     monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: False)
     monkeypatch.setattr(core, "configure_nginx_route", lambda *args: expected)
 
     assert core._configure_automatic_nginx_route("domain", "example.com", 12345, "/secret/") == expected
+
 
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
@@ -227,10 +235,12 @@ def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_p
     with pytest.raises(RuntimeError, match="Access mode must be ip or domain"):
         install(tmp_path, "admin.user", "a sufficiently long password", "other", "example.com")
 
+
 def test_render_service_rejects_unsafe_root_path():
     for root_path in ("", "/", "/path with spaces", "/bad;command", "/short"):
         with pytest.raises(ValueError, match="Invalid application root path"):
             render_service(38127, root_path)
+
 
 def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, capsys):
     answers = iter(["invalid", "1", "2", "3", "0"])
@@ -243,6 +253,7 @@ def test_main_action_menu_offers_install_remove_reinstall_and_exit(monkeypatch, 
     assert "1) Install" in output
     assert "2) Remove" in output
     assert "3) Reinstall" in output
+
 
 def test_remove_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
     answers = iter(["2", "0"])
@@ -258,6 +269,7 @@ def test_remove_without_saved_installation_returns_to_main_menu(monkeypatch, cap
     assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
     assert "Exiting." in output
 
+
 def test_install_with_existing_installation_returns_to_main_menu(monkeypatch, capsys):
     answers = iter(["1", "0"])
     monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
@@ -272,6 +284,7 @@ def test_install_with_existing_installation_returns_to_main_menu(monkeypatch, ca
     assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
     assert "Exiting." in output
 
+
 def test_reinstall_without_saved_installation_returns_to_main_menu(monkeypatch, capsys):
     answers = iter(["3", "0"])
     monkeypatch.setattr(core.sys, "argv", ["core", "--apply"])
@@ -285,6 +298,18 @@ def test_reinstall_without_saved_installation_returns_to_main_menu(monkeypatch, 
     assert "No saved installation was detected. Choose 'Install' first." in output
     assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
     assert "Exiting." in output
+
+
+def test_reinstall_menu_offers_preserve_clean_and_back(monkeypatch, capsys):
+    answers = iter(["x", "1", "2", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert core._ask_reinstall_mode() == "preserve"
+    assert core._ask_reinstall_mode() == "clean"
+    assert core._ask_reinstall_mode() == "back"
+    output = capsys.readouterr().out
+    assert "Reinstall while preserving data" in output
+    assert "Clean reinstall" in output
+
 
 @pytest.mark.parametrize(
     ("answers", "expected_submenu"),
@@ -309,6 +334,7 @@ def test_back_from_lifecycle_submenu_returns_to_main_menu(
     assert output.count("Mihomo Subscription Generator — Installation Manager") == 2
     assert "Exiting." in output
 
+
 def test_fresh_environment_generates_independent_secrets():
     ui_path = "/AbCdEf0123456789AbCdEf0123456789/"
     first = core._fresh_environment("new-admin", "a sufficiently long password", 38127, ui_path)
@@ -320,6 +346,7 @@ def test_fresh_environment_generates_independent_secrets():
                 "APP_INTERNAL_SUBSCRIPTION_SECRET"):
         assert first[key] != second[key]
 
+
 def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
     answers = iter(["x", "1", "2", "0"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
@@ -329,6 +356,7 @@ def test_removal_menu_offers_full_preserve_and_back(monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Full removal" in output
     assert "Remove while preserving data" in output
+
 
 def test_installation_presence_checks_all_managed_paths(monkeypatch, tmp_path):
     paths = [tmp_path / name for name in ("app", "state", "config", "unit", "state.json", "env")]
@@ -342,6 +370,7 @@ def test_installation_presence_checks_all_managed_paths(monkeypatch, tmp_path):
     paths[1].mkdir()
     assert core._installation_present() is True
 
+
 def test_managed_unit_rejects_manual_changes(monkeypatch, tmp_path):
     unit_path = tmp_path / "mihomo-sub-generator.service"
     state = type("State", (), {
@@ -354,6 +383,7 @@ def test_managed_unit_rejects_manual_changes(monkeypatch, tmp_path):
     monkeypatch.setattr(core, "UNIT_FILE", unit_path)
     with pytest.raises(RuntimeError, match="differs from the installer-managed version"):
         core._validate_managed_unit(state)
+
 
 def test_managed_unit_accepts_current_and_legacy_installer_versions(monkeypatch, tmp_path):
     unit_path = tmp_path / "mihomo-sub-generator.service"
@@ -377,7 +407,7 @@ def test_shared_application_deployment_preserves_templates_when_requested(monkey
     (source / "templates").mkdir()
     (source / "app" / "main.py").write_text("new app", encoding="utf-8")
     (source / "templates" / "new.yaml").write_text("new template", encoding="utf-8")
-    (source / "requirements.txt").write_text("example==1.0\\n", encoding="utf-8")
+    (source / "requirements.txt").write_text("example==1.0\n", encoding="utf-8")
 
     install_dir = tmp_path / "install"
     (install_dir / "templates").mkdir(parents=True)
@@ -390,7 +420,8 @@ def test_shared_application_deployment_preserves_templates_when_requested(monkey
     assert (install_dir / "app" / "main.py").read_text(encoding="utf-8") == "new app"
     assert (install_dir / "templates" / "local.yaml").read_text(encoding="utf-8") == "local template"
     assert not (install_dir / "templates" / "new.yaml").exists()
-    assert (install_dir / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\\n"
+    assert (install_dir / "requirements.txt").read_text(encoding="utf-8") == "example==1.0\n"
+
 
 def test_shared_runtime_removal_keeps_templates_and_deletes_only_runtime(monkeypatch, tmp_path):
     install_dir = tmp_path / "install"
@@ -408,6 +439,7 @@ def test_shared_runtime_removal_keeps_templates_and_deletes_only_runtime(monkeyp
     assert not (install_dir / ".venv").exists()
     assert not (install_dir / "requirements.txt").exists()
     assert (install_dir / "templates" / "local.yaml").read_text(encoding="utf-8") == "keep"
+
 
 def test_install_and_reinstall_share_service_activation_and_health_check(monkeypatch):
     calls = []
@@ -463,6 +495,7 @@ def test_service_account_cleanup_shares_user_and_group_removal(monkeypatch, caps
         ["/usr/sbin/groupdel", core.SERVICE_GROUP],
     ]
     assert "could not remove the now-unused group" in capsys.readouterr().out
+
 
 def test_service_account_cleanup_can_require_user_removal(monkeypatch):
     calls = []
