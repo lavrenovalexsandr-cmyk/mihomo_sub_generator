@@ -302,10 +302,22 @@ def collect_checks(
         python_version=python_version,
     )
 
-    for command in ("apt-get", "systemctl", "nginx", "openssl", "curl"):
+    for command in ("apt-get", "systemctl", "nginx", "openssl", "curl", "certbot"):
         path = command_exists(command)
-        required = command != "nginx"
+        required = command not in {"nginx", "certbot"}
         checks.append(Check(command, path is not None, path or "not found", required=required))
+        if command == "certbot" and path:
+            try:
+                version_result = run([path, "--version"], check=False, capture_output=True, text=True, timeout=10)
+                version_text = (version_result.stdout or version_result.stderr or "").strip()
+                match = re.search(r"(\d+\.\d+(?:\.\d+)?)", version_text)
+                detail = f"version {match.group(1)}" if version_result.returncode == 0 and match else "version could not be determined"
+                checks.append(Check("Certbot version", version_result.returncode == 0 and bool(match),
+                                    detail + ("; IP certificates require 5.4.0 or newer" if not match or tuple(int(x) for x in match.group(1).split(".")) < (5, 4, 0) else ""),
+                                    required=False))
+            except (OSError, subprocess.SubprocessError) as exc:
+                checks.append(Check("Certbot version", False,
+                                    f"could not inspect Certbot ({exc.__class__.__name__})", required=False))
 
     checks.append(detect_firewall(command_exists=command_exists, run=run))
 
@@ -364,7 +376,8 @@ def collect_checks(
         used = [str(port) for port in (80, 443) if port in ports]
         detail = f"listening: {', '.join(used)}" if used else "neither port is currently listening"
         checks.append(Check("TCP ports 80/443", True,
-                            detail + "; existing listeners must be inspected, not replaced", required=False))
+                            detail + "; this is a local socket check only. Public TCP 80 reachability is verified by the ACME HTTP-01 challenge; existing listeners are never stopped or replaced.",
+                            required=False))
 
     try:
         free_bytes = shutil.disk_usage(root_path).free
