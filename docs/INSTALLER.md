@@ -69,7 +69,7 @@ The **Remove** operation is deliberately all-or-nothing; it does not offer selec
 - deletes the dedicated ACME webroot, Certbot work/log directories, renewal units, deploy hook and only the Nginx vhost files owned by this application;
 - removes the dedicated system account and group when possible.
 
-New IP-mode installations never disable, replace, or restore the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state. The legacy restoration path remains only for older installations whose state explicitly records that this installer disabled the symlink.
+The installer never disables, replaces, restores, or otherwise touches the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state and positively verified as generator-owned.
 
 The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. The locally stored certificates and private keys are deleted; a previously issued public certificate remains valid until expiry or separate revocation.
 
@@ -140,23 +140,22 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 ## Nginx integration requirements
 
-Nginx is an existing shared service. The installer must:
+Nginx is a shared host service. The installer must follow these ownership rules without exception:
 
-1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
-3. Capture and inspect `nginx -T`, including included files and active server blocks.
-4. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
-5. Never read-modify-write, overwrite, move, rename, unlink, or change permissions/ownership of an Nginx configuration file or symlink unless this installer created it and its ownership is positively verified. In particular, never touch `/etc/nginx/sites-enabled/default`, `/etc/nginx/sites-available/default`, or any other pre-existing site. Before replacing the generator-owned file, retain its previous content and permissions so the manager can roll back atomically.
-5. Use one clearly marked, dedicated Nginx config file for this application. Record its exact path in installer state so install, future update/reinstall, and removal share the same lifecycle manager.
-14. Never create a second conflicting server block for an already configured hostname.
-14. Never edit or reuse an existing vhost. Create one dedicated generator-owned file in the included `conf.d` directory only after checking hostname/listener conflicts.
-14. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
-14. For IP mode, account for the no-SNI/default-certificate behavior described above.
-14. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
-14. Run `nginx -t` before reload. Reload only after a successful test.
-14. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
-14. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
+1. **Never uninstall, purge, or remove Nginx.** If the package is absent, offer to install the distribution package only after explicit confirmation. Application removal must never invoke APT removal/purge for Nginx or delete/disable Nginx's systemd unit.
+2. **Never modify configuration that the installer does not own.** Do not edit, overwrite, move, rename, unlink, chmod, chown, enable, or disable pre-existing Nginx configuration files or symlinks. This includes the stock files and symlink under `/etc/nginx/sites-available/` and `/etc/nginx/sites-enabled/`.
+3. Inspect `nginx -T`, including included files and active server blocks, to identify conflicts. Inspection must remain read-only.
+4. Create one clearly marked, dedicated config file for this application in the included `conf.d` directory. Record its exact path in installer state.
+5. The shared lifecycle manager may update or remove only that recorded file after verifying its location, regular-file status, and generator ownership marker. If ownership cannot be proven, stop and leave the file untouched.
+6. If the dedicated path already exists and is not positively verified as generator-owned, refuse to overwrite it.
+7. Never edit or reuse an existing vhost. Detect hostname/listener conflicts and stop rather than changing another site's configuration.
+8. For IP mode, account for the no-SNI/default-certificate behavior. If a safe dedicated config cannot be added without affecting existing TLS, refuse IP mode.
+9. Add HTTP-01 challenge handling only in the dedicated generator-owned vhost; do not alter existing redirects, locations, or ACME configuration.
+10. Run `nginx -t` before reload. Reload only after successful validation.
+11. Roll back only the dedicated file created or updated by this installer. If validation or reload fails, restore that file's prior content and permissions; never restore over a changed or unrelated file.
+12. On install failure and application removal, leave the Nginx package, Nginx service unit, all unrelated configuration files, all existing site symlinks, and firewall rules untouched.
 
-For IP mode, the expected `conf.d` include is verified explicitly; any unexpected layout causes a safe refusal. The stock default site and its symlink are never changed, including during rollback or application removal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
+For IP mode, the expected `conf.d` include is verified explicitly; any unexpected layout causes a safe refusal. The stock default site and its symlink are never changed, including during rollback or application removal. For domain mode, existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this flow.
 
 ## HTTPS and certificate lifecycle
 
