@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Conservative IPv4 HTTPS setup for a fresh Nginx installation.
+"""Safe IPv4 HTTPS setup that preserves unrelated Nginx virtual hosts.
 
-This module deliberately refuses to take over an existing HTTPS topology. IP
-literals do not provide a usable TLS SNI value, so the certificate must be
-served by the IPv4 default TLS server.
+IP literals do not provide a usable TLS SNI value, so the certificate must be
+served by the IPv4 default TLS server. Existing HTTPS listeners are therefore
+a hard conflict; unrelated HTTP-only vhosts can remain enabled.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from pathlib import Path
 from .commands import run_command
 from . import nginx_common
 from .validation import validate_public_ipv4
+from .nginx_config import NginxConfigManager
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -22,8 +23,6 @@ from .nginx_common import (
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
-DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
-DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 
 
 def validate_ipv4(value: str) -> str:
@@ -34,11 +33,12 @@ def render_deploy_hook() -> str:
     return nginx_common.render_deploy_hook()
 
 
-def render_http_config() -> str:
+def render_http_config(ip: str) -> str:
+    ip = validate_ipv4(ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
-    listen 80 default_server;
-    server_name _;
+    listen 80;
+    server_name {ip};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -60,8 +60,8 @@ def render_https_config(ip: str, port: int, ui_path: str) -> str:
     cert_dir = str(LE_CONFIG_DIR / "live" / ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
-    listen 80 default_server;
-    server_name _;
+    listen 80;
+    server_name {ip};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -119,54 +119,44 @@ def _check_fresh_nginx_topology(
     dump: str,
     *,
     conf_dir: Path = Path("/etc/nginx/conf.d"),
-    sites_enabled: Path = Path("/etc/nginx/sites-enabled"),
-    default_link: Path = DEFAULT_LINK,
-    default_target: Path = DEFAULT_TARGET,
-    managed_conf: Path = MANAGED_CONF,
+    managed_conf: Path | None = None,
+    ip: str | None = None,
 ) -> None:
-    """Allow only the distro stock default site; refuse all custom vhosts."""
+    """Check that IP TLS can be added without changing any existing vhost.
+
+    IP literals do not send TLS SNI, so this config must own the default TLS
+    certificate. Existing HTTPS listeners therefore cause a safe refusal.
+    Existing HTTP-only sites are allowed and remain untouched.
+    """
+    if managed_conf is None:
+        managed_conf = Path(conf_dir) / MANAGED_CONF.name
     include_line = f"include {conf_dir}/*.conf;"
     if include_line not in dump:
-        raise RuntimeError("Nginx does not include the expected conf.d directory; refusing to guess an insertion point")
+        raise RuntimeError(
+            "Nginx does not include the expected conf.d directory; refusing to guess an insertion point"
+        )
     if managed_conf.exists() or managed_conf.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {managed_conf}")
-    if any(path.is_file() for path in conf_dir.glob("*.conf")):
-        raise RuntimeError("Custom Nginx conf.d files exist; refusing to change the default TLS server")
-    enabled = list(sites_enabled.iterdir()) if sites_enabled.is_dir() else []
-    if enabled:
-        if enabled != [default_link] or not default_link.is_symlink():
-            raise RuntimeError("Non-default Nginx sites are enabled; refusing to take over the default server")
-        try:
-            target = default_link.resolve(strict=True)
-        except OSError as exc:
-            raise RuntimeError("Cannot resolve the stock Nginx default-site symlink") from exc
-        if target != default_target:
-            raise RuntimeError("The enabled Nginx default site is not the distro stock site")
 
-    # Strip comments before examining directives so examples never count.
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
-
-    # An existing TLS listener means the no-SNI certificate selection is not
-    # ours to change. Directives may share a line with a block opener.
     active_tls_listeners = re.findall(
         r"(?<![A-Za-z0-9_])listen\s+[^;{}]*?\b443\b[^;{}]*;",
         uncommented,
     )
     if active_tls_listeners:
-        raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
-
-    # Count every active server block in the fully expanded nginx -T output.
-    # A fresh host has either the single enabled distro default vhost or none;
-    # any additional block may be an HTTP-only/custom vhost from another include.
-    active_server_blocks = re.findall(
-        r"(?<![A-Za-z0-9_])server\s*\{",
-        uncommented,
-    )
-    expected_server_blocks = 1 if enabled else 0
-    if len(active_server_blocks) != expected_server_blocks:
         raise RuntimeError(
-            "Unexpected Nginx server blocks exist outside the stock default site; refusing to replace listeners"
+            "An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate"
         )
+
+    if ip is not None:
+        ip = validate_ipv4(ip)
+        for directive in re.findall(
+            r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented
+        ):
+            if ip in {name.lower() for name in directive.split()}:
+                raise RuntimeError(
+                    f"Nginx already has a virtual host for {ip}; refusing to create a duplicate"
+                )
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
@@ -198,11 +188,12 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
-    """Configure HTTPS only when the Nginx host is demonstrably fresh.
+def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
+    """Configure IP HTTPS without taking over any existing Nginx vhost.
 
     Nginx package installation is explicitly confirmed when it is absent.
-    Existing custom Nginx sites or TLS listeners cause a safe refusal.
+    Existing HTTPS listeners or a duplicate IP hostname cause a safe refusal.
+    Unrelated HTTP-only sites are left untouched.
     """
     ip = validate_ipv4(ip)
     nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
@@ -213,7 +204,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
     # Do not start a pre-existing stopped Nginx instance just to discover that
     # its virtual-host topology is incompatible.
     dump = _nginx_dump()
-    _check_fresh_nginx_topology(dump)
+    _check_fresh_nginx_topology(dump, ip=ip)
 
     nginx_was_active = subprocess.run(
         [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
@@ -222,10 +213,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         [SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False
     ).returncode == 0
 
-    removed_default = False
+    config_manager = NginxConfigManager()
     created_directories: list[Path] = []
     created_files: list[Path] = []
-    nginx_config_touched = False
     nginx_started_by_installer = False
     nginx_enabled_by_installer = False
     renewal_timer_enable_attempted = False
@@ -235,18 +225,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
             "An existing Certbot certificate path would conflict",
         )
-        if DEFAULT_LINK.is_symlink():
-            answer = input(
-                "The enabled Nginx default-site file will be disabled so the IP certificate "
-                "can be served as the no-SNI default. Any local edits in that file "
-                "will stop being active until it is re-enabled. Continue? "
-                "[y/N] (enter y or n; Enter = n): "
-            ).strip().lower()
-            if answer not in {"y", "yes"}:
-                raise RuntimeError("Disabling the stock Nginx default site was declined")
-            DEFAULT_LINK.unlink()
-            removed_default = True
-
         if WEBROOT.exists() or WEBROOT.is_symlink():
             raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
         nginx_common.create_acme_directories(
@@ -256,13 +234,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
             "Refusing to overwrite existing renewal path",
         )
-        _write_atomic(MANAGED_CONF, render_http_config())
+        config_manager.install(MANAGED_CONF, render_http_config(ip))
         created_files.append(MANAGED_CONF)
-        nginx_config_touched = True
-        _run([NGINX, "-t"])
-        if nginx_was_active:
-            _run([SYSTEMCTL, "reload", "nginx"])
-        else:
+        if not nginx_was_active:
             nginx_started_by_installer = True
             nginx_enabled_by_installer = not nginx_was_enabled
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
@@ -296,9 +270,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
         if f"IP Address:{ip}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
-        _write_atomic(MANAGED_CONF, render_https_config(ip, port, ui_path))
-        _run([NGINX, "-t"])
-        _run([SYSTEMCTL, "reload", "nginx"])
+        config_manager.update(MANAGED_CONF, render_https_config(ip, port, ui_path))
         # Verify the no-SNI IP certificate and the reverse-proxied login page
         # locally, without depending on external NAT loopback support.
         _run([
@@ -319,27 +291,22 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                     [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
                     check=False, capture_output=True, text=True, timeout=120,
                 )
+        if MANAGED_CONF in created_files:
+            config_manager.remove(MANAGED_CONF)
+            created_files.remove(MANAGED_CONF)
         for created_file in reversed(created_files):
             created_file.unlink(missing_ok=True)
         for directory in reversed(created_directories):
             shutil.rmtree(directory, ignore_errors=True)
-        if removed_default and DEFAULT_TARGET.exists():
-            DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        if nginx_config_touched:
-            restored_test = subprocess.run(
-                [NGINX, "-t"], check=False, capture_output=True, text=True
+        if nginx_started_by_installer:
+            subprocess.run(
+                [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
             )
-            if nginx_was_active and restored_test.returncode == 0:
-                subprocess.run(
-                    [SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True
-                )
-            elif nginx_started_by_installer:
-                subprocess.run(
-                    [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
-                )
-            if nginx_enabled_by_installer:
-                subprocess.run(
-                    [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
-                )
+        if nginx_enabled_by_installer:
+            subprocess.run(
+                [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
+            )
         raise
+
+    return MANAGED_CONF

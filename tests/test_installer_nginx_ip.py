@@ -21,9 +21,11 @@ def test_validate_ipv4_accepts_only_public_ipv4():
             validate_ipv4(value)
 
 
-def test_http_config_serves_only_acme_challenges():
-    config = render_http_config()
-    assert "listen 80 default_server;" in config
+def test_http_config_serves_only_acme_challenges_without_claiming_default_server():
+    config = render_http_config("89.125.129.24")
+    assert "listen 80;" in config
+    assert "listen 80 default_server;" not in config
+    assert "server_name 89.125.129.24;" in config
     assert "location ^~ /.well-known/acme-challenge/" in config
     assert "root /var/lib/mihomo-sub-generator-acme;" in config
     assert "return 404;" in config
@@ -47,7 +49,7 @@ def test_https_config_rejects_bad_path_and_port():
         render_https_config("89.125.129.24", 38127, "/bad")
 
 
-def test_topology_check_allows_only_stock_default_site(tmp_path):
+def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_path):
     conf_dir = tmp_path / "conf.d"
     sites = tmp_path / "sites-enabled"
     available = tmp_path / "sites-available"
@@ -59,43 +61,41 @@ def test_topology_check_allows_only_stock_default_site(tmp_path):
     link = sites / "default"
     link.symlink_to(target)
     managed = conf_dir / "mihomo-sub-generator-ip.conf"
-    dump = f"include {conf_dir}/*.conf;\n# listen 443 ssl default_server;\nserver {{ listen 80 default_server; }}\n"
+    dump = (
+        f"include {conf_dir}/*.conf;\n"
+        "server { listen 80 default_server; server_name _; }\n"
+        "server { listen 8080; server_name internal.example; }\n"
+    )
     _check_fresh_nginx_topology(
         dump,
         conf_dir=conf_dir,
-        sites_enabled=sites,
-        default_link=link,
-        default_target=target,
         managed_conf=managed,
+        ip="89.125.129.24",
     )
 
 
-def test_topology_check_refuses_custom_sites_and_tls(tmp_path):
+def test_topology_check_refuses_existing_tls_or_duplicate_ip_vhost(tmp_path):
     conf_dir = tmp_path / "conf.d"
     sites = tmp_path / "sites-enabled"
     conf_dir.mkdir()
     sites.mkdir()
-    (conf_dir / "custom.conf").write_text("server {}")
-    with pytest.raises(RuntimeError, match="Custom Nginx"):
-        _check_fresh_nginx_topology(
-            f"include {conf_dir}/*.conf;",
-            conf_dir=conf_dir,
-            sites_enabled=sites,
-            default_link=sites / "default",
-            default_target=tmp_path / "default",
-            managed_conf=conf_dir / "managed.conf",
-        )
-
-    (conf_dir / "custom.conf").unlink()
+    common = {
+        "conf_dir": conf_dir,
+        "managed_conf": conf_dir / "managed.conf",
+        "ip": "89.125.129.24",
+    }
     with pytest.raises(RuntimeError, match="HTTPS listener"):
         _check_fresh_nginx_topology(
             f"include {conf_dir}/*.conf;\nserver {{ listen 443 ssl; }}",
-            conf_dir=conf_dir,
-            sites_enabled=sites,
-            default_link=sites / "default",
-            default_target=tmp_path / "default",
-            managed_conf=conf_dir / "managed.conf",
+            **common,
         )
+
+    with pytest.raises(RuntimeError, match="already has a virtual host"):
+        _check_fresh_nginx_topology(
+            f"include {conf_dir}/*.conf;\nserver {{ listen 80; server_name 89.125.129.24; }}",
+            **common,
+        )
+
 
 @pytest.mark.parametrize(
     "conflict_name",
@@ -130,10 +130,8 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
     monkeypatch.setattr(nginx_ip, "NGINX", str(nginx_binary))
     monkeypatch.setattr(nginx_ip, "SYSTEMCTL", str(systemctl))
     # Keep this test independent of the host running pytest (which may have Nginx installed).
-    monkeypatch.setattr(nginx_ip, "DEFAULT_LINK", tmp_path / "sites-enabled" / "default")
-    monkeypatch.setattr(nginx_ip, "DEFAULT_TARGET", tmp_path / "sites-available" / "default")
     monkeypatch.setattr(nginx_ip, "_nginx_dump", lambda: "nginx config")
-    monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump: None)
+    monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump, **kwargs: None)
     monkeypatch.setattr(
         nginx_ip.subprocess, "run",
         lambda command, **kwargs: subprocess.CompletedProcess(command, 0),
@@ -160,21 +158,15 @@ def test_deploy_hook_is_a_valid_multiline_shell_script():
     assert "set -eu\n" in hook
     assert hook.endswith("/usr/bin/systemctl reload nginx\n")
 
-def test_topology_check_refuses_additional_http_only_server_blocks(tmp_path):
+def test_topology_check_allows_additional_http_only_server_blocks(tmp_path):
     conf_dir = tmp_path / "conf.d"
-    sites = tmp_path / "sites-enabled"
     conf_dir.mkdir()
-    sites.mkdir()
     dump = (
         f"include {conf_dir}/*.conf;\n"
         "server { listen 8080; server_name internal.example; }\n"
     )
-    with pytest.raises(RuntimeError, match="Unexpected Nginx server blocks"):
-        _check_fresh_nginx_topology(
-            dump,
-            conf_dir=conf_dir,
-            sites_enabled=sites,
-            default_link=sites / "default",
-            default_target=tmp_path / "default",
-            managed_conf=conf_dir / "managed.conf",
-        )
+    _check_fresh_nginx_topology(
+        dump,
+        conf_dir=conf_dir,
+        ip="89.125.129.24",
+    )

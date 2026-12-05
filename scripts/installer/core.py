@@ -23,13 +23,15 @@ import urllib.error
 import urllib.request
 import venv
 from datetime import datetime, timezone
+from dataclasses import replace
 from pathlib import Path
 
 from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
-from .nginx_ip import DEFAULT_LINK, configure_ip_tls, validate_ipv4
+from .nginx_ip import configure_ip_tls, validate_ipv4
 from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
+from .nginx_config import NginxConfigManager
 from .remove import remove_installation
 
 
@@ -269,7 +271,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         internal_port=port,
         ui_path=ui_path,
         created_at=datetime.now(timezone.utc).isoformat(),
-        nginx_default_site_disabled=(access_mode == "ip" and DEFAULT_LINK.is_symlink()),
+        nginx_default_site_disabled=False,
     )
 
     nginx_existed_before = Path("/usr/sbin/nginx").is_file()
@@ -340,9 +342,19 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             raise RuntimeError("Local application health check failed")
 
         if access_mode == "ip":
-            configure_ip_tls(access_host, port, ui_path)
+            nginx_config_file = configure_ip_tls(access_host, port, ui_path)
         else:
-            configure_domain_tls(access_host, port, ui_path)
+            nginx_config_file = configure_domain_tls(access_host, port, ui_path)
+
+        # Persist the exact Nginx file owned by this installation. Future
+        # update/reinstall/remove operations use the same resource manager.
+        if nginx_config_file is not None:
+            try:
+                state = replace(state, nginx_config_file=str(nginx_config_file))
+                save_state(STATE_FILE, state)
+            except Exception:
+                NginxConfigManager().remove(Path(nginx_config_file))
+                raise
     except Exception:
         _restore_nginx_if_newly_installed(nginx_existed_before)
         if unit_installed:

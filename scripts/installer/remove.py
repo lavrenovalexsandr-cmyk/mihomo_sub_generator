@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .state import load_state
+from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
 
 APP_NAME = "mihomo-sub-generator"
 INSTALL_DIR = Path("/opt") / APP_NAME
@@ -24,12 +25,11 @@ LE_CONFIG_DIR = CONFIG_DIR / "letsencrypt"
 LE_WORK_DIR = STATE_DIR / "letsencrypt-work"
 LE_LOGS_DIR = STATE_DIR / "letsencrypt-logs"
 WEBROOT = Path("/var/lib") / f"{APP_NAME}-acme"
+NGINX_CONFIG_DIR = Path("/etc/nginx/conf.d")
 NGINX_CONFIGS = (
     Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf"),
     Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf"),
 )
-DEFAULT_LINK = Path("/etc/nginx/sites-enabled/default")
-DEFAULT_TARGET = Path("/etc/nginx/sites-available/default")
 SYSTEMCTL = "/usr/bin/systemctl"
 NGINX = "/usr/sbin/nginx"
 USERDEL = "/usr/sbin/userdel"
@@ -74,8 +74,8 @@ def _validate_managed_files() -> None:
         if directory.exists() and not directory.is_symlink() and os.path.ismount(directory):
             raise RuntimeError(f"Refusing to recursively remove a mount point: {directory}")
 
-    # A valid state file identifies this product installation and its TLS mode.
-    load_state(STATE_FILE)
+    # A valid state file identifies this product installation and its owned resources.
+    state = load_state(STATE_FILE)
 
     if UNIT_FILE.exists():
         unit = UNIT_FILE.read_text(encoding="utf-8")
@@ -87,33 +87,32 @@ def _validate_managed_files() -> None:
                 f"Existing systemd unit does not match this application: {UNIT_FILE}"
             )
 
-    for path in NGINX_CONFIGS:
-        if path.exists():
+    managed_paths = (
+        (Path(state.nginx_config_file),)
+        if state.nginx_config_file
+        else NGINX_CONFIGS
+    )
+    for path in managed_paths:
+        if path.exists() or path.is_symlink():
+            validate_managed_path(path, NGINX_CONFIG_DIR)
+            if path.is_symlink() or not path.is_file():
+                raise RuntimeError(f"Refusing to remove a non-regular Nginx path: {path}")
             content = path.read_text(encoding="utf-8")
-            if "Managed by mihomo-sub-generator. Do not edit." not in content:
+            if MANAGED_MARKER not in content:
                 raise RuntimeError(
                     f"Refusing to remove an Nginx file without the application marker: {path}"
                 )
-
-
-def _restore_default_site(access_mode: str, previously_disabled: bool | None) -> bool:
-    if access_mode != "ip" or previously_disabled is not True or DEFAULT_LINK.exists() or DEFAULT_LINK.is_symlink():
-        return False
-    if not DEFAULT_TARGET.is_file() or DEFAULT_LINK.parent.is_symlink():
-        return False
-    DEFAULT_LINK.parent.mkdir(parents=True, exist_ok=True)
-    DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
-    return True
 
 
 def remove_installation(
     *,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[str]:
-    """Remove the application and its dedicated TLS/Nginx resources.
+    """Remove the application and only its explicitly managed resources.
 
-    The Nginx package, unrelated virtual hosts, firewall rules and system
-    Python packages are deliberately left untouched.
+    Nginx itself (package and service), unrelated virtual hosts, the stock
+    default-site symlink, firewall rules and system Python packages are left
+    untouched.
     """
     _validate_managed_files()
     state = load_state(STATE_FILE)
@@ -147,17 +146,20 @@ def remove_installation(
                     f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
                 )
 
-    # Remove only the two Nginx vhosts owned by this installer.
-    for path in NGINX_CONFIGS:
-        _remove_path(path)
+    # Remove only the exact Nginx config recorded by this installation.
+    # Older state files did not record the path; retain a bounded legacy fallback.
+    managed_paths = (
+        (Path(state.nginx_config_file),)
+        if state.nginx_config_file
+        else NGINX_CONFIGS
+    )
+    manager = NginxConfigManager(nginx=NGINX, systemctl=SYSTEMCTL, config_dir=NGINX_CONFIG_DIR, runner=runner)
+    for path in managed_paths:
+        # A missing owned config is normal (for example, Nginx was removed
+        # separately). NginxConfigManager.remove() returns False and removal
+        # continues; an existing unowned or unsafe path still raises.
+        manager.remove(path)
 
-    restored_default = _restore_default_site(state.access_mode, state.nginx_default_site_disabled)
-    if (state.access_mode == "ip" and state.nginx_default_site_disabled is None
-            and not DEFAULT_LINK.exists() and not DEFAULT_LINK.is_symlink()):
-        warnings.append(
-            "Legacy install state does not record whether the stock Nginx default site "
-            "was disabled by this installer; it was left unchanged."
-        )
     _remove_path(DEPLOY_HOOK)
     _remove_path(RENEW_SERVICE)
     _remove_path(RENEW_TIMER)
@@ -167,26 +169,6 @@ def remove_installation(
     if daemon_reload.returncode != 0:
         detail = (daemon_reload.stderr or daemon_reload.stdout or "systemctl daemon-reload failed").strip()
         warnings.append("Could not reload systemd unit definitions: " + detail.splitlines()[-1])
-
-    # Test the remaining Nginx configuration before asking a running server to reload.
-    if Path(NGINX).is_file():
-        test = _run([NGINX, "-t"], timeout=30, runner=runner)
-        if test.returncode != 0:
-            detail = (test.stderr or test.stdout or "nginx -t failed").strip()
-            warnings.append(
-                "Nginx configuration test failed after removing the managed vhost; "
-                "Nginx was not reloaded: " + detail.splitlines()[-1]
-            )
-        else:
-            active = _run([SYSTEMCTL, "is-active", "--quiet", "nginx"], runner=runner)
-            if active.returncode == 0:
-                reload_result = _run([SYSTEMCTL, "reload", "nginx"], runner=runner)
-                if reload_result.returncode != 0:
-                    detail = (reload_result.stderr or reload_result.stdout or "").strip()
-                    warnings.append(
-                        "Could not reload Nginx: "
-                        + (detail.splitlines()[-1] if detail else "systemctl reload failed")
-                    )
 
     # These directories are exclusively allocated to this application's Certbot
     # installation; certificates are removed locally, not revoked at Let's Encrypt.
@@ -224,9 +206,7 @@ def remove_installation(
 
     print("Mihomo Subscription Generator has been removed.")
     print("Application, database, generated files, configuration and local certificates were deleted.")
-    print("Nginx package, unrelated Nginx sites, firewall rules and system packages were preserved.")
-    if restored_default:
-        print("The stock Nginx default site was re-enabled.")
+    print("Nginx package and service, all unrelated Nginx configuration, firewall rules and system packages were preserved.")
     if warnings:
         print("Removal completed with warnings:")
         for warning in warnings:

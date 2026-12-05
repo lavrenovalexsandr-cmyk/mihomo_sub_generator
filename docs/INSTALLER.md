@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It must not install Caddy or Docker.
+The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It may offer to install the Nginx package when absent, but it must never uninstall, purge, disable package ownership of, or otherwise remove Nginx. It must not install Caddy or Docker.
 
 Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
 
@@ -69,7 +69,7 @@ The **Remove** operation is deliberately all-or-nothing; it does not offer selec
 - deletes the dedicated ACME webroot, Certbot work/log directories, renewal units, deploy hook and only the Nginx vhost files owned by this application;
 - removes the dedicated system account and group when possible.
 
-For an IP-mode installation, the original stock Nginx default-site symlink is restored only when the install state explicitly records that this installer disabled it. Older state files do not contain that ownership record; in that case removal leaves the default-site state unchanged and reports a warning rather than guessing.
+The installer never disables, replaces, restores, or otherwise touches the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state and positively verified as generator-owned.
 
 The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. The locally stored certificates and private keys are deleted; a previously issued public certificate remains valid until expiry or separate revocation.
 
@@ -95,21 +95,21 @@ Let's Encrypt issues IP-address certificates using the `shortlived` profile. The
 
 An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` receives the certificate configured by the IPv4 default TLS server. Replacing that default certificate can break existing no-SNI clients or services.
 
-The current implementation is deliberately limited to a demonstrably fresh Nginx topology:
-- IP mode currently accepts public global IPv4 addresses only.
+The IP-mode implementation is deliberately conservative because IP-literal HTTPS clients do not send a usable SNI name:
+- IP mode accepts public global IPv4 addresses only.
 - If Nginx is absent, the installer asks before installing the distro `nginx` package.
-- It inspects the fully expanded `nginx -T` output and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the total active server-block count is exactly one for the enabled distro default site (or zero when no site is enabled). This also rejects extra HTTP-only server blocks introduced through other include paths.
-- Before disabling that stock default site, it asks for confirmation. On a later failure it removes its managed config and restores the original symlink. An Nginx package installed during a failed attempt is not automatically removed.
-- If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
+- It inspects the fully expanded `nginx -T` output. The expected `conf.d` include must exist, the dedicated generator config path must be unused, and there must be no existing HTTPS listener or exact `server_name` conflict for the requested IP.
+- Unrelated HTTP-only virtual hosts are allowed. They are not edited, disabled, or reordered. If an HTTPS listener already exists, IP mode stops before changing Nginx because installing an IP certificate as the no-SNI default would affect that existing TLS infrastructure.
+- It creates only `/etc/nginx/conf.d/mihomo-sub-generator-ip.conf`. The HTTP server matches the requested IP without claiming the HTTP default server. The HTTPS server uses the IPv4 TLS default only after proving that no HTTPS listener already exists; the existing stock HTTP default-site symlink remains untouched.
 - It stores Certbot's account, renewal configuration, and certificate material in the app-specific `/etc/mihomo-sub-generator/letsencrypt` directory. Its work files and logs are isolated under `/var/lib/mihomo-sub-generator`, while the Nginx-readable HTTP-01 webroot is isolated at `/var/lib/mihomo-sub-generator-acme`; it never runs `certbot renew` against the host-wide `/etc/letsencrypt` store.
-- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
-- Existing Nginx topology is inspected before the installer changes an existing service's active state. If later steps fail, rollback removes only files/directories it created, restores the stock default-site symlink, and restores the previous Nginx active/enabled state where the installer changed it.
+- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, and verifies the certificate contains the requested IP SAN.
+- Both IP and domain modes use the shared managed-config lifecycle manager. It creates or replaces only the generator-owned file, runs `nginx -t`, reloads only after successful validation, and restores the previous file if validation or reload fails. The installer records the exact config path in `/etc/mihomo-sub-generator/install.json` for later update and removal.
+- On a failed setup, rollback removes only files/directories created by the generator and restores the previous Nginx active/enabled state if the installer changed it. It never removes or edits unrelated vhosts.
 - The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
 - A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
 - The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-IP mode remains limited to a demonstrably fresh Nginx topology. Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
-
+Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
 - Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
@@ -124,8 +124,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
-5. Confirmation before any potentially disruptive Nginx default-server certificate change.
-6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
+5. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:
 - internal Uvicorn port;
@@ -141,23 +140,22 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 ## Nginx integration requirements
 
-Nginx is an existing shared service. The installer must:
+Nginx is a shared host service. The installer must follow these ownership rules without exception:
 
-1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
-2. Capture and inspect `nginx -T`, including included files and active server blocks.
-3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
-4. Back up every file before modifying it, preserving ownership and permissions.
-5. Use clearly marked managed snippets/includes for this application.
-6. Never create a second conflicting server block for an already configured hostname.
-7. For a domain, reuse the existing matching server block when safe; otherwise create a dedicated block only after proving that it does not conflict.
-8. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
-9. For IP mode, account for the no-SNI/default-certificate behavior described above.
-10. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
-11. Run `nginx -t` before reload. Reload only after a successful test.
-12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
-13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
+1. **Never uninstall, purge, or remove Nginx.** If the package is absent, offer to install the distribution package only after explicit confirmation. Application removal must never invoke APT removal/purge for Nginx or delete/disable Nginx's systemd unit.
+2. **Never modify configuration that the installer does not own.** Do not edit, overwrite, move, rename, unlink, chmod, chown, enable, or disable pre-existing Nginx configuration files or symlinks. This includes the stock files and symlink under `/etc/nginx/sites-available/` and `/etc/nginx/sites-enabled/`.
+3. Inspect `nginx -T`, including included files and active server blocks, to identify conflicts. Inspection must remain read-only.
+4. Create one clearly marked, dedicated config file for this application in the included `conf.d` directory. Record its exact path in installer state.
+5. The shared lifecycle manager may update or remove only that recorded file after verifying its location, regular-file status, and generator ownership marker. If ownership cannot be proven, stop and leave the file untouched.
+6. If the dedicated path already exists and is not positively verified as generator-owned, refuse to overwrite it.
+7. Never edit or reuse an existing vhost. Detect hostname/listener conflicts and stop rather than changing another site's configuration.
+8. For IP mode, account for the no-SNI/default-certificate behavior. If a safe dedicated config cannot be added without affecting existing TLS, refuse IP mode.
+9. Add HTTP-01 challenge handling only in the dedicated generator-owned vhost; do not alter existing redirects, locations, or ACME configuration.
+10. Run `nginx -t` before reload. Reload only after successful validation.
+11. Roll back only the dedicated file created or updated by this installer. If validation or reload fails, restore that file's prior content and permissions; never restore over a changed or unrelated file.
+12. On install failure and application removal, leave the Nginx package, Nginx service unit, all unrelated configuration files, all existing site symlinks, and firewall rules untouched.
 
-For IP mode, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
+For IP mode, the expected `conf.d` include is verified explicitly; any unexpected layout causes a safe refusal. The stock default site and its symlink are never changed, including during rollback or application removal. For domain mode, existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this flow.
 
 ## HTTPS and certificate lifecycle
 
@@ -250,8 +248,8 @@ Install a command named `mihomo-sub-generator`. It must be runnable at any time 
 3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
 4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
 5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
-6. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
-7. Exit.
+14. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
+14. Exit.
 
 The CLI must not expose secrets in normal status output. Logs must be redacted. Updates preserve persistent data. Uninstall uses the explicitly confirmed, complete removal described above and does not offer selective cleanup.
 
@@ -275,7 +273,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, Python versions, or Certbot versions. Select compatible dependencies and ACME tooling per distribution. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
-- Back up Nginx configuration and application state before changes.
+- Back up application state before changes. For an update, preserve the previous content and permissions of the single generator-owned Nginx config file; never copy, rewrite, or restore unrelated Nginx configuration.
 - Validate generated environment, systemd unit, Nginx configuration, TLS certificate, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
 - Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
@@ -314,6 +312,6 @@ Then rerun the test helper. The production installer separately installs `python
 3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
+14. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
 
 No production VPS changes are part of repository development.

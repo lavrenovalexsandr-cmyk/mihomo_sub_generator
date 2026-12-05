@@ -40,8 +40,9 @@ def test_removal_refuses_to_run_without_valid_install_state(monkeypatch, tmp_pat
         remove.remove_installation(runner=lambda *args, **kwargs: pytest.fail("must not run commands"))
 
 
-def test_full_removal_deletes_only_application_resources_and_restores_ip_default_site(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("nginx_configs_present", [True, False])
+def test_full_removal_deletes_only_application_resources_and_preserves_nginx(
+    monkeypatch, tmp_path, nginx_configs_present
 ):
     install_dir = tmp_path / "opt" / remove.APP_NAME
     state_dir = tmp_path / "var" / "lib" / remove.APP_NAME
@@ -77,8 +78,7 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
         "LE_LOGS_DIR": le_logs,
         "WEBROOT": webroot,
         "NGINX_CONFIGS": nginx_configs,
-        "DEFAULT_LINK": default_link,
-        "DEFAULT_TARGET": default_target,
+        "NGINX_CONFIG_DIR": nginx_dir,
         "NGINX": str(tmp_path / "nginx-binary-not-installed"),
     }.items():
         monkeypatch.setattr(remove, name, value)
@@ -92,14 +92,17 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
     unit_file.write_text(
         f"[Service]\nUser={remove.APP_NAME}\nWorkingDirectory={install_dir}\n"
     )
-    for path in nginx_configs:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
+    if nginx_configs_present:
+        for path in nginx_configs:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
     for path in (renew_service, renew_timer, deploy_hook):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("managed")
     default_target.parent.mkdir(parents=True, exist_ok=True)
     default_target.write_text("stock nginx default")
+    default_link.parent.mkdir(parents=True, exist_ok=True)
+    default_link.write_text("administrator-owned default-site file")
 
     monkeypatch.setattr(remove.pwd, "getpwnam", lambda _name: (_ for _ in ()).throw(KeyError()))
     monkeypatch.setattr(remove.grp, "getgrnam", lambda _name: (_ for _ in ()).throw(KeyError()))
@@ -112,6 +115,10 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
     warnings = remove.remove_installation(runner=fake_run)
 
     assert warnings == []
+    assert not any(
+        "apt-get" in command[0] and any(arg in {"remove", "purge"} for arg in command)
+        for command in calls
+    )
     assert not install_dir.exists()
     assert not state_dir.exists()
     assert not config_dir.exists()
@@ -121,29 +128,12 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
     assert not renew_timer.exists()
     assert not deploy_hook.exists()
     assert all(not path.exists() for path in nginx_configs)
-    assert default_link.is_symlink()
-    assert default_link.resolve() == default_target
+    assert default_link.is_file()
+    assert default_link.read_text() == "administrator-owned default-site file"
+    assert default_target.read_text() == "stock nginx default"
     assert [remove.SYSTEMCTL, "disable", "--now", f"{remove.APP_NAME}.service"] in calls
     assert [remove.SYSTEMCTL, "disable", "--now", renew_timer.name] in calls
     assert [remove.SYSTEMCTL, "stop", renew_service.name] in calls
     assert [remove.SYSTEMCTL, "daemon-reload"] in calls
 
 
-def test_removal_does_not_restore_default_site_for_domain_mode(monkeypatch, tmp_path):
-    target = tmp_path / "default"
-    target.write_text("default")
-    monkeypatch.setattr(remove, "DEFAULT_TARGET", target)
-    monkeypatch.setattr(remove, "DEFAULT_LINK", tmp_path / "enabled" / "default")
-    assert remove._restore_default_site("domain", True) is False
-    assert not (tmp_path / "enabled").exists()
-
-
-def test_ip_default_site_is_not_restored_when_legacy_state_does_not_record_it(
-    monkeypatch, tmp_path
-):
-    target = tmp_path / "default"
-    target.write_text("default")
-    monkeypatch.setattr(remove, "DEFAULT_TARGET", target)
-    monkeypatch.setattr(remove, "DEFAULT_LINK", tmp_path / "enabled" / "default")
-    assert remove._restore_default_site("ip", None) is False
-    assert not (tmp_path / "enabled").exists()

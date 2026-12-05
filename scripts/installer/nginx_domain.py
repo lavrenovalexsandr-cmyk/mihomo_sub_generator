@@ -11,6 +11,7 @@ from pathlib import Path
 from .commands import run_command
 from . import nginx_common
 from .validation import normalize_domain
+from .nginx_config import NginxConfigManager
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -185,7 +186,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
+def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
     """Issue a domain certificate and add only this domain's Nginx vhost."""
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
@@ -209,18 +210,16 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
     created_files: list[Path] = []
     certbot: Path | None = None
     timer_attempted = False
+    config_manager = NginxConfigManager()
     try:
         nginx_common.create_acme_directories(
             LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_dirs
         )
 
         ipv6 = ipv6_available()
-        _write_atomic(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
+        config_manager.install(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
         created_files.append(MANAGED_CONF)
-        _run([NGINX, "-t"])
-        if nginx_was_active:
-            _run([SYSTEMCTL, "reload", "nginx"])
-        else:
+        if not nginx_was_active:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
 
         certbot = _install_certbot()
@@ -246,9 +245,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
         if f"DNS:{domain}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
 
-        _write_atomic(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
-        _run([NGINX, "-t"])
-        _run([SYSTEMCTL, "reload", "nginx"])
+        config_manager.update(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
         _run([
             "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent", "--show-error",
             "--output", "/dev/null", "--max-time", "15",
@@ -266,20 +263,20 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> None:
                 subprocess.run([str(certbot), *LE_ARGS, "delete", "--non-interactive",
                                 "--cert-name", name], check=False, capture_output=True,
                                text=True, timeout=120)
+        if MANAGED_CONF in created_files:
+            config_manager.remove(MANAGED_CONF)
+            created_files.remove(MANAGED_CONF)
         for path in reversed(created_files):
             path.unlink(missing_ok=True)
         for path in reversed(created_dirs):
             shutil.rmtree(path, ignore_errors=True)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        test = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
-        if test.returncode == 0:
-            if nginx_was_active:
-                subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False,
+        if not nginx_was_active:
+            subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
+                           capture_output=True, text=True)
+            if not nginx_was_enabled:
+                subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
                                capture_output=True, text=True)
-            else:
-                subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
-                               capture_output=True, text=True)
-                if not nginx_was_enabled:
-                    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
-                                   capture_output=True, text=True)
         raise
+
+    return MANAGED_CONF
