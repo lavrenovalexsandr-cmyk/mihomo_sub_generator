@@ -222,7 +222,9 @@ def _apply_temporary_http_vhost(host: str) -> None:
 
 
 def _remove_temporary_http_vhost(host: str) -> None:
-    if not ACME_CONFIG.exists():
+    if not ACME_CONFIG.exists() and not ACME_CONFIG.is_symlink():
+        if ACME_ENABLED.exists() or ACME_ENABLED.is_symlink():
+            raise RuntimeError("Temporary ACME enabled symlink exists without its configuration; refusing to alter it")
         return
     content = _render_acme_vhost(host)
     if ACME_CONFIG.is_symlink() or ACME_CONFIG.read_text(encoding="utf-8") != content:
