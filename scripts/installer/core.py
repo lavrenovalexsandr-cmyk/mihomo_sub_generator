@@ -32,7 +32,7 @@ from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .nginx_vhost import apply_nginx_vhost, remove_nginx_vhost
-from .certbot import obtain_certificate, certificate_name, renewal_timer_status, renew_certificate
+from .certbot import obtain_certificate, certificate_name, ensure_renewal_timer, renew_certificate
 from .state import InstallState, load_state, save_state
 from .file_ops import atomic_write_text, restore_tree, write_new_text
 
@@ -343,12 +343,7 @@ def _ask_tls_certificate_paths(access_mode: str = "domain", access_host: str = "
         if choice == "1":
             _ensure_nginx_for_automatic_setup()
             certificate, key, _name = obtain_certificate(access_mode, access_host)
-            active, timer = renewal_timer_status()
-            if not active:
-                raise RuntimeError(
-                    "The certificate was issued, but no active Certbot renewal timer was detected. "
-                    "Enable the Certbot renewal timer before relying on automatic renewal."
-                )
+            timer = ensure_renewal_timer()
             print(f"Certbot automatic renewal timer: {timer}")
             return certificate, key
         if choice == "2":
@@ -987,9 +982,8 @@ def reinstall(
             if same_nginx_target:
                 certificate, certificate_key = state.nginx_certificate_file, state.nginx_key_file
                 if state.nginx_certificate_source == "letsencrypt":
-                    active, timer = renewal_timer_status()
-                    if not active:
-                        raise RuntimeError(f"Let's Encrypt renewal timer is not active ({timer})")
+                    timer = ensure_renewal_timer()
+                    print(f"Certbot automatic renewal timer: {timer}")
                     if state.certbot_certificate_name:
                         renew_certificate(state.certbot_certificate_name)
             else:
