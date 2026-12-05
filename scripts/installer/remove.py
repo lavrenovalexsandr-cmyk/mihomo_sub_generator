@@ -70,6 +70,9 @@ def _validate_managed_files() -> None:
     for root in (STATE_DIR, CONFIG_DIR):
         if root.is_symlink() or (root.exists() and os.path.ismount(root)):
             raise RuntimeError(f"Refusing to remove a symlink or mount point: {root}")
+    for directory in (INSTALL_DIR, LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
+        if directory.exists() and not directory.is_symlink() and os.path.ismount(directory):
+            raise RuntimeError(f"Refusing to recursively remove a mount point: {directory}")
 
     # A valid state file identifies this product installation and its TLS mode.
     load_state(STATE_FILE)
