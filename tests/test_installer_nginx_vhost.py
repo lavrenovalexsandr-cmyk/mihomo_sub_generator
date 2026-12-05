@@ -119,6 +119,38 @@ def test_apply_refuses_manual_edits_to_managed_config(monkeypatch, tmp_path):
         vhost.apply_nginx_vhost("domain", HOST, 49231, PATH, CERT, KEY, previous=previous)
 
 
+def test_apply_recreates_missing_managed_file_from_saved_state(monkeypatch, tmp_path):
+    config, link = _setup(monkeypatch, tmp_path)
+    previous = _state(config, link)
+    result = vhost.apply_nginx_vhost(
+        "domain", HOST, 49231, PATH, CERT, KEY, previous=previous
+    )
+
+    assert result == (str(config), str(link))
+    assert config.is_file()
+    assert link.is_symlink()
+    assert "proxy_pass http://127.0.0.1:49231;" in config.read_text(encoding="utf-8")
+
+
+def test_conflict_check_rejects_another_https_vhost(monkeypatch, tmp_path):
+    source = tmp_path / "other.conf"
+    source.write_text(
+        "server {\n    listen 443 ssl;\n    server_name generator.example.net;\n}\n",
+        encoding="utf-8",
+    )
+    dump = (
+        f"# configuration file {source}:\n"
+        "server {\n    listen 443 ssl;\n    server_name generator.example.net;\n}\n"
+    )
+    monkeypatch.setattr(
+        vhost, "run_command",
+        lambda *args, **kwargs: SimpleNamespace(stdout=dump, stderr=""),
+    )
+
+    with pytest.raises(RuntimeError, match="already claims"):
+        vhost._check_server_name_conflict(HOST)
+
+
 def test_remove_deletes_only_verified_managed_config(monkeypatch, tmp_path):
     config, link = _setup(monkeypatch, tmp_path)
     vhost.apply_nginx_vhost("domain", HOST, 38127, PATH, CERT, KEY)
