@@ -20,7 +20,7 @@ def normalize_domain(value: str) -> str:
     labels = value.split(".")
     if len(value) > 253 or len(labels) < 2 or any(
         not _DOMAIN_LABEL.fullmatch(label) for label in labels
-    ):
+    ) or not re.fullmatch(r"[a-z]{2,63}", labels[-1]):
         raise ValueError("A fully qualified DNS domain name is required")
     return value
 
