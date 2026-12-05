@@ -214,12 +214,32 @@ def _preflight_for_apply() -> None:
         raise RuntimeError(f"System account {SERVICE_USER!r} already exists; refusing to reuse it")
 
 
-def _ask_access_target() -> tuple[str, str]:
+def _ask_access_target(
+    current_mode: str | None = None, current_host: str | None = None
+) -> tuple[str, str]:
+    """Choose a public target, optionally keeping the saved installation target."""
+    keep_current = current_mode in {"ip", "domain"} and bool(current_host)
     while True:
-        print("Administrative UI access mode:")
-        print("  1) IP address")
-        print("  2) Domain name")
-        mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
+        if keep_current:
+            print("\nAdministrative UI access mode:")
+            print(f"  1) Keep current target ({current_mode}: {current_host})")
+            print("  2) Change to an IP address")
+            print("  3) Change to a domain name")
+            mode = input("Choose [1/2/3] (Enter = 1): ").strip().casefold()
+            if mode in {"", "1", "keep", "current"}:
+                return current_mode, current_host
+            if mode in {"2", "ip", "ip only"}:
+                mode = "1"
+            elif mode in {"3", "domain", "dns"}:
+                mode = "2"
+            else:
+                print("Invalid choice. Enter 1, 2 or 3.")
+                continue
+        else:
+            print("Administrative UI access mode:")
+            print("  1) IP address")
+            print("  2) Domain name")
+            mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
 
         if mode in {"2", "domain", "dns"}:
             host = input("Public domain name (example: panel.example.com): ").strip()
@@ -265,7 +285,6 @@ def _ask_access_target() -> tuple[str, str]:
                 print(f"Invalid IP: {exc}")
                 continue
         print(f"Invalid IP: {result.detail if result else 'not provided'}")
-
 
 def _ask_web_setup() -> str:
     while True:
@@ -812,25 +831,26 @@ def reinstall(
         raise RuntimeError("The saved service account or group is missing; refusing automatic repair") from exc
     if account.pw_gid != group.gr_gid or account.pw_uid != STATE_DIR.stat().st_uid:
         raise RuntimeError("Service account/group ownership mismatch; refusing reinstallation")
+    if access_mode is None and access_host is None:
+        access_mode, access_host = state.access_mode, state.access_host
+    elif access_mode not in {"ip", "domain"} or not access_host:
+        raise RuntimeError("Reinstall requires both an access mode and target")
+    if access_mode == "domain":
+        access_host = validate_domain(access_host)
+    else:
+        access_host = validate_ipv4(access_host)
+    target = check_target(
+        access_host if access_mode == "domain" else None,
+        access_host if access_mode == "ip" else None,
+    )
+    if target is None or not target.ok:
+        raise RuntimeError(target.detail if target else "Invalid access target")
+
     if not preserve_data:
         if username is None or password is None:
             raise RuntimeError("Clean reinstall requires new administrative credentials")
-        if access_mode not in {"ip", "domain"} or not access_host:
-            raise RuntimeError("Clean reinstall requires a new IP address or domain name")
         username = validate_admin_username(username)
         password = validate_admin_password(password)
-        if access_mode == "domain":
-            access_host = validate_domain(access_host)
-        else:
-            access_host = validate_ipv4(access_host)
-        target = check_target(
-            access_host if access_mode == "domain" else None,
-            access_host if access_mode == "ip" else None,
-        )
-        if target is None or not target.ok:
-            raise RuntimeError(target.detail if target else "Invalid access target")
-    else:
-        access_mode, access_host = state.access_mode, state.access_host
 
     had_unit = UNIT_FILE.is_file()
     old_route = bool(state.nginx_server_file and state.nginx_include_file)
@@ -902,17 +922,41 @@ def reinstall(
         _activate_and_check_service(new_port)
 
         if old_route and same_nginx_target:
+            # The saved installer-owned route is verified and updated in place.
             update_nginx_route(
                 state.nginx_server_file, state.nginx_include_file,
-                old_port, old_path, new_port, new_path, state.access_host,
+                old_port, old_path, new_port, new_path, access_host,
             )
             route_updated = True
-        else:
-            if old_route:
-                rollback_nginx_route(
-                    state.nginx_server_file, state.nginx_include_file, old_port, old_path
+        elif old_route:
+            # A previously managed route is an explicit opt-in to automatic Nginx
+            # integration. Move it to the newly selected target without asking the
+            # user to opt in again; configure_nginx_route validates the new HTTPS
+            # server and certificate before writing anything.
+            rollback_nginx_route(
+                state.nginx_server_file, state.nginx_include_file, old_port, old_path
+            )
+            old_route_removed = True
+            try:
+                route = _configure_automatic_nginx_route(
+                    access_mode, access_host, new_port, new_path
                 )
-                old_route_removed = True
+                if route is not None:
+                    server_file, include_file = route
+                    route_created = True
+                    updated_state = replace(
+                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                    )
+                    save_state(STATE_FILE, updated_state)
+            except Exception as exc:
+                print(f"Automatic Nginx reconfiguration was not applied: {exc}")
+                print("The previous managed route will be restored if reinstallation is cancelled.")
+                fallback = input("Continue without public web access? [Y/n] (Enter = yes): ").strip().lower()
+                if fallback in {"n", "no", "cancel"}:
+                    raise RuntimeError("Reinstallation cancelled after automatic Nginx reconfiguration failed") from exc
+        else:
+            # No installer-owned route is recorded. Do not infer ownership from
+            # an installed Nginx package or edit an unrelated virtual host.
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
@@ -1156,9 +1200,9 @@ def main() -> int:
                 print("Database, generated files, administrator credentials, secrets and local templates will be preserved.")
             else:
                 print("\nA CLEAN REINSTALL will reset the database, generated files, local templates, credentials and application secrets.")
-                print("A new public IP/domain target will be requested. Reinstallation never issues or replaces TLS certificates.")
+                print("You can keep the current public target or choose a new IP/domain. Reinstallation never issues or replaces TLS certificates.")
             print("A new internal port and secret administrative URL path will be generated.")
-            print("Any verified managed Nginx route will be updated to use the new values.")
+            print("Any verified installer-managed Nginx route will be updated or moved to the new target and generated values.")
             if mode == "clean":
                 if input("Type CLEAN to confirm the destructive clean reinstall: ").strip() != "CLEAN":
                     print("Clean reinstallation cancelled.")
@@ -1166,10 +1210,14 @@ def main() -> int:
             elif input("Continue with reinstallation? [y/N]: ").strip().lower() not in {"y", "yes"}:
                 print("Cancelled.")
                 return 0
-            username = password = access_mode = access_host = None
+            username = password = None
+            saved_state = _validate_lifecycle_paths()
+            access_mode, access_host = _ask_access_target(
+                current_mode=saved_state.access_mode,
+                current_host=saved_state.access_host,
+            )
             if mode == "clean":
                 username, password = _ask_credentials()
-                access_mode, access_host = _ask_access_target()
             try:
                 reinstall(
                     args.source_dir, preserve_data=(mode == "preserve"),
