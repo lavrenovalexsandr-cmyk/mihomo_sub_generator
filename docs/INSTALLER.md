@@ -253,7 +253,7 @@ Install a command named `mihomo-sub-generator`. It must be runnable at any time 
 6. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
 7. Exit.
 
-The CLI must not expose secrets in normal status output. Logs must be redacted. Update and uninstall must not remove persistent data unless the user explicitly chooses to do so.
+The CLI must not expose secrets in normal status output. Logs must be redacted. Updates preserve persistent data. Uninstall uses the explicitly confirmed, complete removal described above and does not offer selective cleanup.
 
 ## Supported operating systems and package handling
 
