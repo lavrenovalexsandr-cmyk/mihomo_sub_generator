@@ -136,6 +136,14 @@ class NginxConfigManager:
         if not path.exists() and not path.is_symlink():
             return False
         previous, previous_mode = _read_managed(path)
+
+        # Nginx may have been deliberately removed by the administrator.
+        # Ownership was verified above, so remove only this file without
+        # attempting a config test or service reload that cannot be performed.
+        if not Path(self.nginx).is_file() or not os.access(self.nginx, os.X_OK):
+            path.unlink()
+            return True
+
         path.unlink()
         try:
             self._validate_and_reload()
