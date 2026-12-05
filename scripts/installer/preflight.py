@@ -202,6 +202,43 @@ def detect_firewall(
     detail += " Install and configure a firewall manually (for example, UFW)."
     return Check("Firewall protection", False, detail, required=False)
 
+def collect_platform_checks(
+    *,
+    os_release_path: Path = Path("/etc/os-release"),
+    machine: str | None = None,
+    python_version: tuple[int, int] | None = None,
+    strict_os_release: bool = False,
+) -> list[Check]:
+    """Collect the platform requirements shared by diagnostics and apply mode."""
+    try:
+        os_info = parse_os_release(os_release_path.read_text(encoding="utf-8"))
+    except OSError:
+        if strict_os_release:
+            raise
+        os_info = {}
+
+    distro_ok = supported_distribution(os_info)
+    distro_name = os_info.get("PRETTY_NAME", "Unknown distribution")
+    actual_machine = machine or platform.machine()
+    arch = supported_architecture(actual_machine)
+    version = python_version or (sys.version_info.major, sys.version_info.minor)
+
+    return [
+        Check(
+            "Operating system", distro_ok,
+            f"{distro_name}; supported: Ubuntu Server 24.04 LTS, Debian 12 (Bookworm), or Debian 13 (Trixie)",
+        ),
+        Check(
+            "Architecture", arch is not None,
+            f"{actual_machine} ({arch or 'unsupported'}); supported: amd64, arm64",
+        ),
+        Check(
+            "Python", version >= (3, 11),
+            f"{version[0]}.{version[1]}; required: 3.11 or newer",
+        ),
+    ]
+
+
 def collect_checks(
     *,
     os_release_path: Path = Path("/etc/os-release"),
@@ -216,28 +253,11 @@ def collect_checks(
     ip: str | None = None,
     resolver: Callable = socket.getaddrinfo,
 ) -> list[Check]:
-    checks: list[Check] = []
-    try:
-        os_info = parse_os_release(os_release_path.read_text(encoding="utf-8"))
-    except OSError:
-        os_info = {}
-
-    distro_ok = supported_distribution(os_info)
-    distro_name = os_info.get("PRETTY_NAME", "Unknown distribution")
-    checks.append(Check(
-        "Operating system", distro_ok,
-        f"{distro_name}; supported: Ubuntu Server 24.04 LTS, Debian 12 (Bookworm), or Debian 13 (Trixie)",
-    ))
-
-    actual_machine = machine or platform.machine()
-    arch = supported_architecture(actual_machine)
-    checks.append(Check("Architecture", arch is not None,
-                        f"{actual_machine} ({arch or 'unsupported'}); supported: amd64, arm64"))
-
-    version = python_version or (sys.version_info.major, sys.version_info.minor)
-    python_ok = version >= (3, 11)
-    checks.append(Check("Python", python_ok,
-                        f"{version[0]}.{version[1]}; required: 3.11 or newer"))
+    checks = collect_platform_checks(
+        os_release_path=os_release_path,
+        machine=machine,
+        python_version=python_version,
+    )
 
     for command in ("apt-get", "systemctl", "nginx", "openssl", "curl"):
         path = command_exists(command)
