@@ -32,6 +32,7 @@ from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .nginx_vhost import apply_nginx_vhost, remove_nginx_vhost
+from .certbot import obtain_certificate, certificate_name, renewal_timer_status
 from .state import InstallState, load_state, save_state
 from .file_ops import atomic_write_text, restore_tree, write_new_text
 
@@ -314,7 +315,7 @@ def _ensure_nginx_for_automatic_setup() -> bool:
 
     print("\nNginx is not installed.")
     print("Automatic web setup requires Nginx. The installer can install the Nginx package.")
-    print("This will not issue or renew a TLS certificate. You must provide an existing certificate and key.")
+    print("After Nginx is ready, you can obtain a Let's Encrypt certificate or provide existing certificate and key.")
     answer = input("Install Nginx now? [Y/n] (Enter = yes): ").strip().casefold()
     if answer in {"n", "no"}:
         raise RuntimeError("Nginx installation was declined")
@@ -326,24 +327,29 @@ def _ensure_nginx_for_automatic_setup() -> bool:
     _run([SYSTEMCTL, "enable", "--now", "nginx"], timeout=120)
     _run([SYSTEMCTL, "is-active", "--quiet", "nginx"], timeout=30)
     print("Nginx was installed, enabled, and started.")
-    print("Nginx is ready. The installer can now create its dedicated virtual host using your existing certificate.")
+    print("Nginx is ready. The installer can now configure its dedicated virtual host.")
     return True
 
 
-def _ask_tls_certificate_paths() -> tuple[str, str]:
-    """Choose a TLS certificate source; issuance is intentionally a placeholder for now."""
+def _ask_tls_certificate_paths(access_mode: str, access_host: str) -> tuple[str, str]:
+    """Obtain/reuse a Let's Encrypt certificate or accept administrator-provided paths."""
     while True:
-        print("\nTLS certificate setup:")
-        print("  1) Obtain a new certificate (automatic issuance is not implemented yet)")
+        print("\\nTLS certificate setup:")
+        print("  1) Obtain or reuse a Let's Encrypt certificate (automatic renewal)")
         print("  2) Use an existing certificate and private key")
         print("  3) Cancel HTTPS setup")
-        choice = input("Choose [1/2/3] (Enter = 2): ").strip() or "2"
+        choice = input("Choose [1/2/3] (Enter = 1): ").strip() or "1"
 
         if choice == "1":
-            print("\nAutomatic certificate issuance is not implemented yet.")
-            print("No certificate was requested, installed, changed, or renewed.")
-            print("Choose option 2 to provide an existing certificate, or option 3 to cancel HTTPS setup.")
-            continue
+            certificate, key, _name = obtain_certificate(access_mode, access_host)
+            active, timer = renewal_timer_status()
+            if not active:
+                raise RuntimeError(
+                    "The certificate was issued, but no active Certbot renewal timer was detected. "
+                    "Enable the Certbot renewal timer before relying on automatic renewal."
+                )
+            print(f"Certbot automatic renewal timer: {timer}")
+            return certificate, key
         if choice == "2":
             certificate = input("Full-chain certificate path: ").strip()
             key = input("Private key path: ").strip()
@@ -355,6 +361,16 @@ def _ask_tls_certificate_paths() -> tuple[str, str]:
             raise RuntimeError("HTTPS setup was cancelled by the user")
         print("Invalid choice. Select 1, 2, or 3.")
 
+
+def _tls_state_fields(certificate: str, access_mode: str, access_host: str) -> dict:
+    if str(certificate).startswith("/etc/letsencrypt/live/"):
+        return {
+            "nginx_certificate_source": "letsencrypt",
+            "certbot_certificate_name": certificate_name(access_mode, access_host),
+        }
+    return {"nginx_certificate_source": "existing", "certbot_certificate_name": None}
+
+
 def _configure_automatic_nginx_route(
     access_mode: str, access_host: str, port: int, ui_path: str,
     certificate: str, certificate_key: str, *, previous: dict | None = None,
@@ -364,6 +380,7 @@ def _configure_automatic_nginx_route(
     return apply_nginx_vhost(
         access_mode, access_host, port, ui_path, certificate, certificate_key,
         previous=previous,
+        certificate_source=_tls_state_fields(certificate, access_mode, access_host)["nginx_certificate_source"],
     )
 
 
@@ -521,7 +538,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_include_file = None
         if web_choice == "automatic":
             try:
-                certificate, certificate_key = _ask_tls_certificate_paths()
+                certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
                 route = _configure_automatic_nginx_route(
                     access_mode, access_host, port, ui_path, certificate, certificate_key
                 )
@@ -535,6 +552,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                         nginx_enabled_file=nginx_include_file,
                         nginx_certificate_file=certificate,
                         nginx_key_file=certificate_key,
+                        **_tls_state_fields(certificate, access_mode, access_host),
                     )
                     try:
                         save_state(STATE_FILE, state)
@@ -904,6 +922,8 @@ def reinstall(
         nginx_enabled_file=state.nginx_enabled_file if same_nginx_target else None,
         nginx_certificate_file=state.nginx_certificate_file if same_nginx_target else None,
         nginx_key_file=state.nginx_key_file if same_nginx_target else None,
+        nginx_certificate_source=state.nginx_certificate_source if same_nginx_target else None,
+        certbot_certificate_name=state.certbot_certificate_name if same_nginx_target else None,
         standard_subscription_path=state.standard_subscription_path if preserve_data else None,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
@@ -974,6 +994,7 @@ def reinstall(
             updated_state = replace(
                 updated_state, nginx_config_file=config_file, nginx_enabled_file=enabled_file,
                 nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+                **_tls_state_fields(certificate, access_mode, access_host),
             )
             save_state(STATE_FILE, updated_state)
         elif old_route and same_nginx_target:
@@ -1001,6 +1022,7 @@ def reinstall(
                 updated_state = replace(
                     updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
                     nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+                    **_tls_state_fields(certificate, access_mode, access_host),
                 )
                 save_state(STATE_FILE, updated_state)
             except Exception as exc:
@@ -1061,6 +1083,7 @@ def reinstall(
                     state.access_mode, state.access_host, old_port, old_path,
                     state.nginx_certificate_file, state.nginx_key_file,
                     previous=updated_state.to_dict(), check_public_health=False,
+                    certificate_source=state.nginx_certificate_source or "existing",
                 )
             if had_unit:
                 _run([SYSTEMCTL, "start", f"{SERVICE_NAME}.service"], timeout=45)
@@ -1133,7 +1156,8 @@ def uninstall(preserve_data: bool) -> None:
             nginx_removed = True
             if preserve_data:
                 state = replace(state, nginx_config_file=None, nginx_enabled_file=None,
-                                nginx_certificate_file=None, nginx_key_file=None)
+                                nginx_certificate_file=None, nginx_key_file=None,
+                                nginx_certificate_source=None, certbot_certificate_name=None)
                 save_state(STATE_FILE, state)
         if state.nginx_server_file or state.nginx_include_file:
             if not state.nginx_server_file or not state.nginx_include_file:
