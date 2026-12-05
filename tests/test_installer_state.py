@@ -65,6 +65,18 @@ def test_state_rejects_incomplete_standalone_nginx_metadata():
         ).validate()
 
 
+def test_state_rejects_mixed_legacy_route_and_standalone_vhost_metadata():
+    with pytest.raises(ValueError, match="cannot coexist"):
+        sample_state(
+            nginx_server_file="/etc/nginx/sites-enabled/old.conf",
+            nginx_include_file="/etc/nginx/mihomo-sub-generator/route.conf",
+            nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf",
+            nginx_enabled_file="/etc/nginx/sites-enabled/mihomo-sub-generator.conf",
+            nginx_certificate_file="/etc/ssl/generator/fullchain.pem",
+            nginx_key_file="/etc/ssl/generator/privkey.pem",
+        ).validate()
+
+
 def test_ip_mode_accepts_ipv4_and_ipv6():
     sample_state(access_mode="ip", access_host="203.0.113.10").validate()
     sample_state(access_mode="ip", access_host="2001:db8::10").validate()
