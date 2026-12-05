@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12/13 VPS, with or without Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it creates one standalone, installer-owned Nginx HTTPS virtual host in a dedicated file. TLS setup offers two choices: obtain a new certificate or use an existing certificate/key supplied by the administrator. New-certificate issuance is currently a safe placeholder that performs no certificate or host changes; the existing-certificate option asks for the full-chain and private-key paths. Existing Nginx virtual hosts are never edited. If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. The installer does not currently issue, replace, or renew certificates and does not install Certbot, Caddy, or Docker. Automatic issuance and renewal are planned.
+The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it creates one standalone, installer-owned Nginx HTTPS virtual host in a dedicated file. TLS setup offers a Let's Encrypt certificate (with automatic renewal) or existing certificate/key paths supplied by the administrator. If Certbot is missing, the installer asks permission to install snapd when needed and then Certbot from Snap. DNS certificates use HTTP-01; IPv4 certificates use Certbot 5.4.0 or newer and the short-lived profile. The installer creates a temporary dedicated HTTP-01 server block for issuance, then retains only the challenge location in its managed vhost so renewals can continue. Existing Nginx virtual hosts are never edited or stopped. TCP 80 must be reachable from the public Internet; a local socket check cannot prove provider/firewall reachability, so the ACME challenge is the final verification. The installer does not change firewall rules. Existing-certificate mode asks for full-chain and private-key paths.
 
 ### One-command bootstrap
 
@@ -140,7 +140,7 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host:
 
 1. If Nginx is missing, offer to install and start it only after explicit user consent.
-2. Offer TLS setup choices: obtain a new certificate (currently a no-op placeholder) or use an existing certificate and private-key paths. Validate the existing certificate's expiry and exact SAN match for the selected DNS name or IPv4 address.
+2. Offer TLS setup choices: obtain/reuse a Let's Encrypt certificate or use existing certificate and private-key paths. For Let's Encrypt, offer Certbot installation if absent, verify local TCP 80 occupancy, reject HTTP server-name conflicts, use HTTP-01 webroot validation, and validate the resulting certificate's expiry and exact SAN match. IP certificates require Certbot 5.4.0 or newer and the short-lived profile. Existing certificates are also validated for expiry and exact SAN match.
 3. Create only the dedicated file `/etc/nginx/sites-available/mihomo-sub-generator.conf` and the symlink `/etc/nginx/sites-enabled/mihomo-sub-generator.conf`.
 4. Reject exact, wildcard, and regex HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
 5. Validate with `nginx -t`, reload Nginx, and check the HTTPS route. Restore the previous dedicated file/symlink on failure.
@@ -149,7 +149,7 @@ Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host
 8. Skip mode must not configure Nginx or Certbot.
 9. Never modify UFW, nftables, iptables, or provider firewall settings.
 
-The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Until automatic issuance and renewal are implemented, the administrator must provide and maintain existing certificates.
+The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Let's Encrypt certificates are renewed by Certbot's package timer; a deploy hook reloads Nginx only after successful renewal. The installer never forces renewal, revokes certificates, deletes Certbot accounts, or removes Certbot. Uninstall retains host-level certificate material; because the application-owned HTTP challenge route is removed with the application vhost, automatic renewal for that certificate will not work until the managed route is installed again.
 
 ## 3x-ui and subscription integration
 
@@ -242,12 +242,12 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Require root for installation and system-level management actions.
 - Support a preflight/check mode that makes no changes.
 - Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm) and Debian 13 (Trixie), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, or Python versions. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
-- Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
+- Check required tools, package manager, Nginx, systemd, local TCP listeners on ports 80/443, Certbot presence/version, DNS/IP routing, disk space, and existing paths before mutation. The local port check does not prove external reachability of TCP 80; the HTTP-01 challenge performs that verification.
 - Make changes in small stages and maintain a transaction log of files/services touched.
 - Back up Nginx configuration and application state before changes.
 - Validate generated environment, systemd unit, existing TLS certificate SAN, Nginx configuration, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
-- Do not automatically modify UFW/iptables/nftables. Report that public HTTPS access requires inbound TCP 443; automatic certificate issuance and renewal are planned but not implemented yet.
+- Do not automatically modify UFW/iptables/nftables. Public HTTPS access requires inbound TCP 443. Let's Encrypt HTTP-01 additionally requires inbound TCP 80 to reach this VPS. The installer does not change firewall or provider rules.
 
 ## Interactive install, reinstall and removal
 
