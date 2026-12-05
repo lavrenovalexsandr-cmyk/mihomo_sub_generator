@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 import re
 import shutil
 import subprocess
@@ -312,7 +311,7 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
         metadata = block.source.stat()
         atomic_write_text(
             block.source, updated, stat_mode(block.source),
-            uid=metadata.st_uid, gid=metadata.st_gid,
+            uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True,
         )
         server_modified = True
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
