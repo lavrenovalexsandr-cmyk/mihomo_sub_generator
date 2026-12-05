@@ -273,7 +273,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Detect the distribution from `/etc/os-release` and the architecture. Initially support Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), on amd64 and arm64. Use APT on both distributions, but do not assume identical package versions, package availability, default paths, service defaults, Python versions, or Certbot versions. Select compatible dependencies and ACME tooling per distribution. Unsupported releases, derivatives, architectures, or init systems must be rejected with a clear message rather than partially modified.
 - Check required tools, package manager, Nginx, systemd, ports 80/443, DNS/IP routing, disk space, and existing paths before mutation.
 - Make changes in small stages and maintain a transaction log of files/services touched.
-- Back up Nginx configuration and application state before changes.
+- Back up application state before changes. For an update, preserve the previous content and permissions of the single generator-owned Nginx config file; never copy, rewrite, or restore unrelated Nginx configuration.
 - Validate generated environment, systemd unit, Nginx configuration, TLS certificate, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
 - Do not automatically modify UFW/iptables/nftables. Report the required inbound ports (80 for HTTP-01 and 443 for HTTPS) and let the VPS administrator manage firewall/provider rules.
