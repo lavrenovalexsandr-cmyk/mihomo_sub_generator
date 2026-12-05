@@ -133,12 +133,14 @@ def test_collect_checks_rejects_unsupported_release_and_architecture(tmp_path):
 def test_check_target_validates_public_ip_and_resolves_domain():
     assert check_target(None, "8.8.8.8").ok
     assert not check_target(None, "192.168.1.10").ok
+    assert not check_target(None, "203.0.113.10").ok
+    assert not check_target(None, "2001:4860:4860::8888").ok
     assert not check_target(None, "not-an-ip").ok
 
     def resolver(*args, **kwargs):
         return [(None, None, None, None, ("8.8.8.8", 443))]
 
-    resolved = check_target("panel.example.com", None, resolver)
+    resolved = check_target(" Panel.Example.COM. ", None, resolver)
     assert resolved.ok
     assert "8.8.8.8" in resolved.detail
 
@@ -151,6 +153,7 @@ def test_check_target_validates_public_ip_and_resolves_domain():
 
 def test_check_target_rejects_invalid_domain_and_conflicting_arguments():
     assert not check_target("-invalid.example", None).ok
+    assert not check_target("bad..example.com", None).ok
     assert not check_target("panel.example.com", "8.8.8.8").ok
 
 
