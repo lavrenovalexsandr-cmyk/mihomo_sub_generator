@@ -121,17 +121,28 @@ def remove_installation(
 
     # Stop active units and disable enabled units before deleting their files.
     managed_units = (
-        (f"{APP_NAME}.service", UNIT_FILE),
-        (RENEW_TIMER.name, RENEW_TIMER),
-        (RENEW_SERVICE.name, RENEW_SERVICE),
+        (f"{APP_NAME}.service", UNIT_FILE, True),
+        (RENEW_TIMER.name, RENEW_TIMER, True),
+        (RENEW_SERVICE.name, RENEW_SERVICE, False),
     )
-    for unit, unit_file in managed_units:
+    for unit, unit_file, disable_unit in managed_units:
         active = _run([SYSTEMCTL, "is-active", "--quiet", unit], runner=runner)
-        enabled = _run([SYSTEMCTL, "is-enabled", "--quiet", unit], runner=runner)
-        if unit_file.exists() or unit_file.is_symlink() or active.returncode == 0 or enabled.returncode == 0:
-            result = _run([SYSTEMCTL, "disable", "--now", unit], runner=runner)
+        if disable_unit:
+            enabled = _run([SYSTEMCTL, "is-enabled", "--quiet", unit], runner=runner)
+            should_stop = (
+                unit_file.exists() or unit_file.is_symlink()
+                or active.returncode == 0 or enabled.returncode == 0
+            )
+            action = "disable"
+            command = [SYSTEMCTL, "disable", "--now", unit]
+        else:
+            should_stop = active.returncode == 0
+            action = "stop"
+            command = [SYSTEMCTL, "stop", unit]
+        if should_stop:
+            result = _run(command, runner=runner)
             if result.returncode != 0:
-                detail = (result.stderr or result.stdout or "systemctl disable --now failed").strip()
+                detail = (result.stderr or result.stdout or f"systemctl {action} failed").strip()
                 raise RuntimeError(
                     f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
                 )
