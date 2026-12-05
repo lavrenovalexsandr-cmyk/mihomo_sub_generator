@@ -290,7 +290,7 @@ def _ask_access_target(
 def _ask_web_setup() -> str:
     while True:
         print("\nExternal web access:")
-        print("  1) Configure automatically (existing Nginx HTTPS site only)")
+        print("  1) Configure a dedicated Nginx HTTPS virtual host (existing certificate required)")
         print("  2) Skip web-server configuration (install service without public access)")
         print("  3) Cancel the installation")
         choice = input("Choose [1/2/3] (Enter = 2): ").strip().lower()
@@ -326,8 +326,7 @@ def _ensure_nginx_for_automatic_setup() -> bool:
     _run([SYSTEMCTL, "enable", "--now", "nginx"], timeout=120)
     _run([SYSTEMCTL, "is-active", "--quiet", "nginx"], timeout=30)
     print("Nginx was installed, enabled, and started.")
-    print("To finish public access, configure a matching HTTPS server and certificate.")
-    print("Then run the installer again and choose Reinstall to add the application route.")
+    print("Nginx is ready. The installer can now create its dedicated virtual host using your existing certificate.")
     return True
 
 
@@ -526,11 +525,11 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                     try:
                         save_state(STATE_FILE, state)
                     except Exception:
-                        rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
+                        remove_nginx_vhost(state.to_dict())
                         raise
             except Exception as exc:
                 print(f"Automatic Nginx integration was not applied: {exc}")
-                print("No existing website, certificate, or unrelated Nginx location should be changed.")
+                print("No unrelated Nginx configuration file should be changed.")
                 fallback = input("Continue with the service installed but without public web access? [Y/n] (Enter = yes): ").strip().lower()
                 if fallback in {"n", "no", "cancel"}:
                     raise RuntimeError("Installation cancelled after automatic web integration could not be completed") from exc
@@ -985,13 +984,13 @@ def reinstall(
                 route = _configure_automatic_nginx_route(
                     access_mode, access_host, new_port, new_path, certificate, certificate_key
                 )
-                if route is not None:
-                    server_file, include_file = route
-                    route_created = True
-                    updated_state = replace(
-                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
-                    )
-                    save_state(STATE_FILE, updated_state)
+                server_file, include_file = route
+                vhost_created = True
+                updated_state = replace(
+                    updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
+                    nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+                )
+                save_state(STATE_FILE, updated_state)
             except Exception as exc:
                 print(f"Automatic Nginx reconfiguration was not applied: {exc}")
                 print("Reinstallation will be rolled back so the previous managed Nginx route remains available.")
@@ -1002,17 +1001,17 @@ def reinstall(
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
+                    certificate, certificate_key = _ask_tls_certificate_paths()
                     route = _configure_automatic_nginx_route(
-                        access_mode, access_host, new_port, new_path
+                        access_mode, access_host, new_port, new_path, certificate, certificate_key
                     )
-                    if route is not None:
-                        server_file, include_file = route
-                        route_created = True
-                        updated_state = replace(
-                            updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
-                            nginx_certificate_file=certificate, nginx_key_file=certificate_key,
-                        )
-                        save_state(STATE_FILE, updated_state)
+                    server_file, include_file = route
+                    vhost_created = True
+                    updated_state = replace(
+                        updated_state, nginx_config_file=server_file, nginx_enabled_file=include_file,
+                        nginx_certificate_file=certificate, nginx_key_file=certificate_key,
+                    )
+                    save_state(STATE_FILE, updated_state)
                 except Exception as exc:
                     print(f"Automatic Nginx integration was not applied: {exc}")
                     print("The application can remain installed on loopback without public access.")
@@ -1098,6 +1097,7 @@ def reinstall(
 def uninstall(preserve_data: bool) -> None:
     """Remove verified installer files, optionally retaining persistent state."""
     state = _validate_lifecycle_paths()
+    original_state = state
     if UNIT_FILE.is_symlink():
         raise RuntimeError("systemd unit is a symlink; refusing removal")
     unit_exists = UNIT_FILE.is_file()
@@ -1164,10 +1164,11 @@ def uninstall(preserve_data: bool) -> None:
             if unit_exists and not UNIT_FILE.exists() and saved_unit.exists():
                 shutil.copy2(saved_unit, UNIT_FILE)
             subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, timeout=30)
-            if nginx_removed and state.nginx_config_file:
+            if nginx_removed and original_state.nginx_config_file:
                 apply_nginx_vhost(
-                    state.access_mode, state.access_host, state.internal_port, state.ui_path,
-                    state.nginx_certificate_file, state.nginx_key_file,
+                    original_state.access_mode, original_state.access_host,
+                    original_state.internal_port, original_state.ui_path,
+                    original_state.nginx_certificate_file, original_state.nginx_key_file,
                 )
             elif nginx_removed:
                 restored_server, restored_include = configure_nginx_route(
