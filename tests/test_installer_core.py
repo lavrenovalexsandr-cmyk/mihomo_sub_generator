@@ -159,6 +159,49 @@ def test_web_setup_menu_accepts_automatic_and_cancel(monkeypatch):
     assert core._ask_web_setup() == "cancel"
 
 
+def test_ensure_nginx_returns_without_prompt_when_already_installed(monkeypatch, tmp_path):
+    nginx = tmp_path / "nginx"
+    nginx.write_text("#!/bin/sh\\n", encoding="utf-8")
+    monkeypatch.setattr(core, "NGINX", str(nginx))
+    monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("unexpected prompt"))
+    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: pytest.fail("unexpected package operation"))
+
+    assert core._ensure_nginx_for_automatic_setup() is False
+
+
+def test_ensure_nginx_offers_install_and_starts_service(monkeypatch, tmp_path, capsys):
+    nginx = tmp_path / "nginx"
+    monkeypatch.setattr(core, "NGINX", str(nginx))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if command == [core.APT_GET, "install", "-y", "nginx"]:
+            nginx.write_text("#!/bin/sh\\n", encoding="utf-8")
+
+    monkeypatch.setattr(core, "_run", fake_run)
+
+    assert core._ensure_nginx_for_automatic_setup() is True
+    assert calls == [
+        [core.APT_GET, "install", "-y", "nginx"],
+        [core.SYSTEMCTL, "enable", "--now", "nginx"],
+        [core.SYSTEMCTL, "is-active", "--quiet", "nginx"],
+    ]
+    output = capsys.readouterr().out
+    assert "Nginx was installed, enabled, and started." in output
+    assert "will not create an HTTPS site or issue a TLS certificate" in output
+
+
+def test_ensure_nginx_install_can_be_declined(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "NGINX", str(tmp_path / "nginx"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: pytest.fail("must not install"))
+
+    with pytest.raises(RuntimeError, match="Nginx installation was declined"):
+        core._ensure_nginx_for_automatic_setup()
+
+
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core, "_preflight_for_apply",

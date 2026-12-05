@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12/13 VPS, with or without Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it integrates with a compatible existing Nginx HTTPS server and reuses its certificate. It does not install Nginx or Certbot or manage certificate issuance and renewal. It never installs Caddy or Docker.
+The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it integrates with a compatible Nginx HTTPS server and reuses its certificate. If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. Installing Nginx does not create an HTTPS site or issue a certificate; TLS issuance and renewal remain administrator-managed. The installer never installs Certbot, Caddy, or Docker.
 
 ### One-command bootstrap
 
@@ -66,7 +66,7 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-After the local health check, the installer offers three choices: configure automatically, skip web-server configuration, or cancel the installation. Automatic mode reuses an existing compatible Nginx HTTPS site and its certificate. It does not install Nginx or Certbot or provision TLS. If automatic setup cannot be completed safely, the installer offers skip or cancel. Skip is a successful installation: the service remains active on loopback and manual proxy instructions are printed. The top-level lifecycle menu distinguishes a fresh install from reinstall and removal; it never silently treats an existing installation as a new deployment.
+After the local health check, the installer offers three choices: configure automatically, skip web-server configuration, or cancel the installation. Automatic mode reuses an existing compatible Nginx HTTPS site and its certificate. If Nginx is missing, the installer offers to install and start the Nginx package after explicit consent. This does not create an HTTPS site or issue a certificate. If automatic setup cannot be completed safely, the installer offers skip or cancel. Skip is a successful installation: the service remains active on loopback and manual proxy instructions are printed. The top-level lifecycle menu distinguishes a fresh install from reinstall and removal; it never silently treats an existing installation as a new deployment.
 
 Before any system changes, the interactive entry point shows a lifecycle menu: install, remove, reinstall, or exit. A fresh install is refused when managed paths already exist. Reinstall opens two modes. Reinstall while preserving data rebuilds the application and virtual environment, retains the database, generated files, administrator credentials, application secrets and local templates, and generates a new loopback port and secret UI path. Clean reinstall also rebuilds the runtime and generates a new port/path, but resets the database, generated files, local templates, administrator credentials and application secrets. Preserve-data mode retains the saved domain/IP. Clean reinstall asks for a new public IP/domain target and does not issue or replace certificates. If a verified managed Nginx route exists and the access target is unchanged, only its route include is atomically updated to the new port/path. If clean reinstall selects a different target, the old managed route is safely removed before the new target is configured; the new target must already have a compatible HTTPS server and certificate. The original server block and unrelated locations are left untouched. If no managed route exists, the installer offers automatic integration, skip, or cancel the reinstallation and restore the previous application version. The systemd unit, environment and state are updated, and a root-only rollback snapshot is kept before any changes. Removal offers a second menu: full removal or removal while preserving data. Preserving data removes the service, runtime code/venv, and managed Nginx route, but retains the application templates, database, generated files, environment, state metadata, and service account so reinstall can restore the runtime. Full removal deletes those retained files and the service account after verifying the installer-managed unit and Nginx route. The Nginx server and certificate remain administrator-managed host resources after application removal; only the application route is removed. Nginx removal is refused if either managed route file or the original server configuration has been changed manually.
 
@@ -90,7 +90,7 @@ The generator UI path, public Mihomo subscription handling, 3x-ui standard `subP
 
 Automatic mode is intended for a host where a compatible HTTPS Nginx server and certificate already exist.
 
-- The installer does not install Nginx or Certbot and does not issue, replace, or renew certificates.
+- If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. It never installs Certbot or issues, replaces, or renews certificates.
 - Domain mode selects the existing HTTPS server with an exact `server_name` match. IP mode selects the existing IPv4 `default_server` HTTPS block.
 - The selected server must be active, pass `nginx -t`, and present a certificate whose SAN contains the requested domain or IP.
 - The installer backs up the selected server file, adds only the managed secret-path route, validates the configuration, and reloads Nginx. On failure it restores the backup.
@@ -124,7 +124,7 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 Automatic web setup reuses an existing compatible Nginx HTTPS server only:
 
-1. Do not install Nginx or Certbot. Do not issue, replace, or renew certificates.
+1. If Nginx is missing, offer to install and start it only after explicit user consent. Never install Certbot or issue, replace, or renew certificates.
 2. Domain mode requires exactly one matching active HTTPS server with the requested exact `server_name`.
 3. IP mode requires an existing IPv4 `default_server` HTTPS block.
 4. The selected server must pass `nginx -t` and present an inspectable certificate whose SAN contains the requested DNS name or IP.

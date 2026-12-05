@@ -32,7 +32,7 @@ from .commands import run_command
 from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
-from .nginx_shared import BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
+from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
 
 
@@ -281,6 +281,34 @@ def _ask_web_setup() -> str:
         print("Invalid choice. Enter 1, 2 or 3.")
 
 
+def _ensure_nginx_for_automatic_setup() -> bool:
+    """Offer to install Nginx when automatic web integration was explicitly selected.
+
+    Returns True only when this call installed Nginx. TLS vhosts and certificates
+    remain administrator-managed and are never provisioned here.
+    """
+    if Path(NGINX).is_file():
+        return False
+
+    print("\nNginx is not installed.")
+    print("Automatic web setup requires Nginx. The installer can install the Nginx package.")
+    print("This will not create an HTTPS site or issue a TLS certificate.")
+    answer = input("Install Nginx now? [Y/n] (Enter = yes): ").strip().casefold()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Nginx installation was declined")
+
+    _run([APT_GET, "install", "-y", "nginx"], timeout=900)
+    if not Path(NGINX).is_file():
+        raise RuntimeError("Nginx package installation completed, but the nginx executable was not found")
+
+    _run([SYSTEMCTL, "enable", "--now", "nginx"], timeout=120)
+    _run([SYSTEMCTL, "is-active", "--quiet", "nginx"], timeout=30)
+    print("Nginx was installed, enabled, and started.")
+    print("To finish public access, configure a matching HTTPS server and certificate.")
+    print("Then run the installer again and choose Reinstall to add the application route.")
+    return True
+
+
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
     print("\nManual Nginx integration:")
     print("Paste the following locations directly inside the existing matching HTTPS server block.")
@@ -409,6 +437,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_include_file = None
         if web_choice == "automatic":
             try:
+                _ensure_nginx_for_automatic_setup()
                 nginx_server_file, nginx_include_file = configure_nginx_route(
                     access_mode, access_host, port, ui_path
                 )
