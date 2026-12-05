@@ -40,7 +40,7 @@ The default invocation is a read-only plan. To perform the initial deployment, r
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply mode asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public access target: public IPv4 address or DNS domain. Domain names are normalized to ASCII IDNA form and must resolve in DNS before deployment continues. The password is never accepted as a command-line argument.
+The apply mode first displays an interactive menu with **Install** and **Remove**. Install asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public access target: public IPv4 address or DNS domain. Remove requires the operator to type `REMOVE` before proceeding. Domain names are normalized to ASCII IDNA form and must resolve in DNS before deployment continues. The password is never accepted as a command-line argument.
 
 The core stage:
 - refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
@@ -57,6 +57,21 @@ The core stage:
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
 After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain a Let's Encrypt certificate, verify the certificate and proxied login endpoint, and install a daily renewal timer. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+
+### Complete removal
+
+The **Remove** operation is deliberately all-or-nothing; it does not offer selective cleanup options. After the explicit `REMOVE` confirmation, it:
+
+- stops and disables the application service and the dedicated Certbot renewal timer/service;
+- removes the application code and its virtual environment from `/opt/mihomo-sub-generator`;
+- deletes the SQLite database, generated output and other mutable application data under `/var/lib/mihomo-sub-generator`;
+- deletes protected application configuration, credentials, secrets and the dedicated Certbot account/certificate store under `/etc/mihomo-sub-generator`;
+- deletes the dedicated ACME webroot, Certbot work/log directories, renewal units, deploy hook and only the Nginx vhost files owned by this application;
+- removes the dedicated system account and group when possible.
+
+For an IP-mode installation, the original stock Nginx default-site symlink is restored only when the install state explicitly records that this installer disabled it. Older state files do not contain that ownership record; in that case removal leaves the default-site state unchanged and reports a warning rather than guessing.
+
+The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. The locally stored certificates and private keys are deleted; a previously issued public certificate remains valid until expiry or separate revocation.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
@@ -235,7 +250,7 @@ Install a command named `mihomo-sub-generator`. It must be runnable at any time 
 3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
 4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
 5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
-6. Uninstall: show exactly what will be removed; preserve user data by default and require explicit confirmation for deletion.
+6. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
 7. Exit.
 
 The CLI must not expose secrets in normal status output. Logs must be redacted. Update and uninstall must not remove persistent data unless the user explicitly chooses to do so.
