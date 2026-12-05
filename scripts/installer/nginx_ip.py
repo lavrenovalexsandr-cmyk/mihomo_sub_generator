@@ -125,50 +125,41 @@ def _check_fresh_nginx_topology(
     default_link: Path = DEFAULT_LINK,
     default_target: Path = DEFAULT_TARGET,
     managed_conf: Path = MANAGED_CONF,
+    ip: str | None = None,
 ) -> None:
-    """Allow only the distro stock default site; refuse all custom vhosts."""
+    """Check that IP TLS can be added without changing any existing vhost.
+
+    IP literals do not send TLS SNI, so this config must own the default TLS
+    certificate. Existing HTTPS listeners therefore cause a safe refusal.
+    Existing HTTP-only sites are allowed and remain untouched.
+    """
     include_line = f"include {conf_dir}/*.conf;"
     if include_line not in dump:
-        raise RuntimeError("Nginx does not include the expected conf.d directory; refusing to guess an insertion point")
+        raise RuntimeError(
+            "Nginx does not include the expected conf.d directory; refusing to guess an insertion point"
+        )
     if managed_conf.exists() or managed_conf.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {managed_conf}")
-    if any(path.is_file() for path in conf_dir.glob("*.conf")):
-        raise RuntimeError("Custom Nginx conf.d files exist; refusing to change the default TLS server")
-    enabled = list(sites_enabled.iterdir()) if sites_enabled.is_dir() else []
-    if enabled:
-        if enabled != [default_link] or not default_link.is_symlink():
-            raise RuntimeError("Non-default Nginx sites are enabled; refusing to take over the default server")
-        try:
-            target = default_link.resolve(strict=True)
-        except OSError as exc:
-            raise RuntimeError("Cannot resolve the stock Nginx default-site symlink") from exc
-        if target != default_target:
-            raise RuntimeError("The enabled Nginx default site is not the distro stock site")
 
-    # Strip comments before examining directives so examples never count.
-    uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
-
-    # An existing TLS listener means the no-SNI certificate selection is not
-    # ours to change. Directives may share a line with a block opener.
+    uncommented = "\\n".join(line.split("#", 1)[0] for line in dump.splitlines())
     active_tls_listeners = re.findall(
-        r"(?<![A-Za-z0-9_])listen\s+[^;{}]*?\b443\b[^;{}]*;",
+        r"(?<![A-Za-z0-9_])listen\\s+[^;{}]*?\\b443\\b[^;{}]*;",
         uncommented,
     )
     if active_tls_listeners:
-        raise RuntimeError("An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate")
-
-    # Count every active server block in the fully expanded nginx -T output.
-    # A fresh host has either the single enabled distro default vhost or none;
-    # any additional block may be an HTTP-only/custom vhost from another include.
-    active_server_blocks = re.findall(
-        r"(?<![A-Za-z0-9_])server\s*\{",
-        uncommented,
-    )
-    expected_server_blocks = 1 if enabled else 0
-    if len(active_server_blocks) != expected_server_blocks:
         raise RuntimeError(
-            "Unexpected Nginx server blocks exist outside the stock default site; refusing to replace listeners"
+            "An HTTPS listener already exists; IP mode cannot safely replace its no-SNI certificate"
         )
+
+    if ip is not None:
+        ip = validate_ipv4(ip)
+        for directive in re.findall(
+            r"(?<![A-Za-z0-9_])server_name\\s+([^;]+);", uncommented
+        ):
+            if ip in {name.lower() for name in directive.split()}:
+                raise RuntimeError(
+                    f"Nginx already has a virtual host for {ip}; refusing to create a duplicate"
+                )
 
 
 def _write_atomic(path: Path, content: str, mode: int = 0o644) -> None:
@@ -215,7 +206,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
     # Do not start a pre-existing stopped Nginx instance just to discover that
     # its virtual-host topology is incompatible.
     dump = _nginx_dump()
-    _check_fresh_nginx_topology(dump)
+    _check_fresh_nginx_topology(dump, ip=ip)
 
     nginx_was_active = subprocess.run(
         [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
