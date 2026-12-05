@@ -25,6 +25,7 @@ LE_CONFIG_DIR = CONFIG_DIR / "letsencrypt"
 LE_WORK_DIR = STATE_DIR / "letsencrypt-work"
 LE_LOGS_DIR = STATE_DIR / "letsencrypt-logs"
 WEBROOT = Path("/var/lib") / f"{APP_NAME}-acme"
+NGINX_CONFIG_DIR = Path("/etc/nginx/conf.d")
 NGINX_CONFIGS = (
     Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf"),
     Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf"),
