@@ -309,6 +309,23 @@ def _ensure_nginx_for_automatic_setup() -> bool:
     return True
 
 
+def _configure_automatic_nginx_route(
+    access_mode: str, access_host: str, port: int, ui_path: str
+) -> tuple[str, str] | None:
+    """Install Nginx if needed, but add a route only to a ready HTTPS site.
+
+    A newly installed Nginx package has no administrator-configured HTTPS
+    virtual host or certificate. In that case, keep the application on
+    loopback and let the administrator finish TLS setup before Reinstall.
+    """
+    nginx_was_installed = _ensure_nginx_for_automatic_setup()
+    if nginx_was_installed:
+        print("Nginx is ready, but public access was not configured.")
+        print("Create a matching HTTPS server and install its certificate, then choose Reinstall.")
+        return None
+    return configure_nginx_route(access_mode, access_host, port, ui_path)
+
+
 def _manual_proxy_instructions(port: int, ui_path: str) -> None:
     print("\nManual Nginx integration:")
     print("Paste the following locations directly inside the existing matching HTTPS server block.")
@@ -437,20 +454,23 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_include_file = None
         if web_choice == "automatic":
             try:
-                _ensure_nginx_for_automatic_setup()
-                nginx_server_file, nginx_include_file = configure_nginx_route(
+                route = _configure_automatic_nginx_route(
                     access_mode, access_host, port, ui_path
                 )
-                state = replace(
-                    state,
-                    nginx_server_file=nginx_server_file,
-                    nginx_include_file=nginx_include_file,
-                )
-                try:
-                    save_state(STATE_FILE, state)
-                except Exception:
-                    rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
-                    raise
+                if route is None:
+                    web_choice = "skip"
+                else:
+                    nginx_server_file, nginx_include_file = route
+                    state = replace(
+                        state,
+                        nginx_server_file=nginx_server_file,
+                        nginx_include_file=nginx_include_file,
+                    )
+                    try:
+                        save_state(STATE_FILE, state)
+                    except Exception:
+                        rollback_nginx_route(nginx_server_file, nginx_include_file, port, ui_path)
+                        raise
             except Exception as exc:
                 print(f"Automatic Nginx integration was not applied: {exc}")
                 print("No existing website, certificate, or unrelated Nginx location should be changed.")
@@ -903,14 +923,16 @@ def reinstall(
             web_choice = _ask_web_setup()
             if web_choice == "automatic":
                 try:
-                    server_file, include_file = configure_nginx_route(
+                    route = _configure_automatic_nginx_route(
                         access_mode, access_host, new_port, new_path
                     )
-                    route_created = True
-                    updated_state = replace(
-                        updated_state, nginx_server_file=server_file, nginx_include_file=include_file
-                    )
-                    save_state(STATE_FILE, updated_state)
+                    if route is not None:
+                        server_file, include_file = route
+                        route_created = True
+                        updated_state = replace(
+                            updated_state, nginx_server_file=server_file, nginx_include_file=include_file
+                        )
+                        save_state(STATE_FILE, updated_state)
                 except Exception as exc:
                     print(f"Automatic Nginx integration was not applied: {exc}")
                     print("The application can remain installed on loopback without public access.")
