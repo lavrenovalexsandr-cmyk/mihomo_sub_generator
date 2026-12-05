@@ -117,6 +117,12 @@ def remove_installation(
         _remove_path(path)
 
     restored_default = _restore_default_site(state.access_mode, state.nginx_default_site_disabled)
+    if (state.access_mode == "ip" and state.nginx_default_site_disabled is None
+            and not DEFAULT_LINK.exists() and not DEFAULT_LINK.is_symlink()):
+        warnings.append(
+            "Legacy install state does not record whether the stock Nginx default site "
+            "was disabled by this installer; it was left unchanged."
+        )
     _remove_path(DEPLOY_HOOK)
     _remove_path(RENEW_SERVICE)
     _remove_path(RENEW_TIMER)
