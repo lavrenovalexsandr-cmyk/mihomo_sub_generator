@@ -265,7 +265,7 @@ def test_tls_certificate_new_choice_uses_certbot_and_checks_renewal(monkeypatch,
         "/etc/letsencrypt/live/mihomo-sub-generator-0123456789ab/privkey.pem",
         "mihomo-sub-generator-0123456789ab",
     ))
-    monkeypatch.setattr(core, "renewal_timer_status", lambda: (True, "snap.certbot.renew.timer"))
+    monkeypatch.setattr(core, "ensure_renewal_timer", lambda: "snap.certbot.renew.timer")
     monkeypatch.setattr("builtins.input", lambda _prompt: "1")
 
     paths = core._ask_tls_certificate_paths("domain", "panel.example.com")
