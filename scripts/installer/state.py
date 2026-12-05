@@ -24,6 +24,7 @@ _ALLOWED_FIELDS = {
     "nginx_server_file",
     "nginx_include_file",
     "standard_subscription_path",
+    "nginx_default_site_disabled",
 }
 
 
@@ -38,6 +39,7 @@ class InstallState:
     nginx_server_file: str | None = None
     nginx_include_file: str | None = None
     standard_subscription_path: str | None = None
+    nginx_default_site_disabled: bool | None = None
 
     def validate(self) -> None:
         if not isinstance(self.schema_version, int) or isinstance(self.schema_version, bool) or self.schema_version != 1:
@@ -80,6 +82,9 @@ class InstallState:
             datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
         except (AttributeError, ValueError) as exc:
             raise ValueError("created_at must be an ISO-8601 timestamp") from exc
+
+        if self.nginx_default_site_disabled is not None and not isinstance(self.nginx_default_site_disabled, bool):
+            raise ValueError("nginx_default_site_disabled must be a boolean or null")
 
         for field_name in ("nginx_server_file", "nginx_include_file"):
             value = getattr(self, field_name)
