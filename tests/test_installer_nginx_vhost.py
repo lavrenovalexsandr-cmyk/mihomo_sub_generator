@@ -167,6 +167,28 @@ def test_conflict_check_rejects_another_https_vhost(monkeypatch, tmp_path):
         vhost._check_server_name_conflict(HOST)
 
 
+def test_failed_nginx_validation_restores_previous_vhost(monkeypatch, tmp_path):
+    config, link = _setup(monkeypatch, tmp_path)
+    vhost.apply_nginx_vhost("domain", HOST, 38127, PATH, CERT, KEY)
+    previous = _state(config, link)
+    old_content = config.read_text(encoding="utf-8")
+
+    def fail_new_validation(command, **kwargs):
+        if command == [vhost.NGINX, "-t"]:
+            raise RuntimeError("simulated nginx syntax error")
+        return SimpleNamespace(stdout="", stderr="")
+
+    monkeypatch.setattr(vhost, "run_command", fail_new_validation)
+    with pytest.raises(RuntimeError, match="previous managed configuration was restored"):
+        vhost.apply_nginx_vhost(
+            "domain", HOST, 49231, PATH, CERT, KEY, previous=previous
+        )
+
+    assert config.read_text(encoding="utf-8") == old_content
+    assert link.is_symlink()
+    assert link.resolve() == config
+
+
 def test_remove_deletes_only_verified_managed_config(monkeypatch, tmp_path):
     config, link = _setup(monkeypatch, tmp_path)
     vhost.apply_nginx_vhost("domain", HOST, 38127, PATH, CERT, KEY)
