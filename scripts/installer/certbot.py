@@ -192,14 +192,17 @@ def _apply_temporary_http_vhost(host: str) -> None:
     WEBROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
     challenge = WEBROOT / ".well-known" / "acme-challenge"
     challenge.mkdir(mode=0o755, parents=True, exist_ok=True)
-    atomic_write_text(ACME_CONFIG, _render_acme_vhost(host), 0o644)
-    ACME_ENABLED.symlink_to(ACME_CONFIG)
+    content = _render_acme_vhost(host)
     try:
+        atomic_write_text(ACME_CONFIG, content, 0o644)
+        ACME_ENABLED.symlink_to(ACME_CONFIG)
         _run([NGINX, "-t"], timeout=30)
         _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
     except Exception:
-        ACME_ENABLED.unlink(missing_ok=True)
-        ACME_CONFIG.unlink(missing_ok=True)
+        if ACME_ENABLED.is_symlink() and ACME_ENABLED.resolve(strict=False) == ACME_CONFIG:
+            ACME_ENABLED.unlink()
+        if ACME_CONFIG.is_file() and not ACME_CONFIG.is_symlink() and ACME_CONFIG.read_text(encoding="utf-8") == content:
+            ACME_CONFIG.unlink()
         check = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True, timeout=30)
         if check.returncode == 0:
             subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True, timeout=30)
@@ -209,17 +212,31 @@ def _apply_temporary_http_vhost(host: str) -> None:
 def _remove_temporary_http_vhost(host: str) -> None:
     if not ACME_CONFIG.exists():
         return
-    if ACME_CONFIG.is_symlink() or ACME_CONFIG.read_text(encoding="utf-8") != _render_acme_vhost(host):
+    content = _render_acme_vhost(host)
+    if ACME_CONFIG.is_symlink() or ACME_CONFIG.read_text(encoding="utf-8") != content:
         raise RuntimeError("Temporary ACME Nginx configuration was changed manually; refusing to remove it")
     if ACME_ENABLED.is_symlink():
         if ACME_ENABLED.resolve(strict=False) != ACME_CONFIG:
             raise RuntimeError("Temporary ACME Nginx symlink points elsewhere; refusing to remove it")
-        ACME_ENABLED.unlink()
     elif ACME_ENABLED.exists():
         raise RuntimeError("Temporary ACME enabled path was replaced; refusing to remove it")
+
     ACME_CONFIG.unlink()
-    _run([NGINX, "-t"], timeout=30)
-    _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
+    if ACME_ENABLED.is_symlink():
+        ACME_ENABLED.unlink()
+    try:
+        _run([NGINX, "-t"], timeout=30)
+        _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
+    except Exception as exc:
+        # Restore only the exact temporary paths we just removed.
+        if not ACME_CONFIG.exists() and not ACME_CONFIG.is_symlink():
+            atomic_write_text(ACME_CONFIG, content, 0o644)
+        if not ACME_ENABLED.exists() and not ACME_ENABLED.is_symlink():
+            ACME_ENABLED.symlink_to(ACME_CONFIG)
+        check = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True, timeout=30)
+        if check.returncode == 0:
+            subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False, capture_output=True, text=True, timeout=30)
+        raise RuntimeError(f"Could not remove temporary ACME Nginx configuration; it was restored: {exc}") from exc
 
 
 def _existing_valid_certificate(mode: str, host: str, cert_name: str) -> tuple[str, str] | None:
