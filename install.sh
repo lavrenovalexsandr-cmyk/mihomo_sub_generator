@@ -88,14 +88,13 @@ for required in \
 done
 
 cd "${SOURCE_DIR}"
-# The bootstrap is piped to bash, so its original stdin contains the script.
-# Replace stdin with the controlling terminal before starting the interactive installer.
+# The bootstrap is piped to bash, so the shell's original stdin is not
+# available for prompts. Redirect the Python process directly from the TTY.
 if [[ ! -r /dev/tty ]]; then
     echo "An interactive terminal is required to run the installer." >&2
     echo "Run this command from an interactive SSH or local terminal." >&2
     exit 2
 fi
-exec </dev/tty
 
 echo "Starting the interactive installer..."
-python3 -m scripts.installer.core --apply --source-dir "${SOURCE_DIR}"
+python3 -m scripts.installer.core --apply --source-dir "${SOURCE_DIR}" </dev/tty
