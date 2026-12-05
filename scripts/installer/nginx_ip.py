@@ -141,9 +141,9 @@ def _check_fresh_nginx_topology(
     if managed_conf.exists() or managed_conf.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {managed_conf}")
 
-    uncommented = "\\n".join(line.split("#", 1)[0] for line in dump.splitlines())
+    uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
     active_tls_listeners = re.findall(
-        r"(?<![A-Za-z0-9_])listen\\s+[^;{}]*?\\b443\\b[^;{}]*;",
+        r"(?<![A-Za-z0-9_])listen\s+[^;{}]*?\b443\b[^;{}]*;",
         uncommented,
     )
     if active_tls_listeners:
@@ -154,7 +154,7 @@ def _check_fresh_nginx_topology(
     if ip is not None:
         ip = validate_ipv4(ip)
         for directive in re.findall(
-            r"(?<![A-Za-z0-9_])server_name\\s+([^;]+);", uncommented
+            r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented
         ):
             if ip in {name.lower() for name in directive.split()}:
                 raise RuntimeError(
