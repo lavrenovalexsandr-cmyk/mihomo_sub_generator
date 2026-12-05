@@ -124,8 +124,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
-5. Confirmation before any potentially disruptive Nginx default-server certificate change.
-6. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
+5. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:
 - internal Uvicorn port;
@@ -146,7 +145,7 @@ Nginx is an existing shared service. The installer must:
 1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
 2. Capture and inspect `nginx -T`, including included files and active server blocks.
 3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
-4. Back up every file before modifying it, preserving ownership and permissions.
+4. Never modify an existing unrelated Nginx file. Before replacing the generator-owned file, retain its previous content and permissions so the manager can roll back atomically.
 5. Use one clearly marked, dedicated Nginx config file for this application. Record its exact path in installer state so install, future update/reinstall, and removal share the same lifecycle manager.
 6. Never create a second conflicting server block for an already configured hostname.
 7. Never edit or reuse an existing vhost. Create one dedicated generator-owned file in the included `conf.d` directory only after checking hostname/listener conflicts.
