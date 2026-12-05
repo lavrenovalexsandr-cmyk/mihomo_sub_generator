@@ -16,6 +16,14 @@ def config(body="return 404;"):
     return f"{MANAGED_MARKER}\nserver {{\n    listen 8080;\n    location / {{ {body} }}\n}}\n"
 
 
+def fake_nginx(tmp_path):
+    """Create an executable placeholder; runner mocks all subprocess calls."""
+    binary = tmp_path / "nginx"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    return str(binary)
+
+
 def test_install_creates_only_managed_config_and_validates(tmp_path):
     conf_dir = tmp_path / "conf.d"
     conf_dir.mkdir()
@@ -103,17 +111,18 @@ def test_remove_deletes_only_owned_config_after_validation(tmp_path):
     unrelated = conf_dir / "unrelated.conf"
     unrelated.write_text("server {}")
     calls = []
+    nginx = fake_nginx(tmp_path)
     def runner(command, **kwargs):
         calls.append(command)
         return completed()
     manager = NginxConfigManager(
-        nginx="/usr/sbin/nginx", systemctl="/usr/bin/systemctl",
+        nginx=nginx, systemctl="/usr/bin/systemctl",
         config_dir=conf_dir, runner=runner,
     )
     assert manager.remove(path) is True
     assert not path.exists()
     assert unrelated.read_text() == "server {}"
-    assert calls[0] == ["/usr/sbin/nginx", "-t"]
+    assert calls[0] == [nginx, "-t"]
 
 
 def test_remove_restores_owned_config_if_validation_fails(tmp_path):
@@ -123,19 +132,20 @@ def test_remove_restores_owned_config_if_validation_fails(tmp_path):
     original = config()
     path.write_text(original)
     calls = []
+    nginx = fake_nginx(tmp_path)
     def runner(command, **kwargs):
         calls.append(command)
-        if command == ["/usr/sbin/nginx", "-t"] and calls.count(command) == 1:
+        if command == [nginx, "-t"] and calls.count(command) == 1:
             return completed(1, stderr="invalid remaining config")
         return completed()
     manager = NginxConfigManager(
-        nginx="/usr/sbin/nginx", systemctl="/usr/bin/systemctl",
+        nginx=nginx, systemctl="/usr/bin/systemctl",
         config_dir=conf_dir, runner=runner,
     )
     with pytest.raises(RuntimeError, match="invalid remaining config"):
         manager.remove(path)
     assert path.read_text() == original
-    assert calls[-1] == ["/usr/sbin/nginx", "-t"]
+    assert calls[-1] == [nginx, "-t"]
 
 
 def test_remove_owned_config_when_nginx_binary_is_missing(tmp_path):
