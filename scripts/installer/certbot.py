@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Safe Let's Encrypt certificate acquisition for the installer-owned Nginx route."""
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .nginx_shared import NGINX, SYSTEMCTL, _config_sources, _server_blocks, _listen_is_https
+
+WEBROOT = Path("/var/lib/letsencrypt")
+ACME_CONFIG = Path("/etc/nginx/sites-available/mihomo-sub-generator-acme.conf")
+ACME_ENABLED = Path("/etc/nginx/sites-enabled/mihomo-sub-generator-acme.conf")
+CERTBOT_MIN_IP = (5, 4, 0)
+
+
+def parse_version(output: str) -> tuple[int, int, int] | None:
+    match = re.search(r"(?<!\d)(\d+)\.(\d+)(?:\.(\d+))?", output)
+    return tuple(int(part or 0) for part in match.groups()) if match else None
+
+
+def certificate_name(mode: str, host: str) -> str:
+    if mode not in {"ip", "domain"}:
+        raise ValueError("Access mode must be ip or domain")
+    digest = hashlib.sha256(f"{mode}:{host}".encode("utf-8")).hexdigest()[:12]
+    return f"mihomo-sub-generator-{digest}"
+
+
+def _run(args: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout)
+
+
+def certbot_path() -> str | None:
+    snap = Path("/snap/bin/certbot")
+    if snap.is_file():
+        return str(snap)
+    return shutil.which("certbot")
+
+
+def _install_certbot() -> str:
+    current = certbot_path()
+    if current:
+        return current
+
+    print("\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
+    answer = input("Install Certbot using the official Snap package? [Y/n] (Enter = yes): ").strip().casefold()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Certbot installation was declined")
+
+    if not shutil.which("snap"):
+        answer = input("snapd is missing. Install snapd using APT? [Y/n] (Enter = yes): ").strip().casefold()
+        if answer in {"n", "no"}:
+            raise RuntimeError("snapd installation was declined")
+        _run(["/usr/bin/apt-get", "update"], timeout=900)
+        _run(["/usr/bin/apt-get", "install", "-y", "snapd"], timeout=900)
+        _run([SYSTEMCTL, "enable", "--now", "snapd.socket"], timeout=120)
+        # Ubuntu/Debian may need the snap mount point to appear after socket activation.
+        if not shutil.which("snap"):
+            raise RuntimeError("snapd was installed but the snap command is not yet available; reboot or repair snapd, then retry")
+
+    _run(["/usr/bin/snap", "install", "certbot", "--classic"], timeout=900)
+    current = certbot_path()
+    if not current:
+        raise RuntimeError("Certbot installation completed but its executable was not found")
+    return current
+
+
+def ensure_certbot(mode: str) -> tuple[str, tuple[int, int, int]]:
+    executable = _install_certbot()
+    try:
+        result = _run([executable, "--version"], timeout=20)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("Could not determine the installed Certbot version") from exc
+    version = parse_version((result.stdout or "") + " " + (result.stderr or ""))
+    if version is None:
+        raise RuntimeError("Could not parse the installed Certbot version")
+    if mode == "ip" and version < CERTBOT_MIN_IP:
+        raise RuntimeError(
+            f"Certbot {'.'.join(map(str, version))} is too old for IP certificates; "
+            "Certbot 5.4.0 or newer is required. Update the Snap package and retry."
+        )
+    return executable, version
+
+
+def _check_port_80_listener() -> None:
+    """Reject a non-Nginx listener; never stop another web server to free port 80."""
+    result = subprocess.run(
+        ["/usr/bin/ss", "-H", "-ltnp", "sport", "=", ":80"],
+        check=False, capture_output=True, text=True, timeout=15,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Could not inspect TCP port 80 with ss; refusing to alter web-server configuration")
+    output = result.stdout.strip()
+    if output and "nginx" not in output.lower():
+        raise RuntimeError(
+            "TCP port 80 is already occupied by a process other than Nginx. "
+            "The installer will not stop or reconfigure that service."
+        )
+
+
+def _check_http_name_conflict(host: str) -> None:
+    result = subprocess.run([NGINX, "-T"], check=False, capture_output=True, text=True, timeout=30)
+    dump = result.stdout or result.stderr or ""
+    if result.returncode != 0 or "# configuration file " not in dump:
+        raise RuntimeError("Cannot safely inspect the active Nginx configuration for HTTP-01 conflicts")
+    normalized = host.lower()
+    for source, section in _config_sources(dump):
+        if source.resolve() in {ACME_CONFIG, Path("/etc/nginx/sites-available/mihomo-sub-generator.conf")}:
+            continue
+        if not source.is_file():
+            continue
+        for block in _server_blocks(source, section):
+            listens = [d for d in block.directives if d and d[0] == "listen"]
+            if not any(d and d[0] == "listen" and any(
+                token == "80" or token.startswith("80") or token == "[::]:80" or token.startswith("[::]:80")
+                for token in d[1:]
+            ) for d in listens):
+                continue
+            names = [name.lower() for d in block.directives if d and d[0] == "server_name" for name in d[1:]]
+            for name in names:
+                matches = name == normalized or name == f".{normalized}"
+                matches = matches or (name.startswith("*.") and normalized.endswith(name[1:]))
+                matches = matches or (name.startswith(".") and normalized.endswith(name))
+                if name.startswith("~"):
+                    pattern = name[2:] if name.startswith("~*") else name[1:]
+                    try:
+                        matches = matches or re.search(pattern, normalized, re.IGNORECASE) is not None
+                    except re.error as exc:
+                        raise RuntimeError(f"Cannot safely evaluate an HTTP server_name regex in {source}") from exc
+                if matches:
+                    raise RuntimeError(
+                        f"Another HTTP server block already claims {host} ({source}). "
+                        "The installer will not edit that virtual host; resolve the conflict first."
+                    )
+
+
+def _render_acme_vhost(host: str) -> str:
+    return f"""# Managed temporarily by mihomo-sub-generator for ACME HTTP-01.
+server {{
+    listen 80;
+    listen [::]:80;
+    server_name {host};
+
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
+        return 404;
+    }}
+}}
+"""
+
+
+def _apply_temporary_http_vhost(host: str) -> None:
+    if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
+        raise RuntimeError("Nginx and systemd are required for HTTP-01 certificate issuance")
+    if subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode:
+        raise RuntimeError("Nginx must be active before certificate issuance")
+    _check_port_80_listener()
+    _check_http_name_conflict(host)
+    for directory in (ACME_CONFIG.parent, ACME_ENABLED.parent):
+        if directory.is_symlink() or not directory.is_dir():
+            raise RuntimeError(f"Unsafe Nginx configuration directory: {directory}")
+    if ACME_CONFIG.exists() or ACME_CONFIG.is_symlink() or ACME_ENABLED.exists() or ACME_ENABLED.is_symlink():
+        raise RuntimeError("The temporary ACME Nginx path is already occupied; refusing to overwrite it")
+
+    WEBROOT.mkdir(mode=0o755, parents=True, exist_ok=True)
+    challenge = WEBROOT / ".well-known" / "acme-challenge"
+    challenge.mkdir(mode=0o755, parents=True, exist_ok=True)
+    ACME_CONFIG.write_text(_render_acme_vhost(host), encoding="utf-8")
+    ACME_CONFIG.chmod(0o644)
+    ACME_ENABLED.symlink_to(ACME_CONFIG)
+    try:
+        _run([NGINX, "-t"], timeout=30)
+        _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
+    except Exception:
+        ACME_ENABLED.unlink(missing_ok=True)
+        ACME_CONFIG.unlink(missing_ok=True)
+        raise
+
+
+def _remove_temporary_http_vhost() -> None:
+    if ACME_CONFIG.exists() and ACME_CONFIG.read_text(encoding="utf-8").startswith(
+        "# Managed temporarily by mihomo-sub-generator for ACME HTTP-01."
+    ):
+        ACME_ENABLED.unlink(missing_ok=True)
+        ACME_CONFIG.unlink()
+        _run([NGINX, "-t"], timeout=30)
+        _run([SYSTEMCTL, "reload", "nginx"], timeout=30)
+
+
+def _existing_valid_certificate(mode: str, host: str, cert_name: str) -> tuple[str, str] | None:
+    live = Path("/etc/letsencrypt/live") / cert_name
+    certificate, key = live / "fullchain.pem", live / "privkey.pem"
+    if not certificate.is_file() or not key.is_file():
+        return None
+    try:
+        _run(["/usr/bin/openssl", "x509", "-in", str(certificate), "-noout", "-checkend", "86400"], timeout=15)
+        result = _run(["/usr/bin/openssl", "x509", "-in", str(certificate), "-noout", "-ext", "subjectAltName"], timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    expected = f"IP Address:{host}" if mode == "ip" else f"DNS:{host}"
+    if expected not in re.findall(r"(?:DNS|IP Address):[^,\s]+", result.stdout):
+        return None
+    return str(certificate), str(key)
+
+
+def obtain_certificate(mode: str, host: str) -> tuple[str, str, str]:
+    """Obtain/reuse a certificate; return full-chain path, key path and Certbot name."""
+    if mode == "ip":
+        host = str(ipaddress.IPv4Address(host))
+    cert_name = certificate_name(mode, host)
+    executable, _version = ensure_certbot(mode)
+    existing = _existing_valid_certificate(mode, host, cert_name)
+    if existing:
+        print(f"Reusing the existing valid Let's Encrypt certificate: {cert_name}")
+        return existing[0], existing[1], cert_name
+
+    _apply_temporary_http_vhost(host)
+    try:
+        command = [
+            executable, "certonly", "--non-interactive", "--agree-tos",
+            "--register-unsafely-without-email", "--webroot", "--webroot-path", str(WEBROOT),
+            "--cert-name", cert_name,
+            "--deploy-hook", "systemctl reload nginx",
+        ]
+        if mode == "domain":
+            command.extend(["--domain", host])
+        else:
+            command.extend(["--ip-address", host, "--preferred-profile", "shortlived"])
+        _run(command, timeout=300)
+    finally:
+        _remove_temporary_http_vhost()
+
+    certificate = Path("/etc/letsencrypt/live") / cert_name / "fullchain.pem"
+    key = Path("/etc/letsencrypt/live") / cert_name / "privkey.pem"
+    if not certificate.is_file() or not key.is_file():
+        raise RuntimeError("Certbot reported success but the expected certificate files are missing")
+    if not _existing_valid_certificate(mode, host, cert_name):
+        raise RuntimeError("The issued certificate failed its expiry or SAN validation")
+    return str(certificate), str(key), cert_name
+
+
+def renewal_timer_status() -> tuple[bool, str]:
+    """Check common package timers without enabling or duplicating them."""
+    for timer in ("snap.certbot.renew.timer", "certbot.timer"):
+        result = subprocess.run(
+            [SYSTEMCTL, "is-enabled", timer], check=False, capture_output=True, text=True, timeout=10,
+        )
+        active = subprocess.run(
+            [SYSTEMCTL, "is-active", timer], check=False, capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode == 0 and active.returncode == 0:
+            return True, timer
+    return False, "No active Certbot renewal timer was detected"
