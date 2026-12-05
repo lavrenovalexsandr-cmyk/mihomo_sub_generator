@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12/13 VPS, with or without Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it creates one standalone, installer-owned Nginx HTTPS virtual host in a dedicated file. TLS setup offers two choices: obtain a new certificate or use an existing certificate/key supplied by the administrator. New-certificate issuance is currently a safe placeholder that performs no certificate or host changes; the existing-certificate option asks for the full-chain and private-key paths. Automatic issuance and renewal are planned. Existing Nginx virtual hosts are never edited. If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. The installer does not currently issue, replace, or renew certificates and does not install Certbot, Caddy, or Docker.
+The installer downloads this project from GitHub, creates an isolated Python environment, and configures systemd. For automatic public access, it creates one standalone, installer-owned Nginx HTTPS virtual host in a dedicated file. TLS setup offers two choices: obtain a new certificate or use an existing certificate/key supplied by the administrator. New-certificate issuance is currently a safe placeholder that performs no certificate or host changes; the existing-certificate option asks for the full-chain and private-key paths. Automatic issuance and renewal are planned. Existing Nginx virtual hosts are never edited. If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. The installer does not currently issue, replace, or renew certificates and does not install Certbot, Caddy, or Docker. Automatic issuance and renewal are planned.
 
 ### One-command bootstrap
 
@@ -68,7 +68,7 @@ If deployment fails after changes begin, the stage attempts to stop/disable the 
 
 After the local health check, the installer offers three choices: create a dedicated Nginx HTTPS virtual host, skip web-server configuration, or cancel the installation. Automatic mode first asks whether to obtain a new certificate or use an existing one. The new-certificate option is currently a placeholder: it explains that issuance is not implemented and makes no certificate changes, then returns to the choice. The existing-certificate option asks for absolute paths to a full-chain certificate and matching private key, validates expiry and the exact domain/IP SAN, then creates `/etc/nginx/sites-available/mihomo-sub-generator.conf` and its symlink in `sites-enabled`. It never inserts locations into another server block. If Nginx is missing, the installer offers to install and start the package after explicit consent, then continues with the dedicated vhost setup. If automatic setup cannot be completed safely, the installer offers skip or cancel. Skip is a successful installation: the service remains active on loopback and manual proxy instructions are printed. The top-level lifecycle menu distinguishes a fresh install from reinstall and removal; it never silently treats an existing installation as a new deployment.
 
-Before any system changes, the interactive entry point shows a lifecycle menu: install, remove, reinstall, or exit. A fresh install is refused when managed paths already exist. Reinstall opens two modes. Reinstall while preserving data rebuilds the application and virtual environment, retains the database, generated files, administrator credentials, application secrets and local templates, and generates a new loopback port and secret UI path. Clean reinstall also rebuilds the runtime and generates a new port/path, but resets the database, generated files, local templates, administrator credentials and application secrets. Both reinstall modes let the administrator keep the saved IP/domain target or choose a different public IPv4/domain; this choice is independent of whether application data is preserved. The new target is validated before deployment, and domain mode performs the DNS-to-VPS IPv4 advisory check. Reinstallation never issues or replaces certificates. If a standalone installer-managed Nginx vhost exists, Reinstall updates that dedicated file to the newly generated loopback port and secret path. When the target changes, the administrator supplies the certificate and key for the new target; the new configuration is validated before it is activated. If the managed file is missing, the installer recreates it; if it was manually modified or its ownership cannot be proven, the operation stops rather than overwriting it. If no managed vhost exists, the installer offers automatic setup, skip, or cancel. A failed vhost update restores the previous managed file and the whole reinstallation restores the previous application runtime and state. The systemd unit, environment and state are updated, and a root-only rollback snapshot is kept before any changes. Removal offers a second menu: full removal or removal while preserving data. Preserving data removes the service, runtime code/venv, and managed Nginx route, but retains the application templates, database, generated files, environment, state metadata, and service account so reinstall can restore the runtime. Full removal deletes those retained files and the service account after verifying the installer-managed unit and Nginx route. The Nginx package and administrator-provided certificate remain host resources after application removal; only the dedicated generator vhost file and its symlink are removed. Removal is refused if the managed vhost content or symlink was changed manually.
+Before any system changes, the interactive entry point shows a lifecycle menu: install, remove, reinstall, or exit. A fresh install is refused when managed paths already exist. Reinstall opens two modes. Reinstall while preserving data rebuilds the application and virtual environment, retains the database, generated files, administrator credentials, application secrets and local templates, and generates a new loopback port and secret UI path. Clean reinstall also rebuilds the runtime and generates a new port/path, but resets the database, generated files, local templates, administrator credentials and application secrets. Both reinstall modes let the administrator keep the saved IP/domain target or choose a different public IPv4/domain; this choice is independent of whether application data is preserved. The new target is validated before deployment, and domain mode performs the DNS-to-VPS IPv4 advisory check. Reinstallation does not currently issue or replace certificates. If a standalone installer-managed Nginx vhost exists, Reinstall updates that dedicated file to the newly generated loopback port and secret path. When the target changes, TLS setup offers to obtain a new certificate (currently a placeholder) or use an existing certificate and key for the new target; the new configuration is validated before it is activated. If the managed file is missing, the installer recreates it; if it was manually modified or its ownership cannot be proven, the operation stops rather than overwriting it. If no managed vhost exists, the installer offers automatic setup, skip, or cancel. A failed vhost update restores the previous managed file and the whole reinstallation restores the previous application runtime and state. The systemd unit, environment and state are updated, and a root-only rollback snapshot is kept before any changes. Removal offers a second menu: full removal or removal while preserving data. Preserving data removes the service, runtime code/venv, and managed Nginx route, but retains the application templates, database, generated files, environment, state metadata, and service account so reinstall can restore the runtime. Full removal deletes those retained files and the service account after verifying the installer-managed unit and Nginx route. The Nginx package and administrator-provided certificate remain host resources after application removal; only the dedicated generator vhost file and its symlink are removed. Removal is refused if the managed vhost content or symlink was changed manually.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
@@ -88,9 +88,9 @@ The generator UI path, public Mihomo subscription handling, 3x-ui standard `subP
 
 ### Automatic Nginx integration
 
-Automatic mode creates an isolated Nginx virtual host for the generator. Nginx must be installed and active, and the administrator must already have a certificate and matching private key for the selected IP or domain.
+Automatic mode creates an isolated Nginx virtual host for the generator. Nginx must be installed and active. TLS setup then offers to obtain a new certificate or use an existing certificate and matching private key for the selected IP or domain.
 
-- If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. It never installs Certbot or issues, replaces, or renews certificates.
+- If Nginx is missing, automatic mode offers to install and start the Nginx package after explicit consent. It does not currently install Certbot or issue, replace, or renew certificates; issuance and renewal are planned.
 - The installer writes only `/etc/nginx/sites-available/mihomo-sub-generator.conf` and creates `/etc/nginx/sites-enabled/mihomo-sub-generator.conf` as a symlink to it.
 - The file contains a dedicated `server` block listening on HTTPS port 443 and proxies only the random administrative path to the application's loopback port.
 - TLS setup offers to obtain a new certificate or use an existing one. The obtain-new option is currently a no-op placeholder; automatic issuance and renewal are planned. The existing-certificate option asks for absolute paths to a full-chain certificate and matching private key. The installer checks that the certificate is currently valid and its SAN contains the exact selected domain or IP. Nginx configuration testing verifies that the private key matches the certificate.
@@ -139,8 +139,8 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 
 Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host:
 
-1. If Nginx is missing, offer to install and start it only after explicit user consent. Never install Certbot or issue, replace, or renew certificates.
-2. Ask for existing certificate and private-key paths. Validate certificate expiry and exact SAN match for the selected DNS name or IPv4 address.
+1. If Nginx is missing, offer to install and start it only after explicit user consent.
+2. Offer TLS setup choices: obtain a new certificate (currently a no-op placeholder) or use an existing certificate and private-key paths. Validate the existing certificate's expiry and exact SAN match for the selected DNS name or IPv4 address.
 3. Create only the dedicated file `/etc/nginx/sites-available/mihomo-sub-generator.conf` and the symlink `/etc/nginx/sites-enabled/mihomo-sub-generator.conf`.
 4. Reject exact, wildcard, and regex HTTPS `server_name` conflicts. Never edit or reuse an existing server block.
 5. Validate with `nginx -t`, reload Nginx, and check the HTTPS route. Restore the previous dedicated file/symlink on failure.
@@ -149,7 +149,7 @@ Automatic web setup creates a dedicated installer-owned Nginx HTTPS virtual host
 8. Skip mode must not configure Nginx or Certbot.
 9. Never modify UFW, nftables, iptables, or provider firewall settings.
 
-The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Certificate acquisition and renewal remain the administrator's responsibility.
+The application itself always listens only on `127.0.0.1`; the generated UI route proxies only the random secret path. Until automatic issuance and renewal are implemented, the administrator must provide and maintain existing certificates.
 
 ## 3x-ui and subscription integration
 
@@ -204,7 +204,7 @@ Updates must preserve:
 - selected templates and local template files;
 - internal port and random UI path;
 - access mode, domain/IP, and Nginx integration metadata;
-- Existing-host certificates remain managed by the host's current tooling. Certificate renewal remains administrator-managed.
+- Existing-host certificates remain managed by the host's current tooling. Certificate renewal remains administrator-managed until automatic renewal is implemented.
 
 An update must not re-run first-install prompts, rotate secrets, choose a new port/path, overwrite user templates, or reset the database.
 
@@ -235,7 +235,7 @@ Initial supported targets:
 
 Do not infer support for other Debian/Ubuntu releases or derivatives from a matching package manager. Check `/etc/os-release`, architecture, systemd, and required package capabilities before making changes. Keep distribution-specific package names and version constraints in a small compatibility layer rather than scattering OS checks throughout the installer.
 
-Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. The installer does not install or invoke Certbot; certificate acquisition and renewal remain external. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
+Python dependencies must be installed in the application's isolated virtual environment; do not modify the system Python environment or rely on PEP 668 overrides. The installer does not currently install or invoke Certbot; automatic certificate acquisition and renewal are planned. Nginx paths and service behavior must be discovered from the running system rather than hard-coded by distribution.
 
 ## Safe execution and rollback
 
@@ -247,7 +247,7 @@ Python dependencies must be installed in the application's isolated virtual envi
 - Back up Nginx configuration and application state before changes.
 - Validate generated environment, systemd unit, existing TLS certificate SAN, Nginx configuration, and health endpoint before reporting success.
 - Roll back only changes made by this installer; never restore over unrelated concurrent administrator changes without detecting the conflict.
-- Do not automatically modify UFW/iptables/nftables. Report that public HTTPS access requires inbound TCP 443; certificate issuance and renewal are managed externally.
+- Do not automatically modify UFW/iptables/nftables. Report that public HTTPS access requires inbound TCP 443; automatic certificate issuance and renewal are planned but not implemented yet.
 
 ## Interactive install, reinstall and removal
 
