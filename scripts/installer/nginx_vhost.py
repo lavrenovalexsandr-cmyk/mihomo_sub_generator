@@ -148,12 +148,14 @@ def _check_server_name_conflict(host: str, *, listen_port: int = 443) -> None:
                     try:
                         matches = matches or re.search(pattern, normalized, re.IGNORECASE) is not None
                     except re.error as exc:
+                        protocol = "HTTPS" if listen_port == 443 else "HTTP"
                         raise RuntimeError(
-                            f"Cannot safely evaluate an HTTPS server_name regex in {source}"
+                            f"Cannot safely evaluate an {protocol} server_name regex in {source}"
                         ) from exc
                 if matches:
+                    protocol = "HTTPS" if listen_port == 443 else "HTTP"
                     raise RuntimeError(
-                        f"Another HTTPS server block already claims {host} ({source}); "
+                        f"Another {protocol} server block already claims {host} ({source}); "
                         "remove the conflict or choose another domain"
                     )
 
