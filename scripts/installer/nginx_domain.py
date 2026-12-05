@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Domain validation and compatibility wrapper for existing-Nginx integration."""
+"""Domain validation."""
 from __future__ import annotations
 
 import re
-
-from .nginx_shared import configure_nginx_route
 
 
 def validate_domain(value: str) -> str:
@@ -20,8 +18,3 @@ def validate_domain(value: str) -> str:
     ):
         raise ValueError("A fully qualified DNS domain name is required")
     return value
-
-
-def configure_domain_tls(domain: str, port: int, ui_path: str) -> tuple[str, str]:
-    """Reuse the existing HTTPS server; never create a vhost or certificate."""
-    return configure_nginx_route("domain", validate_domain(domain), port, ui_path)
