@@ -18,7 +18,6 @@ import shutil
 import socket
 import subprocess
 import stat
-import tempfile
 import sys
 import time
 import urllib.error
@@ -29,11 +28,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from .commands import run_command
-from .preflight import check_target, supported_architecture, supported_distribution, parse_os_release
+from .preflight import check_target, collect_platform_checks
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
 from .state import InstallState, load_state, save_state
+from .file_ops import atomic_write_text, write_new_text
 
 
 APP_NAME = "mihomo-sub-generator"
@@ -121,21 +121,6 @@ WantedBy=multi-user.target
 """
 
 
-def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    fd = os.open(path, flags, mode)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chown(path, uid, gid)
-        os.chmod(path, mode)
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
-
-
 def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
     return run_command(command, timeout=timeout)
 
@@ -208,14 +193,14 @@ def _print_service_start_diagnostics() -> None:
 
 def _preflight_for_apply() -> None:
     try:
-        os_info = parse_os_release(Path("/etc/os-release").read_text(encoding="utf-8"))
+        checks = collect_platform_checks(strict_os_release=True)
     except OSError as exc:
         raise RuntimeError("Cannot read /etc/os-release") from exc
-    if not supported_distribution(os_info):
+    if not checks[0].ok:
         raise RuntimeError("Supported systems are Ubuntu 24.04 and Debian 12/13 only")
-    if supported_architecture(platform.machine()) is None:
+    if not checks[1].ok:
         raise RuntimeError("Supported architectures are amd64 and arm64 only")
-    if sys.version_info < (3, 11):
+    if not checks[2].ok:
         raise RuntimeError("Python 3.11 or newer is required to run the installer")
     for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE):
         if path.exists():
@@ -437,12 +422,12 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         _create_venv_and_install_requirements()
         _validate_service_entrypoint()
 
-        _write_new_file(ENV_FILE, render_environment(environment), 0o640, 0, gid)
+        write_new_text(ENV_FILE, render_environment(environment), 0o640, 0, gid)
         created_paths.append(ENV_FILE)
         save_state(STATE_FILE, state)
         created_paths.append(STATE_FILE)
 
-        _write_new_file(UNIT_FILE, render_service(port, ui_path.rstrip("/")), 0o644, 0, 0)
+        write_new_text(UNIT_FILE, render_service(port, ui_path.rstrip("/")), 0o644, 0, 0)
         created_paths.append(UNIT_FILE)
         unit_installed = True
         _activate_and_check_service(port)
@@ -655,26 +640,6 @@ def _check_local_health(port: int) -> None:
                 break
             time.sleep(1)
     raise RuntimeError("Local application health check failed")
-
-
-def _atomic_replace(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
 
 
 def _fresh_environment(username: str, password: str, port: int, ui_path: str) -> dict[str, str]:
@@ -896,16 +861,16 @@ def reinstall(
             env_text = assignment.sub(
                 render_environment({"APP_BASE_PATH": new_path.rstrip("/")}).rstrip("\n"), env_text
             )
-            _atomic_replace(ENV_FILE, env_text, 0o640, 0, account.pw_gid)
+            atomic_write_text(ENV_FILE, env_text, 0o640, 0, account.pw_gid)
         else:
             _reset_persistent_data(account.pw_uid, account.pw_gid)
-            _atomic_replace(
+            atomic_write_text(
                 ENV_FILE, render_environment(_fresh_environment(username, password, new_port, new_path)),
                 0o640, 0, account.pw_gid,
             )
 
         save_state(STATE_FILE, updated_state)
-        _atomic_replace(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, 0, 0)
+        atomic_write_text(UNIT_FILE, render_service(new_port, new_path.rstrip("/")), 0o644, 0, 0)
         _activate_and_check_service(new_port)
 
         if old_route and same_nginx_target:
