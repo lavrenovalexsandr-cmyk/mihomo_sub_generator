@@ -54,6 +54,36 @@ def test_access_mode_prompt_accepts_ip_only(monkeypatch):
     assert mode == "ip"
     assert host == "89.125.129.24"
 
+def test_reinstall_access_target_can_keep_current_target(monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+    mode, host = core._ask_access_target(
+        current_mode="domain", current_host="panel.example.com"
+    )
+    assert (mode, host) == ("domain", "panel.example.com")
+    assert "Keep current target (domain: panel.example.com)" in capsys.readouterr().out
+
+
+def test_reinstall_access_target_can_switch_from_ip_to_domain(monkeypatch, capsys):
+    answers = iter(["3", "panel.example.com"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(
+        core, "check_target",
+        lambda domain, ip: type("Check", (), {"ok": True, "detail": "DNS resolved"})(),
+    )
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: "89.125.129.24")
+    monkeypatch.setattr(
+        core, "check_domain_matches_ip",
+        lambda domain, ip: type("Check", (), {
+            "ok": True, "detail": "panel.example.com resolves to 89.125.129.24"
+        })(),
+    )
+    mode, host = core._ask_access_target(
+        current_mode="ip", current_host="89.125.129.24"
+    )
+    assert (mode, host) == ("domain", "panel.example.com")
+    assert "Domain check passed" in capsys.readouterr().out
+
+
 def test_admin_username_validation():
     assert validate_admin_username("admin.user-1") == "admin.user-1"
     for value in ("ab", "bad name", "admin;id", "user/name"):
