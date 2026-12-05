@@ -21,9 +21,12 @@ MARKER = "# Managed by mihomo-sub-generator. Do not edit manually."
 
 
 def render_vhost(mode: str, host: str, port: int, ui_path: str,
-                 certificate: str, certificate_key: str) -> str:
+                 certificate: str, certificate_key: str,
+                 certificate_source: str = "existing") -> str:
     if mode not in {"ip", "domain"}:
         raise ValueError("Access mode must be ip or domain")
+    if certificate_source not in {"existing", "letsencrypt"}:
+        raise ValueError("Unknown TLS certificate source")
     if mode == "ip":
         host = validate_ipv4(host)
     else:
@@ -38,8 +41,27 @@ def render_vhost(mode: str, host: str, port: int, ui_path: str,
                 or any(char.isspace() or char in "'\";{}#$" for char in value)):
             raise ValueError("TLS certificate paths must be absolute safe paths without whitespace or Nginx metacharacters")
     base = ui_path.rstrip("/")
+    http_block = ""
+    if certificate_source == "letsencrypt":
+        http_block = f"""server {{
+    listen 80;
+    listen [::]:80;
+    server_name {host};
+
+    location ^~ /.well-known/acme-challenge/ {{
+        root /var/lib/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
+        return 404;
+    }}
+}}
+
+"""
     return f"""{MARKER}
-server {{
+{http_block}server {{
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name {host};
@@ -133,12 +155,14 @@ def _expected_old_config(old: dict) -> str:
     return render_vhost(
         old["access_mode"], old["access_host"], old["internal_port"], old["ui_path"],
         old["nginx_certificate_file"], old["nginx_key_file"],
+        old.get("nginx_certificate_source") or "existing",
     )
 
 
 def apply_nginx_vhost(
     mode: str, host: str, port: int, ui_path: str, certificate: str, key: str,
     *, previous: dict | None = None, check_public_health: bool = True,
+    certificate_source: str = "existing",
 ) -> tuple[str, str]:
     """Create/update only this installer's dedicated vhost and enabled symlink."""
     if not Path(NGINX).is_file():
@@ -172,7 +196,7 @@ def apply_nginx_vhost(
 
     config_existed = CONFIG_FILE.exists()
     link_existed = ENABLED_FILE.is_symlink()
-    new_config = render_vhost(mode, host, port, ui_path, certificate, key)
+    new_config = render_vhost(mode, host, port, ui_path, certificate, key, certificate_source)
     temp_link = ENABLED_FILE.with_name(ENABLED_FILE.name + ".tmp")
     try:
         # When the recorded file is missing, defer nginx -T until it has been
