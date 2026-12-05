@@ -258,23 +258,21 @@ def test_tls_certificate_choice_uses_existing_paths(monkeypatch):
     ]
 
 
-def test_tls_certificate_new_choice_is_a_safe_placeholder(monkeypatch, capsys):
-    answers = iter(["1", "2", "/etc/ssl/fullchain.pem", "/etc/ssl/private.key"])
-    prompts = []
-    monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or next(answers))
+def test_tls_certificate_new_choice_uses_certbot_and_checks_renewal(monkeypatch, capsys):
+    monkeypatch.setattr(core, "_ensure_nginx_for_automatic_setup", lambda: True)
+    monkeypatch.setattr(core, "obtain_certificate", lambda mode, host: (
+        "/etc/letsencrypt/live/mihomo-sub-generator-0123456789ab/fullchain.pem",
+        "/etc/letsencrypt/live/mihomo-sub-generator-0123456789ab/privkey.pem",
+        "mihomo-sub-generator-0123456789ab",
+    ))
+    monkeypatch.setattr(core, "renewal_timer_status", lambda: (True, "snap.certbot.renew.timer"))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "1")
 
-    paths = core._ask_tls_certificate_paths()
+    paths = core._ask_tls_certificate_paths("domain", "panel.example.com")
 
-    assert paths == ("/etc/ssl/fullchain.pem", "/etc/ssl/private.key")
-    assert prompts == [
-        "Choose [1/2/3] (Enter = 2): ",
-        "Choose [1/2/3] (Enter = 2): ",
-        "Full-chain certificate path: ",
-        "Private key path: ",
-    ]
-    output = capsys.readouterr().out
-    assert "Automatic certificate issuance is not implemented yet." in output
-    assert "No certificate was requested, installed, changed, or renewed." in output
+    assert paths[0].endswith("/fullchain.pem")
+    assert paths[1].endswith("/privkey.pem")
+    assert "snap.certbot.renew.timer" in capsys.readouterr().out
 
 
 def test_tls_certificate_choice_can_be_cancelled(monkeypatch):
