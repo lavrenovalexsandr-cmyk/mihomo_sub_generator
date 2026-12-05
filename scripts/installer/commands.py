@@ -18,15 +18,18 @@ def run_command(
 ) -> subprocess.CompletedProcess:
     """Run a command, making every APT operation wait for dpkg's lock.
 
-    Debian and Ubuntu may run unattended-upgrades immediately after boot or
-    provisioning. Apply the same bounded lock wait to every apt-get command,
-    regardless of which installer stage or access mode invokes it.
+    APT output is always streamed to the terminal, even when the caller
+    normally captures output. This keeps lock waits, downloads and dpkg
+    progress visible during installer stages that wrap command errors.
     """
     command = list(command)
-    if command and Path(command[0]).name == "apt-get":
+    is_apt = bool(command and Path(command[0]).name == "apt-get")
+    if is_apt:
+        operation = " ".join(command[1:])
         print(
-            "Checking APT/dpkg availability (lock wait limit: "
-            f"{APT_LOCK_TIMEOUT_SECONDS // 60} minutes)..."
+            f"APT: starting 'apt-get {operation}' "
+            f"(dpkg lock wait limit: {APT_LOCK_TIMEOUT_SECONDS // 60} minutes)",
+            flush=True,
         )
         command = [
             command[0],
@@ -34,10 +37,18 @@ def run_command(
             f"DPkg::Lock::Timeout={APT_LOCK_TIMEOUT_SECONDS}",
             *command[1:],
         ]
-    return subprocess.run(
+        # Do not hide apt-get's own diagnostics behind run_checked()'s
+        # capture_output=True. In particular, apt prints which process owns
+        # a lock while it waits for that lock to become available.
+        capture_output = False
+
+    result = subprocess.run(
         command,
         check=True,
         text=True,
         capture_output=capture_output,
         timeout=timeout,
     )
+    if is_apt:
+        print(f"APT: finished 'apt-get {' '.join(command[3:])}' successfully.", flush=True)
+    return result
