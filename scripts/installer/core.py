@@ -1210,6 +1210,7 @@ def uninstall(preserve_data: bool) -> None:
                     original_state.access_mode, original_state.access_host,
                     original_state.internal_port, original_state.ui_path,
                     original_state.nginx_certificate_file, original_state.nginx_key_file,
+                    certificate_source=original_state.nginx_certificate_source or "existing",
                 )
                 save_state(STATE_FILE, original_state)
             elif nginx_removed:
