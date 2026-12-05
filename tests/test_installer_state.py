@@ -40,6 +40,31 @@ def test_state_records_installer_managed_nginx_files():
     assert state.to_dict()["nginx_include_file"] == "/etc/nginx/mihomo-sub-generator/route.conf"
 
 
+def test_state_records_standalone_nginx_vhost_and_tls_paths():
+    state = sample_state(
+        nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf",
+        nginx_enabled_file="/etc/nginx/sites-enabled/mihomo-sub-generator.conf",
+        nginx_certificate_file="/etc/letsencrypt/live/generator.example.net/fullchain.pem",
+        nginx_key_file="/etc/letsencrypt/live/generator.example.net/privkey.pem",
+    )
+    state.validate()
+    data = state.to_dict()
+    assert data["nginx_config_file"].endswith("sites-available/mihomo-sub-generator.conf")
+    assert data["nginx_enabled_file"].endswith("sites-enabled/mihomo-sub-generator.conf")
+    assert data["nginx_certificate_file"].endswith("fullchain.pem")
+    assert data["nginx_key_file"].endswith("privkey.pem")
+
+
+def test_state_rejects_incomplete_standalone_nginx_metadata():
+    with pytest.raises(ValueError, match="Incomplete standalone"):
+        sample_state(nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf").validate()
+    with pytest.raises(ValueError, match="requires saved TLS"):
+        sample_state(
+            nginx_config_file="/etc/nginx/sites-available/mihomo-sub-generator.conf",
+            nginx_enabled_file="/etc/nginx/sites-enabled/mihomo-sub-generator.conf",
+        ).validate()
+
+
 def test_ip_mode_accepts_ipv4_and_ipv6():
     sample_state(access_mode="ip", access_host="203.0.113.10").validate()
     sample_state(access_mode="ip", access_host="2001:db8::10").validate()
