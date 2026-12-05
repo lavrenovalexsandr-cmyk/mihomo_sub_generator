@@ -93,3 +93,51 @@ def test_managed_path_must_be_direct_conf_d_child(tmp_path):
     manager = NginxConfigManager(config_dir=conf_dir)
     with pytest.raises(ValueError):
         manager.install(tmp_path / "other" / "site.conf", config())
+
+
+
+def test_remove_deletes_only_owned_config_after_validation(tmp_path):
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    path = conf_dir / "mihomo-sub-generator.conf"
+    path.write_text(config())
+    unrelated = conf_dir / "unrelated.conf"
+    unrelated.write_text("server {}")
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return completed()
+
+    manager = NginxConfigManager(
+        nginx="/usr/sbin/nginx", systemctl="/usr/bin/systemctl",
+        config_dir=conf_dir, runner=runner,
+    )
+    assert manager.remove(path) is True
+    assert not path.exists()
+    assert unrelated.read_text() == "server {}"
+    assert calls[0] == ["/usr/sbin/nginx", "-t"]
+
+
+def test_remove_restores_owned_config_if_validation_fails(tmp_path):
+    conf_dir = tmp_path / "conf.d"
+    conf_dir.mkdir()
+    path = conf_dir / "mihomo-sub-generator.conf"
+    original = config()
+    path.write_text(original)
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command == ["/usr/sbin/nginx", "-t"] and calls.count(command) == 1:
+            return completed(1, stderr="invalid remaining config")
+        return completed()
+
+    manager = NginxConfigManager(
+        nginx="/usr/sbin/nginx", systemctl="/usr/bin/systemctl",
+        config_dir=conf_dir, runner=runner,
+    )
+    with pytest.raises(RuntimeError, match="invalid remaining config"):
+        manager.remove(path)
+    assert path.read_text() == original
+    assert calls[-1] == ["/usr/sbin/nginx", "-t"]
