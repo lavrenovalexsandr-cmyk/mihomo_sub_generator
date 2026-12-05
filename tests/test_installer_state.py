@@ -70,3 +70,10 @@ def test_load_state_rejects_corrupt_json(tmp_path):
     path.write_text("{", encoding="utf-8")
     with pytest.raises(json.JSONDecodeError):
         load_state(path)
+
+
+def test_state_validates_optional_default_site_ownership_flag():
+    sample_state(nginx_default_site_disabled=True).validate()
+    sample_state(nginx_default_site_disabled=False).validate()
+    with pytest.raises(ValueError, match="nginx_default_site_disabled"):
+        sample_state(nginx_default_site_disabled="yes").validate()
