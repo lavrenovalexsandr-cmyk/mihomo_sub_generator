@@ -352,6 +352,32 @@ def _create_account() -> tuple[int, int]:
     return account.pw_uid, account.pw_gid
 
 
+def _remove_service_account(*, strict_user_removal: bool, warn_group_removal: bool) -> None:
+    """Remove the dedicated user/group with caller-selected rollback strictness."""
+    userdel = ["/usr/sbin/userdel", SERVICE_USER]
+    if strict_user_removal:
+        _run(userdel, timeout=30)
+    else:
+        subprocess.run(
+            userdel, check=False, capture_output=True, text=True, timeout=30
+        )
+
+    try:
+        grp.getgrnam(SERVICE_GROUP)
+    except KeyError:
+        return
+
+    result = subprocess.run(
+        ["/usr/sbin/groupdel", SERVICE_GROUP],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if warn_group_removal and result.returncode != 0:
+        print(f"Warning: could not remove the now-unused group {SERVICE_GROUP!r}.")
+
+
 def _validate_source_tree(source_dir: Path) -> Path:
     """Resolve and validate the exact source payload shared by install and reinstall."""
     source_dir = source_dir.resolve()
@@ -475,21 +501,9 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             else:
                 path.unlink(missing_ok=True)
         if created_account:
-            subprocess.run(
-                ["/usr/sbin/userdel", SERVICE_USER],
-                check=False, text=True, capture_output=True, timeout=30,
+            _remove_service_account(
+                strict_user_removal=False, warn_group_removal=False
             )
-            # userdel may already remove the private user group. Only try
-            # groupdel if the group still exists, avoiding a misleading error.
-            try:
-                grp.getgrnam(SERVICE_GROUP)
-            except KeyError:
-                pass
-            else:
-                subprocess.run(
-                    ["/usr/sbin/groupdel", SERVICE_GROUP],
-                    check=False, text=True, capture_output=True, timeout=30,
-                )
         raise
 
     print("Installation core deployed successfully.")
@@ -1013,20 +1027,9 @@ def uninstall(preserve_data: bool) -> None:
                 shutil.rmtree(STATE_DIR)
             if CONFIG_DIR.exists():
                 shutil.rmtree(CONFIG_DIR)
-            _run(["/usr/sbin/userdel", SERVICE_USER])
-            try:
-                grp.getgrnam(SERVICE_GROUP)
-            except KeyError:
-                pass
-            else:
-                # A leftover empty private group is harmless; do not turn a
-                # completed user/data removal into a destructive rollback.
-                result = subprocess.run(
-                    ["/usr/sbin/groupdel", SERVICE_GROUP],
-                    check=False, capture_output=True, text=True, timeout=30,
-                )
-                if result.returncode != 0:
-                    print(f"Warning: could not remove the now-unused group {SERVICE_GROUP!r}.")
+            _remove_service_account(
+                strict_user_removal=True, warn_group_removal=True
+            )
     except Exception as exc:
         try:
             for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
