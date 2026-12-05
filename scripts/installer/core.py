@@ -331,9 +331,8 @@ def _ensure_nginx_for_automatic_setup() -> bool:
     return True
 
 
-def _ask_tls_certificate_paths(access_mode: str, access_host: str) -> tuple[str, str]:
+def _ask_tls_certificate_paths(access_mode: str = "domain", access_host: str = "example.invalid") -> tuple[str, str]:
     """Obtain/reuse a Let's Encrypt certificate or accept administrator-provided paths."""
-    _ensure_nginx_for_automatic_setup()
     while True:
         print("\\nTLS certificate setup:")
         print("  1) Obtain or reuse a Let's Encrypt certificate (automatic renewal)")
@@ -342,6 +341,7 @@ def _ask_tls_certificate_paths(access_mode: str, access_host: str) -> tuple[str,
         choice = input("Choose [1/2/3] (Enter = 1): ").strip() or "1"
 
         if choice == "1":
+            _ensure_nginx_for_automatic_setup()
             certificate, key, _name = obtain_certificate(access_mode, access_host)
             active, timer = renewal_timer_status()
             if not active:
@@ -364,7 +364,8 @@ def _ask_tls_certificate_paths(access_mode: str, access_host: str) -> tuple[str,
 
 
 def _tls_state_fields(certificate: str, access_mode: str, access_host: str) -> dict:
-    if str(certificate).startswith("/etc/letsencrypt/live/"):
+    expected_live = f"/etc/letsencrypt/live/{certificate_name(access_mode, access_host)}/"
+    if str(certificate).startswith(expected_live):
         return {
             "nginx_certificate_source": "letsencrypt",
             "certbot_certificate_name": certificate_name(access_mode, access_host),
@@ -379,10 +380,6 @@ def _configure_automatic_nginx_route(
     """Create/update only the standalone installer-owned Nginx virtual host."""
     _ensure_nginx_for_automatic_setup()
     source = _tls_state_fields(certificate, access_mode, access_host)["nginx_certificate_source"]
-    if source == "letsencrypt":
-        active, timer = renewal_timer_status()
-        if not active:
-            raise RuntimeError(f"Let's Encrypt renewal is configured but its timer is not active ({timer})")
     return apply_nginx_vhost(
         access_mode, access_host, port, ui_path, certificate, certificate_key,
         previous=previous, certificate_source=source,
@@ -989,6 +986,10 @@ def reinstall(
             # Reuse the saved certificate for the same target; ask for new paths otherwise.
             if same_nginx_target:
                 certificate, certificate_key = state.nginx_certificate_file, state.nginx_key_file
+                if state.nginx_certificate_source == "letsencrypt":
+                    active, timer = renewal_timer_status()
+                    if not active:
+                        raise RuntimeError(f"Let's Encrypt renewal timer is not active ({timer})")
             else:
                 certificate, certificate_key = _ask_tls_certificate_paths(access_mode, access_host)
             config_file, enabled_file = _configure_automatic_nginx_route(
