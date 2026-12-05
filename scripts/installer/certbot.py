@@ -306,6 +306,40 @@ def renew_certificate(cert_name: str) -> None:
         raise RuntimeError("Certbot is missing; the managed Let's Encrypt certificate cannot be renewed")
     _run([executable, "renew", "--cert-name", cert_name, "--non-interactive"], timeout=300)
 
+
+def ensure_renewal_timer() -> str:
+    """Ensure one existing package-provided renewal timer is enabled and active."""
+    timers = ("snap.certbot.renew.timer", "certbot.timer")
+    for timer in timers:
+        active = subprocess.run(
+            [SYSTEMCTL, "is-active", "--quiet", timer], check=False, capture_output=True, timeout=10,
+        )
+        if active.returncode == 0:
+            return timer
+
+    available = []
+    for timer in timers:
+        result = subprocess.run(
+            [SYSTEMCTL, "cat", timer], check=False, capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode == 0:
+            available.append(timer)
+
+    if not available:
+        raise RuntimeError("Certbot is installed, but no supported automatic renewal timer unit was found")
+
+    timer = available[0]
+    answer = input(f"Certbot renewal timer {timer} is not active. Enable it now? [Y/n] (Enter = yes): ").strip().casefold()
+    if answer in {"n", "no"}:
+        raise RuntimeError("Automatic certificate renewal was declined")
+    _run([SYSTEMCTL, "enable", "--now", timer], timeout=30)
+    active = subprocess.run(
+        [SYSTEMCTL, "is-active", "--quiet", timer], check=False, capture_output=True, timeout=10,
+    )
+    if active.returncode != 0:
+        raise RuntimeError(f"Could not activate the Certbot renewal timer {timer}")
+    return timer
+
 def renewal_timer_status() -> tuple[bool, str]:
     """Check common package timers without enabling or duplicating them."""
     for timer in ("snap.certbot.renew.timer", "certbot.timer"):
