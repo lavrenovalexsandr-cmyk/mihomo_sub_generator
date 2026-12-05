@@ -110,8 +110,9 @@ def remove_installation(
 ) -> list[str]:
     """Remove the application and only its explicitly managed resources.
 
-    The Nginx package, unrelated virtual hosts, firewall rules and system
-    Python packages are deliberately left untouched.
+    Nginx itself (package and service), unrelated virtual hosts, the stock
+    default-site symlink, firewall rules and system Python packages are left
+    untouched.
     """
     _validate_managed_files()
     state = load_state(STATE_FILE)
@@ -202,7 +203,7 @@ def remove_installation(
 
     print("Mihomo Subscription Generator has been removed.")
     print("Application, database, generated files, configuration and local certificates were deleted.")
-    print("Nginx package, unrelated Nginx sites, firewall rules and system packages were preserved.")
+    print("Nginx package and service, all unrelated Nginx configuration, firewall rules and system packages were preserved.")
     if warnings:
         print("Removal completed with warnings:")
         for warning in warnings:
