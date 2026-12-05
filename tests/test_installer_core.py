@@ -464,3 +464,48 @@ def test_shared_source_validation_requires_complete_deployment_payload(tmp_path,
 
     assert capsys.readouterr().out == ""
 
+
+
+
+def test_service_account_cleanup_shares_user_and_group_removal(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(
+        core.grp, "getgrnam", lambda name: type("Group", (), {})()
+    )
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return type("Result", (), {"returncode": 1})()
+
+    monkeypatch.setattr(core.subprocess, "run", fake_run)
+
+    core._remove_service_account(
+        strict_user_removal=False, warn_group_removal=True
+    )
+
+    assert calls == [
+        ["/usr/sbin/userdel", core.SERVICE_USER],
+        ["/usr/sbin/groupdel", core.SERVICE_GROUP],
+    ]
+    assert "could not remove the now-unused group" in capsys.readouterr().out
+
+
+def test_service_account_cleanup_can_require_user_removal(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        core, "_run",
+        lambda command, **kwargs: calls.append(command),
+    )
+    monkeypatch.setattr(
+        core.grp, "getgrnam", lambda name: type("Group", (), {})()
+    )
+    monkeypatch.setattr(
+        core.subprocess, "run",
+        lambda command, **kwargs: type("Result", (), {"returncode": 0})(),
+    )
+
+    core._remove_service_account(
+        strict_user_removal=True, warn_group_removal=False
+    )
+
+    assert calls == [["/usr/sbin/userdel", core.SERVICE_USER]]
