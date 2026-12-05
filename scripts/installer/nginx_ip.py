@@ -119,7 +119,7 @@ def _check_fresh_nginx_topology(
     dump: str,
     *,
     conf_dir: Path = Path("/etc/nginx/conf.d"),
-    managed_conf: Path = MANAGED_CONF,
+    managed_conf: Path | None = None,
     ip: str | None = None,
 ) -> None:
     """Check that IP TLS can be added without changing any existing vhost.
@@ -128,6 +128,8 @@ def _check_fresh_nginx_topology(
     certificate. Existing HTTPS listeners therefore cause a safe refusal.
     Existing HTTP-only sites are allowed and remain untouched.
     """
+    if managed_conf is None:
+        managed_conf = Path(conf_dir) / MANAGED_CONF.name
     include_line = f"include {conf_dir}/*.conf;"
     if include_line not in dump:
         raise RuntimeError(
