@@ -249,8 +249,6 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
             raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
 
         config_manager.update(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
-        _run([NGINX, "-t"])
-        _run([SYSTEMCTL, "reload", "nginx"])
         _run([
             "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent", "--show-error",
             "--output", "/dev/null", "--max-time", "15",
@@ -276,17 +274,12 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
         for path in reversed(created_dirs):
             shutil.rmtree(path, ignore_errors=True)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        test = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
-        if test.returncode == 0:
-            if nginx_was_active:
-                subprocess.run([SYSTEMCTL, "reload", "nginx"], check=False,
+        if not nginx_was_active:
+            subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
+                           capture_output=True, text=True)
+            if not nginx_was_enabled:
+                subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
                                capture_output=True, text=True)
-            else:
-                subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
-                               capture_output=True, text=True)
-                if not nginx_was_enabled:
-                    subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
-                                   capture_output=True, text=True)
         raise
 
     return MANAGED_CONF
