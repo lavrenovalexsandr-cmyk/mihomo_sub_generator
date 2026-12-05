@@ -200,10 +200,6 @@ def test_render_vhost_rejects_nginx_unsafe_certificate_paths(certificate):
 
 @pytest.mark.parametrize(
     "server_name",
-    ["*.example.net", ".example.net", "~^generator\\\\.example\\\\.net$"],
-)
-@pytest.mark.parametrize(
-    "server_name",
     ["*.example.net", ".example.net", "~^generator\\.example\\.net$"],
 )
 def test_conflict_check_rejects_wildcard_and_regex_names(monkeypatch, tmp_path, server_name):
