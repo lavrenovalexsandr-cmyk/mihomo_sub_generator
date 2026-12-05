@@ -6,7 +6,7 @@ This document is the source of truth for the installer, deployment, reverse-prox
 
 Provide one repeatable installer for a clean or already-used Ubuntu Server 24.04 LTS or Debian 12 VPS running 3x-ui and Nginx. These are the initial supported distributions; support is not tied to a VPS provider. The installer must adapt to the host instead of assuming fixed ports, paths, domains, or Nginx layouts. It must not disturb existing 3x-ui, Nginx, subscription, or firewall configuration.
 
-The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It must not install Caddy or Docker.
+The installer downloads this project from GitHub, creates an isolated Python environment, configures systemd, integrates the existing Nginx instance, provisions HTTPS, and prints the final browser URL. It may offer to install the Nginx package when absent, but it must never uninstall, purge, disable package ownership of, or otherwise remove Nginx. It must not install Caddy or Docker.
 
 Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
 
@@ -143,20 +143,20 @@ Do not reuse one secret for multiple purposes. Do not print secret values after 
 Nginx is an existing shared service. The installer must:
 
 1. Verify Nginx exists and is running. If absent, offer to install the distribution's Nginx package (`nginx`) through APT only after explicit confirmation; never install Caddy or replace an existing reverse proxy.
-2. Capture and inspect `nginx -T`, including included files and active server blocks.
-3. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
-4. Never modify an existing unrelated Nginx file. Before replacing the generator-owned file, retain its previous content and permissions so the manager can roll back atomically.
+3. Capture and inspect `nginx -T`, including included files and active server blocks.
+4. Detect existing `server_name` conflicts, duplicate listeners, default servers, TLS certificate paths, HTTP redirects, and existing ACME challenge locations.
+5. Never read-modify-write, overwrite, move, rename, unlink, or change permissions/ownership of an Nginx configuration file or symlink unless this installer created it and its ownership is positively verified. In particular, never touch `/etc/nginx/sites-enabled/default`, `/etc/nginx/sites-available/default`, or any other pre-existing site. Before replacing the generator-owned file, retain its previous content and permissions so the manager can roll back atomically.
 5. Use one clearly marked, dedicated Nginx config file for this application. Record its exact path in installer state so install, future update/reinstall, and removal share the same lifecycle manager.
-6. Never create a second conflicting server block for an already configured hostname.
-7. Never edit or reuse an existing vhost. Create one dedicated generator-owned file in the included `conf.d` directory only after checking hostname/listener conflicts.
-8. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
-9. For IP mode, account for the no-SNI/default-certificate behavior described above.
-10. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
-11. Run `nginx -t` before reload. Reload only after a successful test.
-12. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
-13. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
+14. Never create a second conflicting server block for an already configured hostname.
+14. Never edit or reuse an existing vhost. Create one dedicated generator-owned file in the included `conf.d` directory only after checking hostname/listener conflicts.
+14. Treat the UI hostname and standard subscription hostname as separate integration targets when they differ; validate certificates and routing for both.
+14. For IP mode, account for the no-SNI/default-certificate behavior described above.
+14. Serve ACME HTTP-01 challenge files through the existing Nginx service on port 80 without disrupting existing redirects or locations.
+14. Run `nginx -t` before reload. Reload only after a successful test.
+14. If validation or reload fails, restore the exact backups, test the restored configuration, and report the failure.
+14. Never edit unrelated vhosts, panel paths, subscription paths, certificates, or firewall rules.
 
-For IP mode, the expected `conf.d` include and stock default site are verified explicitly; any unexpected layout causes a safe refusal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
+For IP mode, the expected `conf.d` include is verified explicitly; any unexpected layout causes a safe refusal. The stock default site and its symlink are never changed, including during rollback or application removal. For domain mode, the expected `conf.d` include is required and existing server names are checked for exact and wildcard conflicts. Existing matching vhosts are not modified or reused; if the requested hostname is already configured, the installer stops and asks the operator to resolve that conflict outside this first-install flow.
 
 ## HTTPS and certificate lifecycle
 
@@ -249,8 +249,8 @@ Install a command named `mihomo-sub-generator`. It must be runnable at any time 
 3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
 4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
 5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
-6. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
-7. Exit.
+14. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
+14. Exit.
 
 The CLI must not expose secrets in normal status output. Logs must be redacted. Updates preserve persistent data. Uninstall uses the explicitly confirmed, complete removal described above and does not offer selective cleanup.
 
@@ -313,6 +313,6 @@ Then rerun the test helper. The production installer separately installs `python
 3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
 4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
 5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-6. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
+14. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
 
 No production VPS changes are part of repository development.
