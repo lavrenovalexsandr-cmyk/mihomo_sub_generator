@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import grp
+import os
 import pwd
 import shutil
 import subprocess
@@ -36,11 +37,16 @@ GROUPDEL = "/usr/sbin/groupdel"
 
 
 def _remove_path(path: Path) -> None:
-    """Remove only the named path; never follow a symlink."""
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
+    """Remove only the named path; never follow symlinks or cross mount points."""
+    if path.is_symlink():
         path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+    elif path.exists():
+        if os.path.ismount(path):
+            raise RuntimeError(f"Refusing to recursively remove a mount point: {path}")
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
 
 
 def _run(
@@ -59,6 +65,12 @@ def _validate_managed_files() -> None:
         raise RuntimeError(
             f"Installer state was not found at {STATE_FILE}; refusing an unsafe removal"
         )
+    # Do not let a replaced product root redirect recursive deletion outside
+    # the paths created by this installer.
+    for root in (STATE_DIR, CONFIG_DIR):
+        if root.is_symlink() or (root.exists() and os.path.ismount(root)):
+            raise RuntimeError(f"Refusing to remove a symlink or mount point: {root}")
+
     # A valid state file identifies this product installation and its TLS mode.
     load_state(STATE_FILE)
 
@@ -84,7 +96,7 @@ def _validate_managed_files() -> None:
 def _restore_default_site(access_mode: str, previously_disabled: bool | None) -> bool:
     if access_mode != "ip" or previously_disabled is not True or DEFAULT_LINK.exists() or DEFAULT_LINK.is_symlink():
         return False
-    if not DEFAULT_TARGET.is_file():
+    if not DEFAULT_TARGET.is_file() or DEFAULT_LINK.parent.is_symlink():
         return False
     DEFAULT_LINK.parent.mkdir(parents=True, exist_ok=True)
     DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
