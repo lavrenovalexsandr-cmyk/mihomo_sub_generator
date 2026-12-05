@@ -96,7 +96,7 @@ def _install_certbot() -> str:
     if current:
         return current
 
-    print("\\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
+    print("\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
     print("Choose how to install Certbot:")
     print("  [a] APT package (recommended; suitable for domain certificates)")
     print("  [s] Official Snap package")
@@ -106,6 +106,8 @@ def _install_certbot() -> str:
     if answer in {"", "a", "apt"}:
         return _install_apt_certbot()
     raise RuntimeError("Unknown Certbot installation method; choose APT or Snap")
+
+
 def ensure_certbot(mode: str) -> tuple[str, tuple[int, int, int]]:
     executable = _install_certbot()
     try:
