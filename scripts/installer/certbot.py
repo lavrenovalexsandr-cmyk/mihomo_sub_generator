@@ -348,8 +348,11 @@ def ensure_renewal_timer() -> str:
     active = subprocess.run(
         [SYSTEMCTL, "is-active", "--quiet", timer], check=False, capture_output=True, timeout=10,
     )
-    if active.returncode != 0:
-        raise RuntimeError(f"Could not activate the Certbot renewal timer {timer}")
+    enabled = subprocess.run(
+        [SYSTEMCTL, "is-enabled", timer], check=False, capture_output=True, text=True, timeout=10,
+    )
+    if active.returncode != 0 or enabled.returncode != 0:
+        raise RuntimeError(f"Could not enable and activate the Certbot renewal timer {timer}")
     return timer
 
 def renewal_timer_status() -> tuple[bool, str]:
