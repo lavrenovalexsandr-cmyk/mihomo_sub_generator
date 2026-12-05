@@ -69,7 +69,7 @@ The **Remove** operation is deliberately all-or-nothing; it does not offer selec
 - deletes the dedicated ACME webroot, Certbot work/log directories, renewal units, deploy hook and only the Nginx vhost files owned by this application;
 - removes the dedicated system account and group when possible.
 
-For an IP-mode installation, the original stock Nginx default-site symlink is restored only when the install state explicitly records that this installer disabled it. Older state files do not contain that ownership record; in that case removal leaves the default-site state unchanged and reports a warning rather than guessing.
+New IP-mode installations never disable, replace, or restore the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state. The legacy restoration path remains only for older installations whose state explicitly records that this installer disabled the symlink.
 
 The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. The locally stored certificates and private keys are deleted; a previously issued public certificate remains valid until expiry or separate revocation.
 
@@ -95,21 +95,21 @@ Let's Encrypt issues IP-address certificates using the `shortlived` profile. The
 
 An IP literal cannot be used as a TLS SNI name. A client connecting to `https://<IP>/` receives the certificate configured by the IPv4 default TLS server. Replacing that default certificate can break existing no-SNI clients or services.
 
-The current implementation is deliberately limited to a demonstrably fresh Nginx topology:
-- IP mode currently accepts public global IPv4 addresses only.
+The IP-mode implementation is deliberately conservative because IP-literal HTTPS clients do not send a usable SNI name:
+- IP mode accepts public global IPv4 addresses only.
 - If Nginx is absent, the installer asks before installing the distro `nginx` package.
-- It inspects the fully expanded `nginx -T` output and only proceeds when the distro `conf.d` include is present, there are no custom `conf.d/*.conf` files, no custom enabled sites, no existing HTTPS listener, and the total active server-block count is exactly one for the enabled distro default site (or zero when no site is enabled). This also rejects extra HTTP-only server blocks introduced through other include paths.
-- Before disabling that stock default site, it asks for confirmation. On a later failure it removes its managed config and restores the original symlink. An Nginx package installed during a failed attempt is not automatically removed.
-- If it finds a custom site, an existing TLS listener, an unexpected include layout, or an existing managed file, it stops rather than taking over the default server.
+- It inspects the fully expanded `nginx -T` output. The expected `conf.d` include must exist, the dedicated generator config path must be unused, and there must be no existing HTTPS listener or exact `server_name` conflict for the requested IP.
+- Unrelated HTTP-only virtual hosts are allowed. They are not edited, disabled, or reordered. If an HTTPS listener already exists, IP mode stops before changing Nginx because installing an IP certificate as the no-SNI default would affect that existing TLS infrastructure.
+- It creates only `/etc/nginx/conf.d/mihomo-sub-generator-ip.conf`. The HTTP server matches the requested IP without claiming the HTTP default server. The HTTPS server uses the IPv4 TLS default only after proving that no HTTPS listener already exists; the existing stock HTTP default-site symlink remains untouched.
 - It stores Certbot's account, renewal configuration, and certificate material in the app-specific `/etc/mihomo-sub-generator/letsencrypt` directory. Its work files and logs are isolated under `/var/lib/mihomo-sub-generator`, while the Nginx-readable HTTP-01 webroot is isolated at `/var/lib/mihomo-sub-generator-acme`; it never runs `certbot renew` against the host-wide `/etc/letsencrypt` store.
-- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, verifies the certificate contains the requested IP SAN, then configures the IP certificate as the IPv4 default TLS certificate.
-- Existing Nginx topology is inspected before the installer changes an existing service's active state. If later steps fail, rollback removes only files/directories it created, restores the stock default-site symlink, and restores the previous Nginx active/enabled state where the installer changed it.
+- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, and verifies the certificate contains the requested IP SAN.
+- Both IP and domain modes use the shared managed-config lifecycle manager. It creates or replaces only the generator-owned file, runs `nginx -t`, reloads only after successful validation, and restores the previous file if validation or reload fails. The installer records the exact config path in `/etc/mihomo-sub-generator/install.json` for later update and removal.
+- On a failed setup, rollback removes only files/directories created by the generator and restores the previous Nginx active/enabled state if the installer changed it. It never removes or edits unrelated vhosts.
 - The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
 - A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
 - The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-IP mode remains limited to a demonstrably fresh Nginx topology. Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
-
+Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
 - Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
