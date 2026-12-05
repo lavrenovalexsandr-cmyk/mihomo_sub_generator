@@ -10,7 +10,6 @@ import base64
 import getpass
 import grp
 import os
-import platform
 import pwd
 import re
 import secrets
