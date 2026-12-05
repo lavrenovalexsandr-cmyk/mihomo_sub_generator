@@ -189,10 +189,10 @@ def test_conflict_check_rejects_another_https_vhost(monkeypatch, tmp_path):
 def test_http_name_conflict_check_rejects_another_http_vhost(monkeypatch, tmp_path):
     source = tmp_path / "other-http.conf"
     source.write_text(
-        "server {\\n    listen 80;\\n    server_name generator.example.net;\\n}\\n",
+        "server {\n    listen 80;\n    server_name generator.example.net;\n}\n",
         encoding="utf-8",
     )
-    dump = f"# configuration file {source}:\\n" + source.read_text(encoding="utf-8")
+    dump = f"# configuration file {source}:\n" + source.read_text(encoding="utf-8")
     monkeypatch.setattr(
         vhost, "run_command",
         lambda *args, **kwargs: SimpleNamespace(stdout=dump, stderr=""),
@@ -226,7 +226,7 @@ def test_failed_nginx_validation_restores_previous_vhost(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     "certificate",
-    ["/etc/ssl/cert with spaces.pem", "/etc/ssl/$CERT.pem", "/etc/ssl/cert;reload.pem", "/etc/ssl/cert\\\\name.pem"],
+    ["/etc/ssl/cert with spaces.pem", "/etc/ssl/$CERT.pem", "/etc/ssl/cert;reload.pem", "/etc/ssl/cert\\\name.pem"],
 )
 def test_render_vhost_rejects_nginx_unsafe_certificate_paths(certificate):
     with pytest.raises(ValueError, match="Nginx metacharacters"):
