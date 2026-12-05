@@ -61,3 +61,30 @@ def atomic_write_text(
             pass
         temporary.unlink(missing_ok=True)
         raise
+
+
+def restore_tree(source: Path, target: Path, *, replace_existing: bool) -> None:
+    """Restore a directory snapshot, either replacing or filling only missing entries."""
+    source = Path(source)
+    target = Path(target)
+    if replace_existing:
+        if target.exists():
+            shutil.rmtree(target)
+        if source.exists():
+            shutil.copytree(source, target, symlinks=True)
+        return
+
+    if not source.exists():
+        return
+    if not target.exists():
+        shutil.copytree(source, target, symlinks=True)
+        return
+    if target.is_dir():
+        for saved_item in source.iterdir():
+            target_item = target / saved_item.name
+            if target_item.exists():
+                continue
+            if saved_item.is_dir() and not saved_item.is_symlink():
+                shutil.copytree(saved_item, target_item, symlinks=True)
+            else:
+                shutil.copy2(saved_item, target_item, follow_symlinks=False)
