@@ -10,6 +10,18 @@ The installer downloads this project from GitHub, creates an isolated Python env
 
 Production deployment is a separate, explicitly approved action. Development and tests must not modify the production VPS.
 
+## Bootstrap without a repository checkout
+
+The repository root contains `install.sh` for starting the interactive installer directly on a supported VPS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lavrenovalexsandr-cmyk/mihomo_sub_generator/main/install.sh | sudo bash
+```
+
+The bootstrap requires root, `curl`, `tar`, and Python 3.11 or newer. It resolves the selected ref (default: `main`) through the GitHub API, validates the returned commit SHA, downloads the archive for that exact commit, checks the archive paths and required project files, and runs `python3 -m scripts.installer.core --apply --source-dir <temporary-source>`. It does not require Git and removes the temporary checkout on exit. Set the `INSTALL_REF` environment variable when intentionally testing another branch or tag.
+
+The bootstrap does not perform deployment itself or skip any checks. The existing core installer remains responsible for the interactive confirmation, supported OS/release and architecture checks, and all host changes.
+
 ## Fixed architecture
 
 ### Application process
