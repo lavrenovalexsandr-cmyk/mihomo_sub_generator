@@ -1,18 +1,17 @@
 """Validated, non-secret installer state with atomic persistence."""
 from __future__ import annotations
 
-import ipaddress
 import json
 import os
-import re
 import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from .validation import normalize_domain, validate_public_ipv4
 
-_DOMAIN_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
 _UI_PATH = re.compile(r"^/[A-Za-z0-9_-]{24,64}/$")
 _ALLOWED_FIELDS = {
     "schema_version",
@@ -55,20 +54,11 @@ class InstallState:
             raise ValueError("Access host must be a non-empty normalized value")
 
         if self.access_mode == "ip":
-            try:
-                ipaddress.ip_address(host)
-            except ValueError as exc:
-                raise ValueError("IP access mode requires a valid IP address") from exc
+            normalized_host = validate_public_ipv4(host)
         else:
-            if len(host) > 253 or host.endswith("."):
-                raise ValueError("Domain name is invalid")
-            try:
-                ascii_host = host.encode("idna").decode("ascii").lower()
-            except UnicodeError as exc:
-                raise ValueError("Domain name is invalid") from exc
-            labels = ascii_host.split(".")
-            if len(labels) < 2 or any(not _DOMAIN_LABEL.fullmatch(label) for label in labels):
-                raise ValueError("Domain name must be a valid fully qualified hostname")
+            normalized_host = normalize_domain(host)
+        if normalized_host != host:
+            raise ValueError("Access host must use its normalized canonical form")
 
         if not isinstance(self.internal_port, int) or isinstance(self.internal_port, bool) or not 1024 <= self.internal_port <= 65535:
             raise ValueError("Internal application port must be between 1024 and 65535")
