@@ -125,6 +125,7 @@ def test_full_removal_deletes_only_application_resources_and_restores_ip_default
     assert default_link.resolve() == default_target
     assert [remove.SYSTEMCTL, "disable", "--now", f"{remove.APP_NAME}.service"] in calls
     assert [remove.SYSTEMCTL, "disable", "--now", renew_timer.name] in calls
+    assert [remove.SYSTEMCTL, "disable", "--now", renew_service.name] in calls
     assert [remove.SYSTEMCTL, "daemon-reload"] in calls
 
 
@@ -134,4 +135,15 @@ def test_removal_does_not_restore_default_site_for_domain_mode(monkeypatch, tmp_
     monkeypatch.setattr(remove, "DEFAULT_TARGET", target)
     monkeypatch.setattr(remove, "DEFAULT_LINK", tmp_path / "enabled" / "default")
     assert remove._restore_default_site("domain", True) is False
+    assert not (tmp_path / "enabled").exists()
+
+
+def test_ip_default_site_is_not_restored_when_legacy_state_does_not_record_it(
+    monkeypatch, tmp_path
+):
+    target = tmp_path / "default"
+    target.write_text("default")
+    monkeypatch.setattr(remove, "DEFAULT_TARGET", target)
+    monkeypatch.setattr(remove, "DEFAULT_LINK", tmp_path / "enabled" / "default")
+    assert remove._restore_default_site("ip", None) is False
     assert not (tmp_path / "enabled").exists()
