@@ -61,6 +61,24 @@ def test_render_vhost_is_standalone_and_proxies_only_secret_path():
     assert "include " not in rendered
 
 
+
+def test_render_lets_encrypt_vhost_keeps_http01_webroot_for_renewal():
+    rendered = vhost.render_vhost(
+        "domain", HOST, 38127, PATH, CERT, KEY, certificate_source="letsencrypt"
+    )
+    assert "listen 80;" in rendered
+    assert "server_name generator.example.net;" in rendered
+    assert "root /var/lib/letsencrypt;" in rendered
+    assert "location ^~ /.well-known/acme-challenge/" in rendered
+    assert "try_files $uri =404;" in rendered
+    assert "listen 443 ssl;" in rendered
+
+
+def test_render_existing_certificate_does_not_open_http_port_80():
+    rendered = vhost.render_vhost("domain", HOST, 38127, PATH, CERT, KEY)
+    assert "listen 80;" not in rendered
+
+
 @pytest.mark.parametrize("port", [0, 80, 443, 65536, True])
 def test_render_vhost_rejects_invalid_internal_port(port):
     with pytest.raises(ValueError, match="Invalid loopback application port"):
