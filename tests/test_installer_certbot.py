@@ -69,7 +69,7 @@ def test_ensure_renewal_timer_enables_existing_timer_after_consent(monkeypatch):
         nonlocal active_checks
         if command[:3] == [certbot.SYSTEMCTL, "is-active", "--quiet"]:
             active_checks += 1
-            return subprocess.CompletedProcess(command, 0 if active_checks == 5 else 1)
+            return subprocess.CompletedProcess(command, 0 if active_checks == 3 else 1)
         if command[:2] == [certbot.SYSTEMCTL, "is-enabled"]:
             return subprocess.CompletedProcess(command, 1)
         if command[:2] == [certbot.SYSTEMCTL, "cat"]:
