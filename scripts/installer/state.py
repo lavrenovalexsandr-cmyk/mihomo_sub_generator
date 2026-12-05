@@ -47,6 +47,8 @@ class InstallState:
     nginx_enabled_file: str | None = None
     nginx_certificate_file: str | None = None
     nginx_key_file: str | None = None
+    nginx_certificate_source: Literal["existing", "letsencrypt"] | None = None
+    certbot_certificate_name: str | None = None
     standard_subscription_path: str | None = None
 
     def validate(self) -> None:
