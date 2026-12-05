@@ -127,7 +127,7 @@ sudo python3 scripts/installer/preflight.py --check --domain panel.example.com
 sudo python3 scripts/installer/preflight.py --check --ip 203.0.113.10
 ```
 
-This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain validation checks syntax and DNS resolution; the ACME HTTP-01 request is the final external reachability check. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The complete installer is not yet available.
+This read-only preflight checks the supported OS/release and architecture, Python, APT, systemd, Nginx configuration and service state, a summary of the active Nginx topology, TCP listeners on ports 80/443, free disk space, and an optional domain/IP. Domain validation checks syntax and DNS resolution; the ACME HTTP-01 request is the final external reachability check. It does not install packages or change files, services, firewall rules, or Nginx configuration. Nginx absence and other deployment-specific conditions are reported as warnings where installation may still be possible after explicit confirmation. The core installer currently provides an interactive Install/Remove menu. Removal is intentionally complete: it deletes the generator, its mutable data and configuration, its locally stored Let's Encrypt certificates, and only its own Nginx/systemd files. It does not uninstall Nginx or alter unrelated sites or firewall rules.
 
 
 ### Core installer (development stage)
@@ -144,7 +144,7 @@ To explicitly start the initial host deployment:
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply flow prompts securely for admin credentials and the public UI host (IPv4 or DNS domain). It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It configures HTTPS with Nginx and Let's Encrypt for the selected access mode, but does not touch the firewall or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
+The apply flow first offers **Install** or **Remove**. Install then prompts securely for admin credentials and the public UI host (IPv4 or DNS domain). Remove requires typing `REMOVE` and deletes the complete generator installation, including its database, generated files, configuration, local certificates and managed Nginx files; it preserves the Nginx package, unrelated sites and firewall rules. It refreshes APT indexes, installs `python3-venv`, and creates the dedicated service account, app files, Python venv, protected configuration/state, random loopback port and UI path, and systemd service. It configures HTTPS with Nginx and Let's Encrypt for the selected access mode, but does not touch the firewall or modify 3x-ui. Re-running initial installation is refused; updates will have a separate state-preserving workflow. See [docs/INSTALLER.md](docs/INSTALLER.md) before using it on a VPS.
 
 ## Development
 
