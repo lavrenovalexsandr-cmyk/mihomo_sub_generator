@@ -23,6 +23,10 @@ _ALLOWED_FIELDS = {
     "created_at",
     "nginx_server_file",
     "nginx_include_file",
+    "nginx_config_file",
+    "nginx_enabled_file",
+    "nginx_certificate_file",
+    "nginx_key_file",
     "standard_subscription_path",
 }
 
@@ -37,6 +41,10 @@ class InstallState:
     created_at: str
     nginx_server_file: str | None = None
     nginx_include_file: str | None = None
+    nginx_config_file: str | None = None
+    nginx_enabled_file: str | None = None
+    nginx_certificate_file: str | None = None
+    nginx_key_file: str | None = None
     standard_subscription_path: str | None = None
 
     def validate(self) -> None:
@@ -81,10 +89,17 @@ class InstallState:
         except (AttributeError, ValueError) as exc:
             raise ValueError("created_at must be an ISO-8601 timestamp") from exc
 
-        for field_name in ("nginx_server_file", "nginx_include_file"):
+        for field_name in ("nginx_server_file", "nginx_include_file", "nginx_config_file", "nginx_enabled_file", "nginx_certificate_file", "nginx_key_file"):
             value = getattr(self, field_name)
             if value is not None and (not isinstance(value, str) or not Path(value).is_absolute()):
                 raise ValueError(f"{field_name} must be an absolute path")
+
+        if bool(self.nginx_config_file) != bool(self.nginx_enabled_file):
+            raise ValueError("Incomplete standalone Nginx ownership metadata")
+        if bool(self.nginx_certificate_file) != bool(self.nginx_key_file):
+            raise ValueError("Incomplete Nginx TLS certificate metadata")
+        if self.nginx_config_file and not (self.nginx_certificate_file and self.nginx_key_file):
+            raise ValueError("Managed Nginx vhost requires saved TLS certificate paths")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path
