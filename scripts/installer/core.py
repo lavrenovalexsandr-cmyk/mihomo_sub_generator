@@ -27,7 +27,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .commands import run_command
-from .preflight import check_target, collect_platform_checks
+from .preflight import check_target, check_domain_matches_ip, collect_platform_checks, detect_public_ipv4
 from .nginx_ip import validate_ipv4
 from .nginx_domain import validate_domain
 from .nginx_shared import NGINX, BACKUP_FILE, configure_nginx_route, rollback_nginx_route, update_nginx_route
@@ -229,16 +229,34 @@ def _ask_access_target() -> tuple[str, str]:
                 print(f"Invalid domain: {exc}")
                 continue
             result = check_target(host, None)
-            if result and result.ok:
-                return "domain", host
-            print(f"Invalid domain: {result.detail if result else 'not provided'}")
-            continue
+            if not result or not result.ok:
+                print(f"Invalid domain: {result.detail if result else 'not provided'}")
+                continue
+            server_ip = detect_public_ipv4()
+            if server_ip:
+                match = check_domain_matches_ip(host, server_ip)
+                if not match.ok:
+                    print(f"WARNING: {match.detail}")
+                    answer = input("Continue with this domain anyway? [y/N]: ").strip().casefold()
+                    if answer not in {"y", "yes"}:
+                        continue
+                else:
+                    print(f"Domain check passed: {match.detail}")
+            else:
+                print("WARNING: Could not determine the VPS public IPv4; domain-to-server matching was skipped.")
+            return "domain", host
 
         if mode not in {"1", "ip", "ip only"}:
             print("Invalid choice. Enter 1 for IP address or 2 for domain name.")
             continue
 
-        host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
+        suggested_ip = detect_public_ipv4()
+        if suggested_ip:
+            print(f"Detected VPS public IPv4: {suggested_ip}")
+            host = input(f"Public IPv4 address [{suggested_ip}]: ").strip() or suggested_ip
+        else:
+            print("Could not automatically determine the VPS public IPv4.")
+            host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
         result = check_target(None, host)
         if result and result.ok:
             try:
