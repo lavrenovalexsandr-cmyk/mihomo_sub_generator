@@ -15,6 +15,7 @@ from pathlib import Path
 from .commands import run_command
 from . import nginx_common
 from .validation import validate_public_ipv4
+from .nginx_config import NginxConfigManager
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -34,11 +35,12 @@ def render_deploy_hook() -> str:
     return nginx_common.render_deploy_hook()
 
 
-def render_http_config() -> str:
+def render_http_config(ip: str) -> str:
+    ip = validate_ipv4(ip)
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
-    listen 80 default_server;
-    server_name _;
+    listen 80;
+    server_name {ip};
     access_log off;
 
     location ^~ /.well-known/acme-challenge/ {{
@@ -222,7 +224,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         [SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False
     ).returncode == 0
 
-    removed_default = False
+    config_manager = NginxConfigManager()
     created_directories: list[Path] = []
     created_files: list[Path] = []
     nginx_config_touched = False
@@ -235,18 +237,6 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
             "An existing Certbot certificate path would conflict",
         )
-        if DEFAULT_LINK.is_symlink():
-            answer = input(
-                "The enabled Nginx default-site file will be disabled so the IP certificate "
-                "can be served as the no-SNI default. Any local edits in that file "
-                "will stop being active until it is re-enabled. Continue? "
-                "[y/N] (enter y or n; Enter = n): "
-            ).strip().lower()
-            if answer not in {"y", "yes"}:
-                raise RuntimeError("Disabling the stock Nginx default site was declined")
-            DEFAULT_LINK.unlink()
-            removed_default = True
-
         if WEBROOT.exists() or WEBROOT.is_symlink():
             raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
         nginx_common.create_acme_directories(
@@ -256,7 +246,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
             (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
             "Refusing to overwrite existing renewal path",
         )
-        _write_atomic(MANAGED_CONF, render_http_config())
+        config_manager.install(MANAGED_CONF, render_http_config(ip))
         created_files.append(MANAGED_CONF)
         nginx_config_touched = True
         _run([NGINX, "-t"])
@@ -296,7 +286,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
         san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
         if f"IP Address:{ip}" not in san:
             raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
-        _write_atomic(MANAGED_CONF, render_https_config(ip, port, ui_path))
+        config_manager.update(MANAGED_CONF, render_https_config(ip, port, ui_path))
         _run([NGINX, "-t"])
         _run([SYSTEMCTL, "reload", "nginx"])
         # Verify the no-SNI IP certificate and the reverse-proxied login page
@@ -319,12 +309,13 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                     [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
                     check=False, capture_output=True, text=True, timeout=120,
                 )
+        if MANAGED_CONF in created_files:
+            config_manager.remove(MANAGED_CONF)
+            created_files.remove(MANAGED_CONF)
         for created_file in reversed(created_files):
             created_file.unlink(missing_ok=True)
         for directory in reversed(created_directories):
             shutil.rmtree(directory, ignore_errors=True)
-        if removed_default and DEFAULT_TARGET.exists():
-            DEFAULT_LINK.symlink_to(DEFAULT_TARGET)
         subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
         if nginx_config_touched:
             restored_test = subprocess.run(
@@ -343,3 +334,5 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> None:
                     [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
                 )
         raise
+
+    return MANAGED_CONF
