@@ -83,6 +83,13 @@ def restore_tree(source: Path, target: Path, *, replace_existing: bool) -> None:
         for saved_item in source.iterdir():
             target_item = target / saved_item.name
             if target_item.exists():
+                if (
+                    saved_item.is_dir()
+                    and not saved_item.is_symlink()
+                    and target_item.is_dir()
+                    and not target_item.is_symlink()
+                ):
+                    restore_tree(saved_item, target_item, replace_existing=False)
                 continue
             if saved_item.is_dir() and not saved_item.is_symlink():
                 shutil.copytree(saved_item, target_item, symlinks=True)
