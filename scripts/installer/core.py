@@ -30,6 +30,7 @@ from .preflight import check_target, supported_architecture, supported_distribut
 from .nginx_ip import configure_ip_tls, validate_ipv4
 from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
+from .remove import remove_installation
 
 
 APP_NAME = "mihomo-sub-generator"
@@ -387,30 +388,67 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
 
 
+def _ask_operation() -> str:
+    while True:
+        print("Mihomo Subscription Generator")
+        print("  1) Install")
+        print("  2) Remove")
+        choice = input("Choose operation [1/2]: ").strip().casefold()
+        if choice in {"1", "install", "i"}:
+            return "install"
+        if choice in {"2", "remove", "r"}:
+            return "remove"
+        print("Invalid choice. Enter 1 for Install or 2 for Remove.")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator core installer")
-    parser.add_argument("--apply", action="store_true", help="perform the initial system deployment")
-    parser.add_argument("--source-dir", type=Path,
-                        default=Path(__file__).resolve().parents[2],
-                        help="repository checkout containing app/ and requirements.txt")
+    parser = argparse.ArgumentParser(description="Mihomo Subscription Generator installer")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="open the interactive Install/Remove menu and perform the selected operation",
+    )
+    parser.add_argument(
+        "--source-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="repository checkout containing app/ and requirements.txt",
+    )
     args = parser.parse_args()
 
     if not args.apply:
-        print("Read-only installation plan")
-        print(f"Target code: {INSTALL_DIR}")
+        print("Read-only installer plan")
+        print("Available operations: Install or Remove")
+        print(f"Application code: {INSTALL_DIR}")
         print(f"Mutable data: {STATE_DIR}")
-        print(f"Protected config: {CONFIG_DIR}")
+        print(f"Protected config and local certificates: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
         print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Apply mode installs python3-venv; the selected IP/domain mode may also install Nginx and Certbot and configure a managed HTTPS virtual host.")
-        print("Use --apply only on the intended VPS after reviewing this plan.")
+        print("Run with --apply to open the interactive Install/Remove menu.")
         return 0
 
     if os.geteuid() != 0:
         print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
         return 2
+
+    operation = _ask_operation()
+    if operation == "remove":
+        print()
+        print("WARNING: this permanently removes the generator, its database and generated files,")
+        print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
+        print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
+        if input('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
+            print("Removal cancelled.")
+            return 0
+        try:
+            remove_installation()
+        except Exception as exc:
+            print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
     print("This will create the application account, directories, Python venv and systemd service.")
-    print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host for the selected IP/domain.")
+    print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
     print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
     if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
         print("Cancelled.")
@@ -423,7 +461,6 @@ def main() -> int:
         print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return 1
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
