@@ -79,18 +79,33 @@ def _install_snap_certbot(*, refresh: bool = False) -> str:
     return current
 
 
+def _install_apt_certbot() -> str:
+    apt_get = shutil.which("apt-get") or ("/usr/bin/apt-get" if Path("/usr/bin/apt-get").is_file() else None)
+    if not apt_get:
+        raise RuntimeError("APT is unavailable; install Certbot manually or choose Snap")
+    _run([apt_get, "update"], timeout=900)
+    _run([apt_get, "install", "-y", "certbot"], timeout=900)
+    current = certbot_path()
+    if not current:
+        raise RuntimeError("APT installed Certbot but its executable was not found")
+    return current
+
+
 def _install_certbot() -> str:
     current = certbot_path()
     if current:
         return current
 
     print("\\nCertbot is not installed. It is required to obtain and renew a Let's Encrypt certificate.")
-    answer = input("Install Certbot using the official Snap package? [Y/n] (Enter = yes): ").strip().casefold()
-    if answer in {"n", "no"}:
-        raise RuntimeError("Certbot installation was declined")
-    return _install_snap_certbot()
-
-
+    print("Choose how to install Certbot:")
+    print("  [a] APT package (recommended; suitable for domain certificates)")
+    print("  [s] Official Snap package")
+    answer = input("Install using APT or Snap? [A/s] (Enter = APT): ").strip().casefold()
+    if answer in {"s", "snap"}:
+        return _install_snap_certbot()
+    if answer in {"", "a", "apt"}:
+        return _install_apt_certbot()
+    raise RuntimeError("Unknown Certbot installation method; choose APT or Snap")
 def ensure_certbot(mode: str) -> tuple[str, tuple[int, int, int]]:
     executable = _install_certbot()
     try:
@@ -122,7 +137,7 @@ def _check_port_80_listener() -> None:
     if result.returncode != 0:
         raise RuntimeError("Could not inspect TCP port 80 with ss; refusing to alter web-server configuration")
     output = result.stdout.strip()
-    processes = re.findall(r'users:\\(\\("([^"]+)"', output)
+    processes = re.findall(r'users:\(\("([^"]+)"', output)
     if output and (not processes or any(name != "nginx" for name in processes)):
         raise RuntimeError(
             "TCP port 80 is already occupied by a process other than Nginx, or its owner cannot be verified. "
