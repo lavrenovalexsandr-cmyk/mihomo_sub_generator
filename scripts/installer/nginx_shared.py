@@ -7,11 +7,11 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from .commands import run_command
+from .file_ops import atomic_write_text
 
 NGINX = "/usr/sbin/nginx"
 SYSTEMCTL = "/usr/bin/systemctl"
@@ -211,36 +211,6 @@ def _check_path_conflict(block: ServerBlock, ui_path: str) -> None:
             raise RuntimeError("The generated secret path conflicts with an existing Nginx location")
 
 
-def _atomic_write(
-    path: Path,
-    data: str,
-    mode: int = 0o644,
-    *,
-    uid: int | None = None,
-    gid: int | None = None,
-) -> None:
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary = Path(temporary_name)
-    try:
-        if path.exists():
-            shutil.copystat(path, temporary)
-        if uid is not None and gid is not None:
-            os.fchown(fd, uid, gid)
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        temporary.unlink(missing_ok=True)
-        raise
-
-
 def _route_config(port: int, ui_path: str) -> str:
     base = ui_path.rstrip("/")
     return f"""{MARKER}
@@ -333,14 +303,14 @@ def configure_nginx_route(mode: str, host: str, port: int, ui_path: str) -> tupl
     was_active = True
     try:
         NGINX_MANAGED_DIR.mkdir(mode=0o755, parents=False, exist_ok=False)
-        _atomic_write(ROUTE_FILE, _route_config(port, ui_path))
+        atomic_write_text(ROUTE_FILE, _route_config(port, ui_path), preserve_metadata=True)
         route_created = True
         shutil.copy2(block.source, BACKUP_FILE)
         backup_created = True
         insertion = f"\n    {MARKER}\n    include {ROUTE_FILE};\n"
         updated = actual[:block.end] + insertion + actual[block.end:]
         metadata = block.source.stat()
-        _atomic_write(
+        atomic_write_text(
             block.source, updated, stat_mode(block.source),
             uid=metadata.st_uid, gid=metadata.st_gid,
         )
@@ -393,9 +363,9 @@ def rollback_nginx_route(server_file: str, include_file: str, port: int, ui_path
     if include.read_text(encoding="utf-8") != _route_config(port, ui_path):
         raise RuntimeError("The managed Nginx route file was changed manually; refusing to remove it")
     metadata = server.stat()
-    _atomic_write(
+    atomic_write_text(
         server, original, stat_mode(server),
-        uid=metadata.st_uid, gid=metadata.st_gid,
+        uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True,
     )
     try:
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
@@ -403,9 +373,9 @@ def rollback_nginx_route(server_file: str, include_file: str, port: int, ui_path
     except Exception as exc:
         # Keep the route and backup intact if restoring the old server file
         # cannot be validated or reloaded. The caller must abort removal.
-        _atomic_write(
+        atomic_write_text(
             server, current, stat_mode(server),
-            uid=metadata.st_uid, gid=metadata.st_gid,
+            uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True,
         )
         test = subprocess.run([NGINX, "-t"], check=False, capture_output=True, text=True)
         if test.returncode == 0:
@@ -459,8 +429,8 @@ def update_nginx_route(
     if not isinstance(new_port, int) or isinstance(new_port, bool) or not 1024 <= new_port <= 65535:
         raise ValueError("Invalid loopback application port")
     metadata = include.stat()
-    _atomic_write(include, _route_config(new_port, new_ui_path), stat_mode(include),
-                  uid=metadata.st_uid, gid=metadata.st_gid)
+    atomic_write_text(include, _route_config(new_port, new_ui_path), stat_mode(include),
+                  uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True)
     try:
         run_command([NGINX, "-t"], timeout=30, capture_output=True)
         run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
@@ -474,8 +444,8 @@ def update_nginx_route(
     
     except Exception as exc:
         try:
-            _atomic_write(include, old_config, stat_mode(include),
-                          uid=metadata.st_uid, gid=metadata.st_gid)
+            atomic_write_text(include, old_config, stat_mode(include),
+                          uid=metadata.st_uid, gid=metadata.st_gid, preserve_metadata=True)
             run_command([NGINX, "-t"], timeout=30, capture_output=True)
             run_command([SYSTEMCTL, "reload", "nginx"], timeout=30, capture_output=True)
         except Exception as rollback_exc:
