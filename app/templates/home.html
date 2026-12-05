@@ -3,7 +3,7 @@
 {% block content %}
 <header class="page-header">
   <h1>Настройки</h1>
-  <a class="button button-secondary" href="/clients">
+  <a class="button button-secondary" href="{{ base_path }}/clients">
     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6M9 12h12"/></svg>
     К генерации
   </a>
@@ -11,7 +11,7 @@
 {% if message %}<p class="alert" role="status">{{ message }}</p>{% endif %}
 <section class="content-section">
   <h2>Подключение к 3x-ui</h2>
-  <form method="post" action="/settings" class="form-stack">
+  <form method="post" action="{{ base_path }}/settings" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="base_url">Базовый URL панели</label>
     <input id="base_url" name="base_url" type="url" required placeholder="https://panel.example.com/basePath" value="{{ config.base_url if config else '' }}">
