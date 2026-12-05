@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Conservative IPv4 HTTPS setup for a fresh Nginx installation.
+"""Safe IPv4 HTTPS setup that preserves unrelated Nginx virtual hosts.
 
-This module deliberately refuses to take over an existing HTTPS topology. IP
-literals do not provide a usable TLS SNI value, so the certificate must be
-served by the IPv4 default TLS server.
+IP literals do not provide a usable TLS SNI value, so the certificate must be
+served by the IPv4 default TLS server. Existing HTTPS listeners are therefore
+a hard conflict; unrelated HTTP-only vhosts can remain enabled.
 """
 from __future__ import annotations
 
@@ -187,10 +187,11 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
 
 
 def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
-    """Configure HTTPS only when the Nginx host is demonstrably fresh.
+    """Configure IP HTTPS without taking over any existing Nginx vhost.
 
     Nginx package installation is explicitly confirmed when it is absent.
-    Existing custom Nginx sites or TLS listeners cause a safe refusal.
+    Existing HTTPS listeners or a duplicate IP hostname cause a safe refusal.
+    Unrelated HTTP-only sites are left untouched.
     """
     ip = validate_ipv4(ip)
     nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
