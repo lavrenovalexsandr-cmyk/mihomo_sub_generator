@@ -2,10 +2,8 @@
 """Standalone, installer-owned Nginx virtual host for the generator."""
 from __future__ import annotations
 
-import ipaddress
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
