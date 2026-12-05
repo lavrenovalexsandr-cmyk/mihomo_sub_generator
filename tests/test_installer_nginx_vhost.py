@@ -202,13 +202,17 @@ def test_render_vhost_rejects_nginx_unsafe_certificate_paths(certificate):
     "server_name",
     ["*.example.net", ".example.net", "~^generator\\\\.example\\\\.net$"],
 )
+@pytest.mark.parametrize(
+    "server_name",
+    ["*.example.net", ".example.net", "~^generator\\.example\\.net$"],
+)
 def test_conflict_check_rejects_wildcard_and_regex_names(monkeypatch, tmp_path, server_name):
     source = tmp_path / "other.conf"
     source.write_text(
-        f"server {{\\n    listen 443 ssl;\\n    server_name {server_name};\\n}}\\n",
+        f"server {{\n    listen 443 ssl;\n    server_name {server_name};\n}}\n",
         encoding="utf-8",
     )
-    dump = f"# configuration file {source}:\\n" + source.read_text(encoding="utf-8")
+    dump = f"# configuration file {source}:\n" + source.read_text(encoding="utf-8")
     monkeypatch.setattr(
         vhost, "run_command",
         lambda *args, **kwargs: SimpleNamespace(stdout=dump, stderr=""),
@@ -216,7 +220,6 @@ def test_conflict_check_rejects_wildcard_and_regex_names(monkeypatch, tmp_path, 
 
     with pytest.raises(RuntimeError, match="already claims"):
         vhost._check_server_name_conflict(HOST)
-
 
 def test_remove_deletes_only_verified_managed_config(monkeypatch, tmp_path):
     config, link = _setup(monkeypatch, tmp_path)
