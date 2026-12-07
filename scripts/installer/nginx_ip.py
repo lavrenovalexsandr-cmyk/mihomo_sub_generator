@@ -46,13 +46,17 @@ server {{
     server_name {ip};
     access_log off;
 
-{acme_location}    location / {{
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
         return 404;
     }}
 }}
 """
-
-
 def render_https_config(
     ip: str,
     port: int,
