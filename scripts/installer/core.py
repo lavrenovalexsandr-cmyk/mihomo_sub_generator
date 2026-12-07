@@ -368,6 +368,13 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 os.chown(path, 0, 0)
                 os.chmod(path, 0o644)
 
+        # copytree preserves the source directory mode. When install.sh is
+        # piped to bash, its umask 077 can leave these roots at 0700, which
+        # prevents the dedicated service user from importing app.main.
+        for directory in (INSTALL_DIR / "app", INSTALL_DIR / "templates"):
+            os.chown(directory, 0, 0)
+            os.chmod(directory, 0o755)
+
         current_stage = "create Python virtual environment and install dependencies"
         _install_log("Stage 7/10: create Python virtual environment and install dependencies")
         _create_virtual_environment()
