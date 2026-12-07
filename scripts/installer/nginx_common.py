@@ -40,7 +40,7 @@ def render_deploy_hook() -> str:
 def nginx_path(path: Path | str) -> str:
     """Safely represent a filesystem path as one Nginx configuration token."""
     value = str(path)
-    if any(character in value for character in ("\\x00", "\\r", "\\n", "$")):
+    if any(character in value for character in ("\x00", "\r", "\n", "$")):
         raise ValueError("Certificate paths must not contain NUL, newline or Nginx variable characters")
     if re.fullmatch(r"[A-Za-z0-9_./+-]+", value):
         return value
