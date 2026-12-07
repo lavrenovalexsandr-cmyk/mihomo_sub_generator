@@ -59,12 +59,30 @@ server {{
 """
 
 
-def render_https_config(domain: str, port: int, ui_path: str, *, ipv6: bool = False) -> str:
+def render_https_config(
+    domain: str,
+    port: int,
+    ui_path: str,
+    *,
+    ipv6: bool = False,
+    certificate: Path | str | None = None,
+    private_key: Path | str | None = None,
+    acme_enabled: bool = True,
+) -> str:
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
-    cert_dir = str(LE_CONFIG_DIR / "live" / domain)
-    http_ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
-    https_ipv6_listen = "    listen [::]:443 ssl;\n" if ipv6 else ""
+    cert_dir = LE_CONFIG_DIR / "live" / domain
+    certificate = str(certificate or (cert_dir / "fullchain.pem"))
+    private_key = str(private_key or (cert_dir / "privkey.pem"))
+    acme_location = f"""    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+""" if acme_enabled else ""
+    http_ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
+    https_ipv6_listen = "    listen [::]:443 ssl;\\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
