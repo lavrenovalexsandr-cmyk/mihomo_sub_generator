@@ -52,13 +52,7 @@ server {{
 {ipv6_listen}    server_name {domain};
     access_log off;
 
-    location ^~ /.well-known/acme-challenge/ {{
-        root {WEBROOT};
-        default_type text/plain;
-        try_files $uri =404;
-    }}
-
-    location / {{
+{acme_location}    location / {{
         return 301 https://{domain}$request_uri;
     }}
 }}
@@ -93,8 +87,8 @@ server {{
 {https_ipv6_listen}    server_name {domain};
     access_log off;
 
-    ssl_certificate {cert_dir}/fullchain.pem;
-    ssl_certificate_key {cert_dir}/privkey.pem;
+    ssl_certificate {certificate};
+    ssl_certificate_key {private_key};
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:MihomoDomainSSL:10m;
     ssl_session_timeout 1d;
