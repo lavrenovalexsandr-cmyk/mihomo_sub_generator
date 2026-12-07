@@ -123,6 +123,11 @@ def _issue_ip_certificate(certbot: Path, certbot_args: list[str], ip: str) -> No
     _run(command, timeout=900)
 
 
+def _curl_tls_args() -> list[str]:
+    """Allow the untrusted staging CA only for the installer's local HTTPS probe."""
+    return ["--insecure"] if USE_LETSENCRYPT_STAGING else []
+
+
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
 
@@ -275,7 +280,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         # Verify the no-SNI IP certificate and the reverse-proxied login page
         # locally, without depending on external NAT loopback support.
         _run([
-            "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent",
+            "/usr/bin/curl", *_curl_tls_args(), "--noproxy", "*", "--fail", "--silent",
             "--show-error", "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{ip}:443:127.0.0.1:443",
             f"https://{ip}{ui_path}login",
