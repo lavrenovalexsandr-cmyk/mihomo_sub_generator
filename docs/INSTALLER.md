@@ -176,7 +176,7 @@ For IP mode, the expected `conf.d` include is verified explicitly; any unexpecte
 - Normalize and validate the fully qualified domain name (including IDN-to-ASCII conversion) and require it to resolve in DNS.
 - Add an isolated HTTP vhost for that exact hostname to serve ACME HTTP-01 challenges; unrelated Nginx vhosts remain untouched.
 - Refuse to proceed if an exact hostname, `.domain` alias, or matching wildcard hostname is already configured in Nginx.
-- Obtain an untrusted Let's Encrypt staging certificate using Certbot webroot validation and verify that the certificate contains the requested DNS SAN. Production issuance is disabled.
+- Obtain a publicly trusted Let's Encrypt certificate using Certbot webroot validation and verify that the certificate contains the requested DNS SAN.
 - Configure a dedicated HTTPS vhost for the domain, proxy the random UI path to the loopback app, and redirect HTTP to HTTPS.
 - Verify the login endpoint locally through the domain's TLS SNI and enable a daily renewal timer with a deploy hook that validates Nginx configuration before reload.
 - DNS resolution is checked before deployment; the ACME HTTP-01 request verifies that public DNS and inbound TCP 80 actually reach this VPS. The installer does not change firewall rules. Remove or correctly configure stale AAAA records if IPv6 does not reach this VPS.
