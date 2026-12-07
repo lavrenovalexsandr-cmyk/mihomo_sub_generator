@@ -253,6 +253,7 @@ def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
     subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, text=True, timeout=30)
     subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, text=True, timeout=30)
 
+
 def _ask_web_setup() -> str:
     """Choose automatic Nginx/HTTPS setup, or install the service without public access."""
     while True:
@@ -699,7 +700,7 @@ def main() -> int:
                 continue
 
             print("This will create the application account, directories, Python venv and systemd service.")
-            print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
+            print("Nginx and Certbot are optional: automatic HTTPS setup may install them; you can also skip public web access.")
             print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
             if ask("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
                 warning("Installation cancelled.")
