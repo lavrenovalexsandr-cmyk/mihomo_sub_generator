@@ -368,15 +368,15 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
         health_url = f"http://127.0.0.1:{port}/health"
-        for attempt in range(10):
+        for attempt in range(30):
             try:
                 with urllib.request.urlopen(health_url, timeout=3) as response:
                     if response.status == 200:
                         break
             except (OSError, urllib.error.URLError):
-                if attempt == 9:
+                if attempt == 29:
                     raise RuntimeError("Service is active but the local /health endpoint did not respond")
-                time.sleep(1)
+                time.sleep(2)
         else:
             raise RuntimeError("Local application health check failed")
 
