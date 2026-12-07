@@ -18,6 +18,11 @@ from .nginx_common import (
 )
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
+
+# Temporary debugging mode: use an untrusted Let's Encrypt staging certificate.
+# Set to False to issue a trusted production certificate when testing is complete.
+USE_LETSENCRYPT_STAGING = True
+
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
 
 
@@ -127,6 +132,14 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
     return nginx_common.run_checked(command, timeout=timeout, runner=run_command)
 
 
+def _issue_domain_certificate(certbot: Path, cert_args: list[str], domain: str) -> None:
+    """Issue the selected certificate lineage using staging or production ACME."""
+    command = [*cert_args, "--cert-name", domain]
+    if USE_LETSENCRYPT_STAGING:
+        command.append("--staging")
+    _run(command, timeout=900)
+
+
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
 
@@ -231,10 +244,9 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
             "--webroot", "--webroot-path", str(WEBROOT),
             "--domain", domain, "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        _run([*cert_args, "--cert-name", "mihomo-domain-staging", "--staging"], timeout=900)
-        _run([*cert_args, "--cert-name", domain], timeout=900)
-        _run([str(certbot), *LE_ARGS, "delete", "--non-interactive",
-              "--cert-name", "mihomo-domain-staging"], timeout=120)
+        # Keep the staging certificate under the real domain lineage so the
+        # remaining installer steps and renewal timer exercise the normal paths.
+        _issue_domain_certificate(certbot, cert_args, domain)
 
         cert = LE_CONFIG_DIR / "live" / domain / "fullchain.pem"
         key = LE_CONFIG_DIR / "live" / domain / "privkey.pem"
