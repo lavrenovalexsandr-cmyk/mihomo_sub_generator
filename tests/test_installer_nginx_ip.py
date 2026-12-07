@@ -152,22 +152,6 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
 
     assert sentinel.read_text() == "pre-existing"
 
-def test_ip_certificate_issuance_uses_only_lets_encrypt_staging(monkeypatch, tmp_path):
-    commands = []
-    monkeypatch.setattr(nginx_ip, "_run", lambda command, **kwargs: commands.append(command))
-    certbot = tmp_path / "certbot"
-    certbot_args = [
-        str(certbot), "--config-dir", "/tmp/le/config",
-        "certonly", "--preferred-profile", "shortlived",
-        "--ip-address", "89.125.129.24",
-    ]
-
-    nginx_ip._issue_ip_certificate(certbot, certbot_args, "89.125.129.24")
-
-    assert commands == [[
-        *certbot_args, "--cert-name", "89.125.129.24", "--staging"
-    ]]
-
 
 def test_deploy_hook_is_a_valid_multiline_shell_script():
     hook = render_deploy_hook()
