@@ -45,23 +45,34 @@ server {{
     server_name {ip};
     access_log off;
 
-    location ^~ /.well-known/acme-challenge/ {{
-        root {WEBROOT};
-        default_type text/plain;
-        try_files $uri =404;
-    }}
-
-    location / {{
+{acme_location}    location / {{
         return 404;
     }}
 }}
 """
 
 
-def render_https_config(ip: str, port: int, ui_path: str) -> str:
+def render_https_config(
+    ip: str,
+    port: int,
+    ui_path: str,
+    *,
+    certificate: Path | str | None = None,
+    private_key: Path | str | None = None,
+    acme_enabled: bool = True,
+) -> str:
     ip = validate_ipv4(ip)
     nginx_common.validate_app_settings(port, ui_path)
-    cert_dir = str(LE_CONFIG_DIR / "live" / ip)
+    cert_dir = LE_CONFIG_DIR / "live" / ip
+    certificate = str(certificate or (cert_dir / "fullchain.pem"))
+    private_key = str(private_key or (cert_dir / "privkey.pem"))
+    acme_location = f"""    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+""" if acme_enabled else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
@@ -84,8 +95,8 @@ server {{
     server_name _;
     access_log off;
 
-    ssl_certificate {cert_dir}/fullchain.pem;
-    ssl_certificate_key {cert_dir}/privkey.pem;
+    ssl_certificate {certificate};
+    ssl_certificate_key {private_key};
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
