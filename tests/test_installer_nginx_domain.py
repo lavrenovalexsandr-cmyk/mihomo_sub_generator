@@ -91,6 +91,13 @@ def test_domain_topology_requires_expected_include_and_managed_path(tmp_path, mo
 
 
 
+def test_local_curl_accepts_untrusted_staging_only(monkeypatch):
+    monkeypatch.setattr(nginx_domain, "USE_LETSENCRYPT_STAGING", True)
+    assert nginx_domain._curl_tls_args() == ["--insecure"]
+    monkeypatch.setattr(nginx_domain, "USE_LETSENCRYPT_STAGING", False)
+    assert nginx_domain._curl_tls_args() == []
+
+
 def test_domain_certificate_uses_staging_lineage_and_can_switch_to_production(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(nginx_domain, "_run", lambda command, **kwargs: commands.append(command))
