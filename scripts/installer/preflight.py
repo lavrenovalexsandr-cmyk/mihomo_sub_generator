@@ -12,6 +12,8 @@ import subprocess
 import sys
 import urllib.request
 from dataclasses import dataclass
+
+from .console import success, warning, error
 from pathlib import Path
 from typing import Callable
 
@@ -383,24 +385,24 @@ def main() -> int:
     print("Read-only: no files, packages, services, firewall rules, or Nginx settings will be changed.\n")
     for item in checks:
         status = "OK" if item.ok else ("WARN" if not item.required else "FAIL")
-        if item.name == "Firewall protection" and not item.ok:
-            red_bold = "\033[1;31m"
-            reset = "\033[0m"
-            print(f"{red_bold}!!! FIREWALL NOT DETECTED !!!{reset}")
-            print(f"{red_bold}{item.detail}{reset}")
+        line = f"[{status}] {item.name}: {item.detail}"
+        if item.ok:
+            success(line)
+        elif item.required:
+            error(line)
         else:
-            print(f"[{status}] {item.name}: {item.detail}")
+            warning(line)
 
     failures = [item for item in checks if item.required and not item.ok]
     warnings = [item for item in checks if not item.required and not item.ok]
     print()
     if failures:
-        print(f"Preflight failed: {len(failures)} required check(s) need attention.")
+        error(f"Preflight failed: {len(failures)} required check(s) need attention.")
         return 1
     if warnings:
-        print(f"Preflight completed with {len(warnings)} warning(s).")
+        warning(f"Preflight completed with {len(warnings)} warning(s).")
     else:
-        print("Preflight passed.")
+        success("Preflight passed.")
     return 0
 
 
