@@ -476,11 +476,13 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print("Credentials and generated secrets were written to a root-managed environment file.")
     if access_mode == "ip":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("IP certificate renewal is managed by a daily systemd timer.")
+        print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.") 
+        print("Reused or custom certificates remain under their existing renewal process.")
         print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
     else:
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("Domain certificate renewal is managed by a daily systemd timer.")
+        print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.")
+        print("Reused or custom certificates remain under their existing renewal process.")
         print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
 
 
