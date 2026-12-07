@@ -35,6 +35,17 @@ def render_deploy_hook() -> str:
     return "#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/usr/bin/systemctl reload nginx\n"
 
 
+
+
+def nginx_path(path: Path | str) -> str:
+    """Safely represent a filesystem path as one Nginx configuration token."""
+    value = str(path)
+    if any(character in value for character in ("\\x00", "\\r", "\\n")):
+        raise ValueError("Certificate paths must not contain NUL or newline characters")
+    if re.fullmatch(r"[A-Za-z0-9_./+-]+", value):
+        return value
+    return '"' + value.replace("\\\\", "\\\\\\\\").replace('"', '\\"') + '"'
+
 def validate_app_settings(port: int, ui_path: str) -> None:
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         raise ValueError("Invalid loopback application port")
