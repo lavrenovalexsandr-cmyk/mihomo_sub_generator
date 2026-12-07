@@ -140,6 +140,11 @@ def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProce
     return run_command(command, timeout=timeout)
 
 
+def _install_log(message: str) -> None:
+    """Emit an unbuffered installation-stage marker without printing secrets."""
+    print(f"[INSTALL] {message}", flush=True)
+
+
 def _preflight_for_apply() -> None:
     try:
         os_info = parse_os_release(Path("/etc/os-release").read_text(encoding="utf-8"))
@@ -275,6 +280,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         access_host = validate_domain(access_host)
     username = validate_admin_username(username)
     password = validate_admin_password(password)
+    _install_log("Stage 1/10: validate installation prerequisites")
     _preflight_for_apply()
     source_dir = source_dir.resolve()
     if (not (source_dir / "app" / "main.py").is_file()
@@ -286,6 +292,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     if target is None or not target.ok:
         raise RuntimeError(target.detail if target else "Invalid access target")
 
+    _install_log("Stage 2/10: prepare service settings")
     port = choose_loopback_port()
     ui_path = generate_ui_path()
     secrets_map = {
@@ -320,10 +327,15 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     created_account = False
     created_paths: list[Path] = []
     unit_installed = False
+    current_stage = "install system packages"
     try:
         # python3-venv is not guaranteed to be present on minimal Ubuntu/Debian images.
+        _install_log("Stage 3/10: update APT package indexes")
         _run([APT_GET, "update"], timeout=900)
+        _install_log("Stage 4/10: install Python venv support")
         _run([APT_GET, "install", "-y", "python3-venv"], timeout=900)
+        current_stage = "create service account"
+        _install_log("Stage 5/10: create dedicated service account and directories")
         uid, gid = _create_account()
         created_account = True
 
@@ -338,6 +350,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
             os.chown(directory, owner, group)
             os.chmod(directory, mode)
 
+        current_stage = "copy application files"
+        _install_log("Stage 6/10: copy application source and templates")
         shutil.copytree(source_dir / "app", INSTALL_DIR / "app", ignore=IGNORED_SOURCE)
         shutil.copytree(source_dir / "templates", INSTALL_DIR / "templates", ignore=IGNORED_SOURCE)
         shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
@@ -354,32 +368,52 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 os.chown(path, 0, 0)
                 os.chmod(path, 0o644)
 
+        current_stage = "create Python virtual environment and install dependencies"
+        _install_log("Stage 7/10: create Python virtual environment and install dependencies")
         _create_virtual_environment()
 
+        current_stage = "write protected application configuration"
+        _install_log("Stage 8/10: write protected configuration and installation state")
         _write_new_file(ENV_FILE, render_environment(environment), 0o640, 0, gid)
         created_paths.append(ENV_FILE)
         save_state(STATE_FILE, state)
         created_paths.append(STATE_FILE)
 
+        current_stage = "install and start systemd service"
+        _install_log("Stage 9/10: install systemd unit and start application service")
         _write_new_file(UNIT_FILE, render_service(port), 0o644, 0, 0)
         created_paths.append(UNIT_FILE)
         unit_installed = True
+        _install_log("  Reload systemd manager configuration")
         _run([SYSTEMCTL, "daemon-reload"])
+        _install_log("  Enable and start application service")
         _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
+        _install_log("  Confirm systemd reports the service as active")
         _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+
+        current_stage = "wait for local application health endpoint"
         health_url = f"http://127.0.0.1:{port}/health"
+        _install_log(f"Stage 10/10: wait for local health endpoint (port {port})")
         for attempt in range(10):
             try:
                 with urllib.request.urlopen(health_url, timeout=3) as response:
                     if response.status == 200:
+                        _install_log(f"  Health check passed on attempt {attempt + 1}/10 (HTTP {response.status})")
                         break
-            except (OSError, urllib.error.URLError):
+                    _install_log(f"  Health check attempt {attempt + 1}/10 returned HTTP {response.status}")
+            except (OSError, urllib.error.URLError) as exc:
+                _install_log(f"  Health check attempt {attempt + 1}/10 failed: {exc.__class__.__name__}")
                 if attempt == 9:
-                    raise RuntimeError("Service is active but the local /health endpoint did not respond")
+                    raise RuntimeError(
+                        "Service is active but local /health did not respond after 10 attempts; "
+                        f"last error: {exc.__class__.__name__}"
+                    ) from exc
                 time.sleep(1)
         else:
             raise RuntimeError("Local application health check failed")
 
+        current_stage = "configure HTTPS certificate and Nginx"
+        _install_log("Configure HTTPS certificate and Nginx virtual host")
         if access_mode == "ip":
             nginx_config_file = configure_ip_tls(access_host, port, ui_path)
         else:
@@ -395,6 +429,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 NginxConfigManager().remove(Path(nginx_config_file))
                 raise
     except Exception:
+        error(f"Installation stage failed: {current_stage}")
+        _install_log("Rollback: stop/disable service and remove files created by this attempt")
         _restore_nginx_if_newly_installed(nginx_existed_before)
         if unit_installed:
             # Also remove an enable symlink if enable succeeded but start/health failed.
@@ -425,6 +461,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 )
         raise
 
+    _install_log("All installation stages completed")
     success("Installation core deployed successfully.")
     print(f"Service: {SERVICE_NAME}.service")
     print(f"Internal listener: 127.0.0.1:{port}")
