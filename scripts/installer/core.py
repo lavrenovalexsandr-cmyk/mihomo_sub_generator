@@ -432,7 +432,6 @@ MAIN_MENU: tuple[MenuItem, ...] = (
                      unavailable_message="Partial removal is not implemented yet."),
         ),
     ),
-    MenuItem("Exit", action="exit"),
 )
 
 
@@ -453,7 +452,7 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
             print(f"  {index}) {item.label}{suffix}")
         if len(stack) > 1:
             print("  0) Back")
-        print("  q/Q) Exit")
+        print("  Q) Exit")
 
         choice = input("Select an option: ").strip().casefold()
         if choice == "q":
