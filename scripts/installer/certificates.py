@@ -58,7 +58,7 @@ def validate_certificate(
         [OPENSSL, "x509", "-in", str(certificate), "-noout", "-ext", "subjectAltName"],
         runner=runner,
     )
-    san_entries = re.findall(r"(?:DNS|IP Address):[^,\\s]+", san_result.stdout or "")
+    san_entries = re.findall(r"(?:DNS|IP Address):[^,\s]+", san_result.stdout or "")
     if mode == "domain":
         san_entries = [entry.lower() for entry in san_entries]
         host = host.lower()
@@ -124,7 +124,7 @@ def choose_certificate(mode: str, host: str) -> Certificate | None:
     """Return a reused/custom pair, or None when Let's Encrypt issuance was selected."""
     matches = find_matching_certificates(mode, host)
     if matches:
-        print("\\nFound existing certificates matching this access target:")
+        print("\nFound existing certificates matching this access target:")
         for index, item in enumerate(matches, start=1):
             print(f"  {index}) {item.source} — {item.certificate}")
         print("  L) Obtain a new Let's Encrypt certificate")
@@ -140,7 +140,7 @@ def choose_certificate(mode: str, host: str) -> Certificate | None:
                 print(f"Using existing certificate: {selected.source}")
                 return selected
             print("Invalid choice.")
-    print("\\nNo existing valid certificate matching this target was found.")
+    print("\nNo existing valid certificate matching this target was found.")
     print("  1) Obtain a Let's Encrypt certificate")
     print("  2) Use my own certificate and private key")
     while True:
