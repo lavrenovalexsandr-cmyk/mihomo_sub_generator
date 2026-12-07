@@ -249,6 +249,20 @@ def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
     subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, text=True, timeout=30)
 
 
+def _create_virtual_environment() -> None:
+    """Create the application venv with traversable directories for the service user.
+
+    install.sh intentionally uses umask 077 for its own sensitive files. That
+    umask is inherited by this Python process, so temporarily relax it while
+    venv and pip create their files, then restore it even if installation fails.
+    """
+    original_umask = os.umask(0o022)
+    try:
+        _create_virtual_environment()
+    finally:
+        os.umask(original_umask)
+
+
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
     """Perform a first install. Existing product paths are never overwritten."""
     if access_mode not in {"ip", "domain"}:

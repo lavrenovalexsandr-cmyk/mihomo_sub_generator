@@ -128,6 +128,69 @@ def test_systemd_unit_binds_only_to_ipv4_loopback_and_hardens_service():
     assert "ProtectSystem=strict" in unit
     assert "ReadWritePaths=/var/lib/mihomo-sub-generator" in unit
 
+def _read_umask():
+    current = __import__("os").umask(0)
+    __import__("os").umask(current)
+    return current
+
+
+def test_virtual_environment_creation_temporarily_relaxes_umask(monkeypatch, tmp_path):
+    import os
+
+    observed = {}
+    original_umask = os.umask(0o077)
+    monkeypatch.setattr(core, "INSTALL_DIR", tmp_path / "install")
+
+    class FakeEnvBuilder:
+        def __init__(self, **kwargs):
+            observed["builder_options"] = kwargs
+
+        def create(self, path):
+            observed["venv_umask"] = _read_umask()
+            observed["venv_path"] = path
+
+    monkeypatch.setattr(core.venv, "EnvBuilder", FakeEnvBuilder)
+    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: observed.update(pip_umask=_read_umask()))
+
+    try:
+        core._create_virtual_environment()
+        assert observed["venv_umask"] == 0o022
+        assert observed["pip_umask"] == 0o022
+        assert observed["builder_options"] == {"with_pip": True, "clear": False, "symlinks": True}
+        assert observed["venv_path"] == tmp_path / "install" / ".venv"
+        assert _read_umask() == 0o077
+    finally:
+        os.umask(original_umask)
+
+
+def test_virtual_environment_creation_restores_umask_after_failure(monkeypatch, tmp_path):
+    import os
+
+    original_umask = os.umask(0o077)
+    monkeypatch.setattr(core, "INSTALL_DIR", tmp_path / "install")
+
+    class FakeEnvBuilder:
+        def __init__(self, **kwargs):
+            pass
+
+        def create(self, path):
+            assert _read_umask() == 0o022
+
+    monkeypatch.setattr(core.venv, "EnvBuilder", FakeEnvBuilder)
+
+    def fail_pip(*args, **kwargs):
+        assert _read_umask() == 0o022
+        raise RuntimeError("simulated pip failure")
+
+    monkeypatch.setattr(core, "_run", fail_pip)
+    try:
+        with pytest.raises(RuntimeError, match="simulated pip failure"):
+            core._create_virtual_environment()
+        assert _read_umask() == 0o077
+    finally:
+        os.umask(original_umask)
+
+
 def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core, "_preflight_for_apply",
