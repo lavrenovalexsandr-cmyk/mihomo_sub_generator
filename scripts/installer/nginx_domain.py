@@ -12,6 +12,7 @@ from .commands import run_command
 from . import nginx_common
 from .validation import normalize_domain
 from .nginx_config import NginxConfigManager
+from .certificates import choose_certificate
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -211,7 +212,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
 
 
 def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
-    """Issue a domain certificate and add only this domain's Nginx vhost."""
+    """Configure HTTPS for a domain using a shared certificate selection flow."""
     domain = validate_domain(domain)
     _validate_app(port, ui_path)
     nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
@@ -219,73 +220,108 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
         raise RuntimeError("Nginx or systemd is unavailable")
 
     _check_domain_available(_nginx_dump(), domain)
-    nginx_common.ensure_paths_absent(
-        (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
-        "An existing Certbot path would conflict",
-    )
-    nginx_common.ensure_paths_absent(
-        (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
-        "Refusing to overwrite existing renewal path",
-    )
+    selected_certificate = choose_certificate("domain", domain)
+    use_letsencrypt = selected_certificate is None
 
-    nginx_was_active = subprocess.run([SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False).returncode == 0
-    nginx_was_enabled = subprocess.run([SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False).returncode == 0
+    if use_letsencrypt:
+        nginx_common.ensure_paths_absent(
+            (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
+            "An existing Certbot path would conflict",
+        )
+        nginx_common.ensure_paths_absent(
+            (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
+            "Refusing to overwrite existing renewal path",
+        )
+
+    nginx_was_active = subprocess.run(
+        [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
+    ).returncode == 0
+    nginx_was_enabled = subprocess.run(
+        [SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False
+    ).returncode == 0
     created_dirs: list[Path] = []
     created_files: list[Path] = []
     certbot: Path | None = None
+    certificate_issued = False
     timer_attempted = False
     config_manager = NginxConfigManager()
     try:
-        nginx_common.create_acme_directories(
-            LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_dirs
-        )
-
         ipv6 = ipv6_available()
-        config_manager.install(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
+        if use_letsencrypt:
+            nginx_common.create_acme_directories(
+                LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_dirs
+            )
+            config_manager.install(MANAGED_CONF, render_http_config(domain, ipv6=ipv6))
+        else:
+            config_manager.install(
+                MANAGED_CONF,
+                render_https_config(
+                    domain, port, ui_path,
+                    ipv6=ipv6,
+                    certificate=selected_certificate.certificate,
+                    private_key=selected_certificate.private_key,
+                    acme_enabled=False,
+                ),
+            )
         created_files.append(MANAGED_CONF)
+
         if not nginx_was_active:
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
 
-        certbot = _install_certbot()
-        _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
-        created_files.append(DEPLOY_HOOK)
-        cert_args = [
-            str(certbot), *LE_ARGS, "certonly", "--non-interactive",
-            "--agree-tos", "--register-unsafely-without-email",
-            "--webroot", "--webroot-path", str(WEBROOT),
-            "--domain", domain, "--deploy-hook", str(DEPLOY_HOOK),
-        ]
-        # Keep the staging certificate under the real domain lineage so the
-        # remaining installer steps and renewal timer exercise the normal paths.
-        _issue_domain_certificate(certbot, cert_args, domain)
+        if use_letsencrypt:
+            certbot = _install_certbot()
+            _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
+            created_files.append(DEPLOY_HOOK)
+            cert_args = [
+                str(certbot), *LE_ARGS, "certonly", "--non-interactive",
+                "--agree-tos", "--register-unsafely-without-email",
+                "--webroot", "--webroot-path", str(WEBROOT),
+                "--domain", domain, "--deploy-hook", str(DEPLOY_HOOK),
+            ]
+            _issue_domain_certificate(certbot, cert_args, domain)
+            certificate_issued = True
+            certificate = LE_CONFIG_DIR / "live" / domain / "fullchain.pem"
+            private_key = LE_CONFIG_DIR / "live" / domain / "privkey.pem"
+            if not certificate.is_file() or not private_key.is_file():
+                raise RuntimeError("Certbot did not create the expected domain certificate and key")
+            san = _run([
+                "/usr/bin/openssl", "x509", "-in", str(certificate),
+                "-noout", "-ext", "subjectAltName",
+            ]).stdout
+            if f"DNS:{domain}" not in san:
+                raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
+            config_manager.update(
+                MANAGED_CONF,
+                render_https_config(
+                    domain, port, ui_path, ipv6=ipv6,
+                    certificate=certificate, private_key=private_key,
+                ),
+            )
+        else:
+            certificate = selected_certificate.certificate
+            private_key = selected_certificate.private_key
 
-        cert = LE_CONFIG_DIR / "live" / domain / "fullchain.pem"
-        key = LE_CONFIG_DIR / "live" / domain / "privkey.pem"
-        if not cert.is_file() or not key.is_file():
-            raise RuntimeError("Certbot did not create the expected domain certificate and key")
-        san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout",
-                    "-ext", "subjectAltName"]).stdout
-        if f"DNS:{domain}" not in san:
-            raise RuntimeError("Issued certificate does not contain the requested DNS subjectAltName")
-
-        config_manager.update(MANAGED_CONF, render_https_config(domain, port, ui_path, ipv6=ipv6))
+        curl_tls_args = _curl_tls_args() if use_letsencrypt else ["--insecure"]
         _run([
-            "/usr/bin/curl", *_curl_tls_args(), "--noproxy", "*", "--fail", "--silent", "--show-error",
+            "/usr/bin/curl", *curl_tls_args, "--noproxy", "*", "--fail", "--silent", "--show-error",
             "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{domain}:443:127.0.0.1:443",
             f"https://{domain}{ui_path}login",
         ], timeout=20)
-        timer_attempted = True
-        _install_renewal_units(certbot, created_files)
+        if use_letsencrypt:
+            timer_attempted = True
+            _install_renewal_units(certbot, created_files)
     except Exception:
         if timer_attempted:
-            subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
-                           check=False, capture_output=True, text=True)
-        if certbot is not None:
-            for name in (domain, "mihomo-domain-staging"):
-                subprocess.run([str(certbot), *LE_ARGS, "delete", "--non-interactive",
-                                "--cert-name", name], check=False, capture_output=True,
-                               text=True, timeout=120)
+            subprocess.run(
+                [SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
+                check=False, capture_output=True, text=True,
+            )
+        if certificate_issued and certbot is not None:
+            subprocess.run(
+                [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", domain],
+                check=False, capture_output=True, text=True, timeout=120,
+            )
         if MANAGED_CONF in created_files:
             config_manager.remove(MANAGED_CONF)
             created_files.remove(MANAGED_CONF)
@@ -293,13 +329,17 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
             path.unlink(missing_ok=True)
         for path in reversed(created_dirs):
             shutil.rmtree(path, ignore_errors=True)
-        subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
+        subprocess.run(
+            [SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True
+        )
         if not nginx_was_active:
-            subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False,
-                           capture_output=True, text=True)
+            subprocess.run(
+                [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
+            )
             if not nginx_was_enabled:
-                subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False,
-                               capture_output=True, text=True)
+                subprocess.run(
+                    [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
+                )
         raise
 
     return MANAGED_CONF
