@@ -16,6 +16,7 @@ from .commands import run_command
 from . import nginx_common
 from .validation import validate_public_ipv4
 from .nginx_config import NginxConfigManager
+from .certificates import choose_certificate
 from .nginx_common import (
     APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
     LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
@@ -211,12 +212,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
 
 
 def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
-    """Configure IP HTTPS without taking over any existing Nginx vhost.
-
-    Nginx package installation is explicitly confirmed when it is absent.
-    Existing HTTPS listeners or a duplicate IP hostname cause a safe refusal.
-    Unrelated HTTP-only sites are left untouched.
-    """
+    """Configure IP HTTPS using the shared certificate selection flow."""
     ip = validate_ipv4(ip)
     nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
 
@@ -227,6 +223,18 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
     # its virtual-host topology is incompatible.
     dump = _nginx_dump()
     _check_fresh_nginx_topology(dump, ip=ip)
+
+    selected_certificate = choose_certificate("ip", ip)
+    use_letsencrypt = selected_certificate is None
+    if use_letsencrypt:
+        nginx_common.ensure_paths_absent(
+            (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
+            "An existing Certbot certificate path would conflict",
+        )
+        nginx_common.ensure_paths_absent(
+            (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
+            "Refusing to overwrite existing renewal path",
+        )
 
     nginx_was_active = subprocess.run(
         [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
@@ -242,66 +250,87 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
     nginx_enabled_by_installer = False
     renewal_timer_enable_attempted = False
     certbot: Path | None = None
+    certificate_issued = False
     try:
-        nginx_common.ensure_paths_absent(
-            (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
-            "An existing Certbot certificate path would conflict",
-        )
-        if WEBROOT.exists() or WEBROOT.is_symlink():
-            raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
-        nginx_common.create_acme_directories(
-            LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_directories
-        )
-        nginx_common.ensure_paths_absent(
-            (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
-            "Refusing to overwrite existing renewal path",
-        )
-        config_manager.install(MANAGED_CONF, render_http_config(ip))
+        if use_letsencrypt:
+            nginx_common.create_acme_directories(
+                LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_directories
+            )
+            config_manager.install(MANAGED_CONF, render_http_config(ip))
+        else:
+            config_manager.install(
+                MANAGED_CONF,
+                render_https_config(
+                    ip, port, ui_path,
+                    certificate=selected_certificate.certificate,
+                    private_key=selected_certificate.private_key,
+                    acme_enabled=False,
+                ),
+            )
         created_files.append(MANAGED_CONF)
+
         if not nginx_was_active:
             nginx_started_by_installer = True
             nginx_enabled_by_installer = not nginx_was_enabled
             _run([SYSTEMCTL, "enable", "--now", "nginx"])
-        certbot = _install_certbot()
-        _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
-        created_files.append(DEPLOY_HOOK)
-        certbot_args = [
-            str(certbot), *LE_ARGS, "certonly", "--non-interactive",
-            "--agree-tos", "--register-unsafely-without-email",
-            "--preferred-profile", "shortlived",
-            "--webroot", "--webroot-path", str(WEBROOT),
-            "--ip-address", ip,
-            "--deploy-hook", str(DEPLOY_HOOK),
-        ]
-        _issue_ip_certificate(certbot, certbot_args, ip)
-        cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
-        key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
-        if not cert.is_file() or not key.is_file():
-            raise RuntimeError("Certbot did not create the expected IP certificate and key")
-        san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
-        if f"IP Address:{ip}" not in san:
-            raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
-        config_manager.update(MANAGED_CONF, render_https_config(ip, port, ui_path))
-        # Verify the no-SNI IP certificate and the reverse-proxied login page
-        # locally, without depending on external NAT loopback support.
+
+        if use_letsencrypt:
+            certbot = _install_certbot()
+            _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
+            created_files.append(DEPLOY_HOOK)
+            certbot_args = [
+                str(certbot), *LE_ARGS, "certonly", "--non-interactive",
+                "--agree-tos", "--register-unsafely-without-email",
+                "--preferred-profile", "shortlived",
+                "--webroot", "--webroot-path", str(WEBROOT),
+                "--ip-address", ip,
+                "--deploy-hook", str(DEPLOY_HOOK),
+            ]
+            _issue_ip_certificate(certbot, certbot_args, ip)
+            certificate_issued = True
+            certificate = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
+            private_key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
+            if not certificate.is_file() or not private_key.is_file():
+                raise RuntimeError("Certbot did not create the expected IP certificate and key")
+            san = _run([
+                "/usr/bin/openssl", "x509", "-in", str(certificate),
+                "-noout", "-ext", "subjectAltName",
+            ]).stdout
+            if f"IP Address:{ip}" not in san:
+                raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
+            config_manager.update(
+                MANAGED_CONF,
+                render_https_config(
+                    ip, port, ui_path, certificate=certificate, private_key=private_key
+                ),
+            )
+        else:
+            certificate = selected_certificate.certificate
+            private_key = selected_certificate.private_key
+
+        # IP TLS has no SNI; validate the reverse-proxied page against the
+        # default certificate locally, without relying on NAT loopback.
+        curl_tls_args = _curl_tls_args() if use_letsencrypt else ["--insecure"]
         _run([
-            "/usr/bin/curl", *_curl_tls_args(), "--noproxy", "*", "--fail", "--silent",
+            "/usr/bin/curl", *curl_tls_args, "--noproxy", "*", "--fail", "--silent",
             "--show-error", "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{ip}:443:127.0.0.1:443",
             f"https://{ip}{ui_path}login",
         ], timeout=20)
-        renewal_timer_enable_attempted = True
-        _install_renewal_units(certbot, created_files)
+        if use_letsencrypt:
+            renewal_timer_enable_attempted = True
+            _install_renewal_units(certbot, created_files)
     except Exception:
         if renewal_timer_enable_attempted:
-            subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
-                           check=False, capture_output=True, text=True)
-        if certbot is not None:
-            for cert_name in (ip,):
-                subprocess.run(
-                    [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
-                    check=False, capture_output=True, text=True, timeout=120,
-                )
+            subprocess.run(
+                [SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
+                check=False, capture_output=True, text=True,
+            )
+        if certificate_issued and certbot is not None:
+            subprocess.run(
+                [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", ip],
+                check=False, capture_output=True, text=True, timeout=120,
+            )
         if MANAGED_CONF in created_files:
             config_manager.remove(MANAGED_CONF)
             created_files.remove(MANAGED_CONF)
@@ -309,7 +338,9 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
             created_file.unlink(missing_ok=True)
         for directory in reversed(created_directories):
             shutil.rmtree(directory, ignore_errors=True)
-        subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
+        subprocess.run(
+            [SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True
+        )
         if nginx_started_by_installer:
             subprocess.run(
                 [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
