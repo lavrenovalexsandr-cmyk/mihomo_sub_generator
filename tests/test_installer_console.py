@@ -10,7 +10,9 @@ class TTY(io.StringIO):
         return True
 
 
-def test_paint_uses_ansi_for_terminal_stream():
+def test_paint_uses_ansi_for_terminal_stream(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm")
     stream = TTY()
     assert console.paint("prompt", console.GREEN, stream=stream) == "\x1b[32mprompt\x1b[0m"
 
