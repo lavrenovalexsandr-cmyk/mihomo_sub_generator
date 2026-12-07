@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .state import load_state
+from .console import success, warning
 from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
 
 APP_NAME = "mihomo-sub-generator"
@@ -204,11 +205,11 @@ def remove_installation(
                 + (f": {detail.splitlines()[-1]}" if detail else "")
             )
 
-    print("Mihomo Subscription Generator has been removed.")
+    success("Mihomo Subscription Generator has been removed.")
     print("Application, database, generated files, configuration and local certificates were deleted.")
     print("Nginx package and service, all unrelated Nginx configuration, firewall rules and system packages were preserved.")
     if warnings:
-        print("Removal completed with warnings:")
+        warning("Removal completed with warnings:")
         for warning in warnings:
-            print(f"  - {warning}")
+            warning(f"  - {warning}")
     return warnings
