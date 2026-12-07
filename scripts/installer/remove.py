@@ -210,6 +210,6 @@ def remove_installation(
     print("Nginx package and service, all unrelated Nginx configuration, firewall rules and system packages were preserved.")
     if warnings:
         warning("Removal completed with warnings:")
-        for warning in warnings:
-            warning(f"  - {warning}")
+        for message in warnings:
+            warning(f"  - {message}")
     return warnings
