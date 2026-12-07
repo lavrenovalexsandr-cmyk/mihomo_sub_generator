@@ -119,4 +119,4 @@ def test_nginx_path_quotes_special_characters_and_rejects_newlines():
     assert nginx_common.nginx_path("/etc/letsencrypt/live/panel/fullchain.pem") == "/etc/letsencrypt/live/panel/fullchain.pem"
     assert nginx_common.nginx_path("/etc/my cert/fullchain.pem") == '"/etc/my cert/fullchain.pem"'
     with pytest.raises(ValueError, match="newline"):
-        nginx_common.nginx_path("/etc/certs/\\nfullchain.pem")
+        nginx_common.nginx_path("/etc/certs/\nfullchain.pem")
