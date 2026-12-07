@@ -4,6 +4,8 @@ import subprocess
 
 from scripts.installer.preflight import (
     check_target,
+    check_domain_matches_ip,
+    detect_public_ipv4,
     collect_checks,
     detect_firewall,
     parse_os_release,
@@ -156,6 +158,59 @@ def test_check_target_rejects_invalid_domain_and_conflicting_arguments():
     assert not check_target("bad..example.com", None).ok
     assert not check_target("panel.example.com", "8.8.8.8").ok
 
+
+
+def test_detect_public_ipv4_uses_first_available_echo_endpoint():
+    from io import BytesIO
+
+    calls = []
+
+    def fake_urlopen(url, timeout):
+        calls.append((url, timeout))
+        if len(calls) == 1:
+            raise OSError("first endpoint unavailable")
+        return BytesIO(b"89.125.129.24\\n")
+
+    assert detect_public_ipv4(fake_urlopen) == "89.125.129.24"
+    assert calls == [
+        ("https://api.ipify.org", 5),
+        ("https://ipv4.icanhazip.com", 5),
+    ]
+
+
+def test_detect_public_ipv4_rejects_non_global_or_invalid_values():
+    from io import BytesIO
+
+    assert detect_public_ipv4(lambda *_args, **_kwargs: BytesIO(b"192.168.1.1")) is None
+    assert detect_public_ipv4(lambda *_args, **_kwargs: BytesIO(b"not-an-ip")) is None
+
+
+def test_check_domain_matches_ip_compares_only_public_dns_answers():
+    def matching_resolver(*args, **kwargs):
+        return [
+            (None, None, None, None, ("89.125.129.24", 443)),
+            (None, None, None, None, ("192.168.1.10", 443)),
+        ]
+
+    matched = check_domain_matches_ip("panel.example.com", "89.125.129.24", matching_resolver)
+    assert matched.ok
+    assert "is present in DNS" in matched.detail
+
+    mismatch = check_domain_matches_ip(
+        "panel.example.com", "89.125.129.25",
+        lambda *args, **kwargs: [(None, None, None, None, ("89.125.129.24", 443))],
+    )
+    assert not mismatch.ok
+    assert "89.125.129.24" in mismatch.detail
+
+
+def test_check_domain_matches_ip_reports_dns_failure():
+    def failing_resolver(*args, **kwargs):
+        raise OSError("DNS unavailable")
+
+    result = check_domain_matches_ip("panel.example.com", "89.125.129.24", failing_resolver)
+    assert not result.ok
+    assert "DNS lookup failed" in result.detail
 
 
 def test_detect_firewall_warns_when_no_active_filtering_exists():
