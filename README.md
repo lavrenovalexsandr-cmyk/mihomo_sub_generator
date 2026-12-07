@@ -109,7 +109,7 @@ Back up the encryption key securely. If it is lost, the stored 3x-ui API token c
 
 The VPS installer is under development. The initial supported targets are Ubuntu Server 24.04 LTS and Debian 12 (Bookworm), amd64/arm64. The initial installer supports public IPv4 or DNS-domain access. IP mode requires a demonstrably fresh Nginx topology. Domain mode adds a dedicated vhost only when the hostname does not conflict with an existing exact or wildcard Nginx vhost; unrelated sites are left intact. IP-mode HTTPS uses a short-lived certificate and the IPv4 default TLS server, so see [`docs/INSTALLER.md`](docs/INSTALLER.md) before deployment.
 
-The installer currently uses Let's Encrypt staging certificates only (untrusted test certificates); production certificate issuance is deliberately disabled. It will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
+The installer will preserve existing 3x-ui/Nginx configuration, use backups and rollback, and will not open the application's internal port in the firewall. It will not install Caddy or Docker. It will not modify the production VPS as part of development.
 
 Read the full [VPS installer architecture and deployment requirements](docs/INSTALLER.md).
 
