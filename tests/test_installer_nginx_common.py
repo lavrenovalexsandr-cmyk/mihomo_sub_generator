@@ -113,3 +113,10 @@ def test_install_renewal_units_uses_shared_service_and_timer_generation(tmp_path
         ["/usr/bin/systemctl", "daemon-reload"],
         ["/usr/bin/systemctl", "enable", "--now", "renew.timer"],
     ]
+
+
+def test_nginx_path_quotes_special_characters_and_rejects_newlines():
+    assert nginx_common.nginx_path("/etc/letsencrypt/live/panel/fullchain.pem") == "/etc/letsencrypt/live/panel/fullchain.pem"
+    assert nginx_common.nginx_path("/etc/my cert/fullchain.pem") == '"/etc/my cert/fullchain.pem"'
+    with pytest.raises(ValueError, match="newline"):
+        nginx_common.nginx_path("/etc/certs/\\nfullchain.pem")
