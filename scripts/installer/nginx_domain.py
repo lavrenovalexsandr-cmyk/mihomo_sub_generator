@@ -71,13 +71,7 @@ server {{
 {http_ipv6_listen}    server_name {domain};
     access_log off;
 
-    location ^~ /.well-known/acme-challenge/ {{
-        root {WEBROOT};
-        default_type text/plain;
-        try_files $uri =404;
-    }}
-
-    location / {{
+{acme_location}    location / {{
         return 301 https://{domain}$request_uri;
     }}
 }}
