@@ -11,10 +11,7 @@ from .commands import run_command
 from .console import ask
 
 OPENSSL = "/usr/bin/openssl"
-LE_LIVE_DIRS = (
-    Path("/etc/letsencrypt/live"),
-    Path("/etc/mihomo-sub-generator/letsencrypt/live"),
-)
+LE_LIVE_DIRS = (Path("/etc/letsencrypt/live"),)
 
 
 @dataclass(frozen=True)
