@@ -198,3 +198,14 @@ def test_topology_check_allows_additional_http_only_server_blocks(tmp_path):
         conf_dir=conf_dir,
         ip="89.125.129.24",
     )
+
+def test_https_config_accepts_custom_certificate_and_can_disable_acme(tmp_path):
+    certificate = tmp_path / "fullchain.pem"
+    private_key = tmp_path / "privkey.pem"
+    config = render_https_config(
+        "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+        certificate=certificate, private_key=private_key, acme_enabled=False,
+    )
+    assert f"ssl_certificate {certificate};" in config
+    assert f"ssl_certificate_key {private_key};" in config
+    assert "location ^~ /.well-known/acme-challenge/" not in config
