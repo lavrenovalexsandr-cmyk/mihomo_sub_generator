@@ -46,20 +46,24 @@ def ipv6_available() -> bool:
 
 def render_http_config(domain: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
-    ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
+    ipv6_listen = "    listen [::]:80;\\n" if ipv6 else ""
     return f"""# Managed by mihomo-sub-generator. Do not edit.
 server {{
     listen 80;
 {ipv6_listen}    server_name {domain};
     access_log off;
 
-{acme_location}    location / {{
+    location ^~ /.well-known/acme-challenge/ {{
+        root {WEBROOT};
+        default_type text/plain;
+        try_files $uri =404;
+    }}
+
+    location / {{
         return 301 https://{domain}$request_uri;
     }}
 }}
 """
-
-
 def render_https_config(
     domain: str,
     port: int,
