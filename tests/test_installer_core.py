@@ -157,16 +157,43 @@ def test_failed_install_preserves_preexisting_nginx(monkeypatch):
     core._restore_nginx_if_newly_installed(True)
 
 
-def test_operation_menu_accepts_install_and_remove(monkeypatch, capsys):
-    answers = iter(["invalid", "2"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    assert core._ask_operation() == "remove"
-    output = capsys.readouterr().out
-    assert "1) Install" in output
-    assert "2) Remove" in output
-    assert "Invalid choice" in output
-
-
-def test_operation_menu_accepts_install(monkeypatch):
+def test_unified_menu_returns_install_action(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda _prompt: "1")
-    assert core._ask_operation() == "install"
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "install"
+    assert "1) Install" in capsys.readouterr().out
+
+
+def test_unified_menu_navigates_into_submenu_and_back(monkeypatch, capsys):
+    answers = iter(["2", "0", "1"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "install"
+    output = capsys.readouterr().out
+    assert "Reinstall" in output
+    assert "0) Back" in output
+
+
+def test_unified_menu_returns_full_removal_action_from_submenu(monkeypatch):
+    answers = iter(["3", "1"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "remove_full"
+
+
+def test_unified_menu_exits_from_nested_menu(monkeypatch):
+    answers = iter(["2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "exit"
+
+
+def test_unified_menu_handles_invalid_and_unimplemented_choices(monkeypatch, capsys):
+    answers = iter(["invalid", "2", "1", "0", "1"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "install"
+    output = capsys.readouterr().out
+    assert "Invalid choice" in output
+    assert "[not implemented]" in output
+    assert "Full reinstall is not implemented yet." in output
