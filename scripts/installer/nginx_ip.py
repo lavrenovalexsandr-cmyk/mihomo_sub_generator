@@ -69,8 +69,8 @@ def render_https_config(
     ip = validate_ipv4(ip)
     nginx_common.validate_app_settings(port, ui_path)
     cert_dir = LE_CONFIG_DIR / "live" / ip
-    certificate = str(certificate or (cert_dir / "fullchain.pem"))
-    private_key = str(private_key or (cert_dir / "privkey.pem"))
+    certificate = nginx_common.nginx_path(certificate or (cert_dir / "fullchain.pem"))
+    private_key = nginx_common.nginx_path(private_key or (cert_dir / "privkey.pem"))
     acme_location = f"""    location ^~ /.well-known/acme-challenge/ {{
         root {WEBROOT};
         default_type text/plain;
