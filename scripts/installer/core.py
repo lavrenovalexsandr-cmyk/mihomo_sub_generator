@@ -27,6 +27,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .commands import run_command
+from .console import ask, ask_secret, success, warning, error
 from .preflight import (
     check_target, check_domain_matches_ip, detect_public_ipv4,
     supported_architecture, supported_distribution, parse_os_release,
@@ -169,66 +170,66 @@ def _ask_access_target() -> tuple[str, str]:
         print("Administrative UI access mode:")
         print("  1) IP address")
         print("  2) Domain name")
-        mode = input("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
+        mode = ask("Choose access mode [1/2] (enter 1 or 2; no default): ").strip().casefold()
 
         if mode in {"2", "domain", "dns"}:
-            host = input("Public domain name (example: panel.example.com): ").strip()
+            host = ask("Public domain name (example: panel.example.com): ").strip()
             try:
                 host = validate_domain(host)
             except ValueError as exc:
-                print(f"Invalid domain: {exc}")
+                error(f"Invalid domain: {exc}")
                 continue
             result = check_target(host, None)
             if not result or not result.ok:
-                print(f"Invalid domain: {result.detail if result else 'not provided'}")
+                error(f"Invalid domain: {result.detail if result else 'not provided'}")
                 continue
 
             server_ip = detect_public_ipv4()
             if server_ip:
                 match = check_domain_matches_ip(host, server_ip)
                 if not match.ok:
-                    print(f"WARNING: {match.detail}")
-                    answer = input("Continue with this domain anyway? [y/N]: ").strip().casefold()
+                    warning(f"WARNING: {match.detail}")
+                    answer = ask("Continue with this domain anyway? [y/N]: ").strip().casefold()
                     if answer not in {"y", "yes"}:
                         continue
                 else:
                     print(f"Domain check passed: {match.detail}")
             else:
-                print("WARNING: Could not determine the VPS public IPv4; domain-to-server matching was skipped.")
+                warning("WARNING: Could not determine the VPS public IPv4; domain-to-server matching was skipped.")
             return "domain", host
 
         if mode not in {"1", "ip", "ip only"}:
-            print("Invalid choice. Enter 1 for IP address or 2 for domain name.")
+            error("Invalid choice. Enter 1 for IP address or 2 for domain name.")
             continue
 
         suggested_ip = detect_public_ipv4()
         if suggested_ip:
             print(f"Detected VPS public IPv4: {suggested_ip}")
-            host = input(f"Public IPv4 address [{suggested_ip}]: ").strip() or suggested_ip
+            host = ask(f"Public IPv4 address [{suggested_ip}]: ").strip() or suggested_ip
         else:
             print("Could not automatically determine the VPS public IPv4.")
-            host = input("Public IPv4 address (example: 203.0.113.10): ").strip()
+            host = ask("Public IPv4 address (example: 203.0.113.10): ").strip()
 
         result = check_target(None, host)
         if result and result.ok:
             try:
                 return "ip", validate_ipv4(host)
             except ValueError as exc:
-                print(f"Invalid IP: {exc}")
+                error(f"Invalid IP: {exc}")
                 continue
-        print(f"Invalid IP: {result.detail if result else 'not provided'}")
+        error(f"Invalid IP: {result.detail if result else 'not provided'}")
 
 def _ask_credentials() -> tuple[str, str]:
     while True:
         try:
-            username = validate_admin_username(input("Administrative username: ").strip())
-            password = validate_admin_password(getpass.getpass("Administrative password: "))
-            confirmation = getpass.getpass("Repeat password: ")
+            username = validate_admin_username(ask("Administrative username: ").strip())
+            password = validate_admin_password(ask_secret("Administrative password: "))
+            confirmation = ask_secret("Repeat password: ")
             if not secrets.compare_digest(password, confirmation):
                 raise ValueError("Passwords do not match")
             return username, password
         except ValueError as exc:
-            print(f"Invalid credentials: {exc}")
+            error(f"Invalid credentials: {exc}")
 
 
 def _create_account() -> tuple[int, int]:
@@ -409,7 +410,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 )
         raise
 
-    print("Installation core deployed successfully.")
+    success("Installation core deployed successfully.")
     print(f"Service: {SERVICE_NAME}.service")
     print(f"Internal listener: 127.0.0.1:{port}")
     print(f"Administrative URL path: {ui_path}")
@@ -477,14 +478,14 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
             print("  0) Back")
         print("  Q) Exit")
 
-        choice = input("Select an option: ").strip().casefold()
+        choice = ask("Select an option: ").strip().casefold()
         if choice == "q":
             return "exit"
         if choice in {"quit", "exit"}:
             return "exit"
         if choice in {"0", "b", "back"}:
             if len(stack) == 1:
-                print("Invalid choice. Enter one of the displayed numbers or q to exit.")
+                error("Invalid choice. Enter one of the displayed numbers or q to exit.")
                 continue
             stack.pop()
             continue
@@ -492,7 +493,7 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
         try:
             selected_index = int(choice) - 1
         except ValueError:
-            print("Invalid choice. Enter one of the displayed numbers.")
+            error("Invalid choice. Enter one of the displayed numbers.")
             continue
         if not 0 <= selected_index < len(current_items):
             print("Invalid choice. Enter one of the displayed numbers.")
@@ -503,10 +504,10 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
             stack.append((selected.label, selected.children))
             continue
         if selected.action is None:
-            print("This menu item has no action configured.")
+            error("This menu item has no action configured.")
             continue
         if not selected.implemented:
-            print(selected.unavailable_message or "This operation is not implemented yet.")
+            warning(selected.unavailable_message or "This operation is not implemented yet.")
             continue
         return selected.action
 
@@ -567,8 +568,8 @@ def main() -> int:
             print("This will create the application account, directories, Python venv and systemd service.")
             print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
             print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
-            if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
-                print("Installation cancelled.")
+            if ask("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
+                warning("Installation cancelled.")
                 continue
 
             username, password = _ask_credentials()
@@ -576,7 +577,7 @@ def main() -> int:
             try:
                 install(args.source_dir, username, password, access_mode, access_host)
             except Exception as exc:
-                print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                error(f"Installation failed: {exc.__class__.__name__}: {exc}")
             continue
 
         if action == "remove_full":
@@ -585,20 +586,20 @@ def main() -> int:
                 continue
 
             print()
-            print("WARNING: this permanently removes the generator, its database and generated files,")
+            warning("WARNING: this permanently removes the generator, its database and generated files,")
             print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
             print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
-            if input('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
-                print("Removal cancelled.")
+            if ask('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
+                warning("Removal cancelled.")
                 continue
 
             try:
                 remove_installation()
             except Exception as exc:
-                print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+                error(f"Removal failed: {exc.__class__.__name__}: {exc}")
             continue
 
-        print(f"Unknown installer action: {action}", file=sys.stderr)
+        error(f"Unknown installer action: {action}")
         return 2
 
 
