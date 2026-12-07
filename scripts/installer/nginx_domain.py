@@ -19,9 +19,8 @@ from .nginx_common import (
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
 
-# Temporary debugging mode: use an untrusted Let's Encrypt staging certificate.
-# Set to False to issue a trusted production certificate when testing is complete.
-USE_LETSENCRYPT_STAGING = True
+# Temporary test mode: always use the untrusted Let's Encrypt staging CA.
+# Production certificate issuance is deliberately disabled in this branch.
 
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
 
@@ -133,10 +132,8 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
 
 
 def _issue_domain_certificate(certbot: Path, cert_args: list[str], domain: str) -> None:
-    """Issue the selected certificate lineage using staging or production ACME."""
-    command = [*cert_args, "--cert-name", domain]
-    if USE_LETSENCRYPT_STAGING:
-        command.append("--staging")
+    """Issue the selected certificate lineage using only Let's Encrypt staging."""
+    command = [*cert_args, "--cert-name", domain, "--staging"]
     _run(command, timeout=900)
 
 
