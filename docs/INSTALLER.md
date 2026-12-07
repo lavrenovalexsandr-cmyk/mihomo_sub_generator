@@ -68,7 +68,7 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain a Let's Encrypt certificate, verify the certificate and proxied login endpoint, and install a daily renewal timer. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths use the shared certificate selector in `scripts/installer/certificates.py`: it searches system Certbot lineages for valid certificates matching the requested IP/domain, and offers Let's Encrypt or a user-supplied full-chain certificate and unencrypted private key. Every reused or supplied pair is checked for expiry, the requested SAN (including a matching single-label wildcard for domains), and certificate/private-key correspondence. Only certificates issued by this installer receive its dedicated daily renewal timer; reused certificates remain with their existing renewal owner, and custom certificates must be renewed by the operator. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
 
 ### Complete removal
 
@@ -114,14 +114,14 @@ The IP-mode implementation is deliberately conservative because IP-literal HTTPS
 - Unrelated HTTP-only virtual hosts are allowed. They are not edited, disabled, or reordered. If an HTTPS listener already exists, IP mode stops before changing Nginx because installing an IP certificate as the no-SNI default would affect that existing TLS infrastructure.
 - It creates only `/etc/nginx/conf.d/mihomo-sub-generator-ip.conf`. The HTTP server matches the requested IP without claiming the HTTP default server. The HTTPS server uses the IPv4 TLS default only after proving that no HTTPS listener already exists; the existing stock HTTP default-site symlink remains untouched.
 - It stores Certbot's account, renewal configuration, and certificate material in the app-specific `/etc/mihomo-sub-generator/letsencrypt` directory. Its work files and logs are isolated under `/var/lib/mihomo-sub-generator`, while the Nginx-readable HTTP-01 webroot is isolated at `/var/lib/mihomo-sub-generator-acme`; it never runs `certbot renew` against the host-wide `/etc/letsencrypt` store.
-- It serves HTTP-01 challenges from the app-specific webroot, requests a Let's Encrypt `shortlived` certificate with `--ip-address`, pins the certificate lineage name to the IP, and verifies the certificate contains the requested IP SAN. During testing, `USE_LETSENCRYPT_STAGING = True` selects the untrusted staging CA for both IP and domain modes; set the corresponding constant to `False` only when production issuance is intentionally enabled.
+- The shared certificate selector first searches system Certbot lineages for a valid certificate containing the exact IP SAN. The operator can reuse a match, choose Let's Encrypt, or supply a full-chain certificate and unencrypted private key. Supplied/reused certificates must be valid for at least another 24 hours, contain the requested SAN, and match the private key.
 - Both IP and domain modes use the shared managed-config lifecycle manager. It creates or replaces only the generator-owned file, runs `nginx -t`, reloads only after successful validation, and restores the previous file if validation or reload fails. The installer records the exact config path in `/etc/mihomo-sub-generator/install.json` for later update and removal.
 - On a failed setup, rollback removes only files/directories created by the generator and restores the previous Nginx active/enabled state if the installer changed it. It never removes or edits unrelated vhosts.
 - The admin UI is proxied only under the persisted random UI path; the app port remains loopback-only. Nginx access logging is disabled in the managed server.
 - A systemd timer checks renewal daily. Certbot's deploy hook runs `nginx -t` before reloading Nginx.
 - The installer does not change UFW, nftables, iptables, or provider firewall settings. Inbound TCP 80 and 443 must be reachable for issuance and access.
 
-Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. Both modes refuse an existing managed certificate/webroot/renewal path rather than overwriting it.
+Domain mode is less restrictive: it adds a dedicated `server_name` vhost in `/etc/nginx/conf.d/mihomo-sub-generator-domain.conf`, permits unrelated existing sites and TLS listeners, and refuses an existing exact hostname, an Nginx `.domain` alias, or a matching wildcard hostname. It does not edit or reuse existing vhosts. The shared certificate selector accepts exact DNS SANs and single-label wildcard SANs that cover the requested hostname. Both modes refuse an existing managed Certbot/webroot/renewal path when Let's Encrypt issuance is selected rather than overwriting it.
 References:
 - Let's Encrypt IP certificates: https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability
 - Certbot IP issuance and webroot support: https://letsencrypt.org/2026/03/11/shorter-certs-certbot/
@@ -176,9 +176,9 @@ For IP mode, the expected `conf.d` include is verified explicitly; any unexpecte
 - Normalize and validate the fully qualified domain name (including IDN-to-ASCII conversion) and require it to resolve in DNS.
 - Add an isolated HTTP vhost for that exact hostname to serve ACME HTTP-01 challenges; unrelated Nginx vhosts remain untouched.
 - Refuse to proceed if an exact hostname, `.domain` alias, or matching wildcard hostname is already configured in Nginx.
-- Obtain a Let's Encrypt certificate using Certbot webroot validation and verify that the certificate contains the requested DNS SAN. During testing, `USE_LETSENCRYPT_STAGING = True` selects the untrusted staging CA; set it to `False` only when production issuance is intentionally enabled.
+- Use the shared certificate selector to reuse a valid system Certbot certificate matching the DNS SAN, obtain a new Let's Encrypt certificate using Certbot webroot validation, or supply a full-chain certificate and unencrypted private key. Reused/supplied certificates are checked for expiry, SAN coverage (including a matching single-label wildcard), and key correspondence. During testing, `USE_LETSENCRYPT_STAGING = True` selects the untrusted staging CA for new issuance; set it to `False` only when production issuance is intentionally enabled.
 - Configure a dedicated HTTPS vhost for the domain, proxy the random UI path to the loopback app, and redirect HTTP to HTTPS.
-- Verify the login endpoint locally through the domain's TLS SNI and enable a daily renewal timer with a deploy hook that validates Nginx configuration before reload.
+- Verify the login endpoint locally through the domain's TLS SNI. A daily renewal timer with a deploy hook is installed only for a certificate newly issued by this installer; reused certificates keep their existing renewal configuration, while custom certificates must be renewed by the operator.
 - DNS resolution is checked before deployment; the ACME HTTP-01 request verifies that public DNS and inbound TCP 80 actually reach this VPS. The installer does not change firewall rules. Remove or correctly configure stale AAAA records if IPv6 does not reach this VPS.
 
 ### IP mode
@@ -187,7 +187,7 @@ For IP mode, the expected `conf.d` include is verified explicitly; any unexpecte
 - Require Certbot 5.4+; it is installed in a dedicated Python virtual environment and its version is checked before use.
 - Request the Let's Encrypt `shortlived` profile (about 160 hours).
 - Configure Nginx certificate paths explicitly; do not assume Certbot's Nginx installer plugin supports IP certificates.
-- Verify automated renewal well before expiry and install a deploy hook that runs `nginx -t` before reload.
+- For a certificate newly issued by this installer, install a daily renewal timer and deploy hook that runs `nginx -t` before reload. Reused certificates retain their existing renewal owner; custom certificates must be renewed by the operator.
 - If port 80 / HTTP-01 is unavailable and no supported challenge method is configured, stop instead of weakening TLS or opening unexpected ports.
 
 Certificate renewal must be monitored and visible from the management CLI.
