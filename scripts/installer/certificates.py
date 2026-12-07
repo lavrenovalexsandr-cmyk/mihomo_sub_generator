@@ -62,6 +62,9 @@ def validate_certificate(
         runner=runner,
     )
     san_entries = re.findall(r"(?:DNS|IP Address):[^,\s]+", san_result.stdout or "")
+    if mode == "domain":
+        san_entries = [entry.lower() for entry in san_entries]
+        host = host.lower()
     expected = f"IP Address:{host}" if mode == "ip" else f"DNS:{host}"
     exact_match = expected in san_entries
     wildcard_match = False
