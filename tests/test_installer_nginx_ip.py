@@ -49,6 +49,26 @@ def test_https_config_rejects_bad_path_and_port():
         render_https_config("89.125.129.24", 38127, "/bad")
 
 
+def test_ip_certificate_uses_staging_by_default_and_can_switch_to_production(monkeypatch, tmp_path):
+    commands = []
+    monkeypatch.setattr(nginx_ip, "_run", lambda command, **kwargs: commands.append(command))
+    certbot = tmp_path / "certbot"
+    cert_args = [str(certbot), "certonly", "--ip-address", "89.125.129.24"]
+
+    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", True)
+    nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
+    assert commands[-1] == [
+        *cert_args, "--cert-name", "89.125.129.24", "--staging"
+    ]
+
+    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", False)
+    nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
+    assert commands[-1] == [
+        *cert_args, "--cert-name", "89.125.129.24"
+    ]
+    assert len(commands) == 2
+
+
 def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_path):
     conf_dir = tmp_path / "conf.d"
     sites = tmp_path / "sites-enabled"
