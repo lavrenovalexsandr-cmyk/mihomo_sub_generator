@@ -22,6 +22,7 @@ def test_access_mode_menu_accepts_domain(monkeypatch, capsys):
     answers = iter(["2", "panel.example.com"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
     monkeypatch.setattr(core, "check_target", lambda domain, ip: type("Check", (), {"ok": True})())
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: None)
     mode, host = core._ask_access_target()
     output = capsys.readouterr().out
     assert "1) IP address" in output
@@ -33,6 +34,7 @@ def test_access_mode_menu_accepts_domain(monkeypatch, capsys):
 def test_access_mode_prompt_accepts_ip_literal(monkeypatch):
     answers = iter(["IP", "89.125.129.24"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: None)
     mode, host = core._ask_access_target()
     assert mode == "ip"
     assert host == "89.125.129.24"
@@ -41,9 +43,46 @@ def test_access_mode_prompt_accepts_ip_literal(monkeypatch):
 def test_access_mode_prompt_accepts_ip_only(monkeypatch):
     answers = iter(["IP only", "89.125.129.24"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: None)
     mode, host = core._ask_access_target()
     assert mode == "ip"
     assert host == "89.125.129.24"
+
+def test_access_mode_prompt_prefills_and_accepts_detected_ip(monkeypatch, capsys):
+    answers = iter(["1", ""])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: "89.125.129.24")
+
+    mode, host = core._ask_access_target()
+
+    assert (mode, host) == ("ip", "89.125.129.24")
+    assert "Detected VPS public IPv4: 89.125.129.24" in capsys.readouterr().out
+
+
+def test_access_mode_domain_mismatch_requires_confirmation(monkeypatch):
+    answers = iter(["2", "panel.example.com", "y"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "check_target", lambda domain, ip: type("Check", (), {"ok": True, "detail": ""})())
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: "89.125.129.24")
+    monkeypatch.setattr(
+        core, "check_domain_matches_ip",
+        lambda domain, ip: type("Check", (), {"ok": False, "detail": "DNS does not match"})(),
+    )
+
+    assert core._ask_access_target() == ("domain", "panel.example.com")
+
+
+def test_access_mode_domain_mismatch_can_be_declined(monkeypatch):
+    answers = iter(["2", "panel.example.com", "n", "2", "panel.example.com", "y"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr(core, "check_target", lambda domain, ip: type("Check", (), {"ok": True, "detail": ""})())
+    monkeypatch.setattr(core, "detect_public_ipv4", lambda: "89.125.129.24")
+    monkeypatch.setattr(
+        core, "check_domain_matches_ip",
+        lambda domain, ip: type("Check", (), {"ok": False, "detail": "DNS does not match"})(),
+    )
+    assert core._ask_access_target() == ("domain", "panel.example.com")
+
 
 def test_admin_username_validation():
     assert validate_admin_username("admin.user-1") == "admin.user-1"
@@ -55,7 +94,8 @@ def test_admin_username_validation():
 def test_admin_password_validation():
     password = "correct horse battery"
     assert validate_admin_password(password) == password
-    for value in ("short", "line\nbreak", "nul\x00value"):
+    assert validate_admin_password("123456") == "123456"
+    for value in ("12345", "line\nbreak", "nul\x00value"):
         with pytest.raises(ValueError):
             validate_admin_password(value)
 
