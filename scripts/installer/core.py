@@ -402,11 +402,11 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                         break
                     _install_log(f"  Health check attempt {attempt + 1}/10 returned HTTP {response.status}")
             except (OSError, urllib.error.URLError) as exc:
-                _install_log(f"  Health check attempt {attempt + 1}/10 failed: {exc.__class__.__name__}")
+                _install_log(f"  Health check attempt {attempt + 1}/10 failed: {exc.__class__.__name__}: {exc}")
                 if attempt == 9:
                     raise RuntimeError(
                         "Service is active but local /health did not respond after 10 attempts; "
-                        f"last error: {exc.__class__.__name__}"
+                        f"last error: {exc.__class__.__name__}: {exc}"
                     ) from exc
                 time.sleep(1)
         else:
