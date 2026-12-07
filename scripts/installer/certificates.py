@@ -61,13 +61,13 @@ def validate_certificate(
         [OPENSSL, "x509", "-in", str(certificate), "-noout", "-ext", "subjectAltName"],
         runner=runner,
     )
-    san_entries = re.findall(r"(?:DNS|IP Address):[^,\\s]+", san_result.stdout or "")
+    san_entries = re.findall(r"(?:DNS|IP Address):[^,\s]+", san_result.stdout or "")
     expected = f"IP Address:{host}" if mode == "ip" else f"DNS:{host}"
     exact_match = expected in san_entries
     wildcard_match = False
     if mode == "domain" and not exact_match:
         wildcard_match = any(
-            entry.startswith("DNS:*.") and host.endswith(entry[6:])
+            entry.startswith("DNS:*.") and host.endswith("." + entry[6:])
             and host.count(".") == entry[6:].count(".") + 1
             for entry in san_entries
         )
