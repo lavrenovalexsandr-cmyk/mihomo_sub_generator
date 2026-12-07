@@ -79,13 +79,7 @@ server {{
     server_name {ip};
     access_log off;
 
-    location ^~ /.well-known/acme-challenge/ {{
-        root {WEBROOT};
-        default_type text/plain;
-        try_files $uri =404;
-    }}
-
-    location / {{
+{acme_location}    location / {{
         return 301 https://{ip}$request_uri;
     }}
 }}
