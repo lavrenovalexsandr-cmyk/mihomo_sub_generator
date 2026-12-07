@@ -111,15 +111,6 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
     return nginx_common.run_checked(command, timeout=timeout, runner=run_command)
 
 
-def _issue_ip_certificate(certbot: Path, certbot_args: list[str], ip: str) -> None:
-    """Issue only a staging IP certificate while temporary test mode is active."""
-    _run([
-        *certbot_args,
-        "--cert-name", ip,
-        "--staging",
-    ], timeout=900)
-
-
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
 
@@ -260,9 +251,18 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
             "--ip-address", ip,
             "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        # Temporary test mode: issue only a staging certificate under the
-        # final lineage name. Never contact the production ACME endpoint.
-        _issue_ip_certificate(certbot, certbot_args, ip)
+        # Exercise HTTP-01 against staging under a separate certificate name,
+        # then request the production certificate under the final IP name.
+        _run([
+            *certbot_args,
+            "--cert-name", "mihomo-ip-staging",
+            "--staging",
+        ], timeout=900)
+        _run([*certbot_args, "--cert-name", ip], timeout=900)
+        _run(
+            [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
+            timeout=120,
+        )
         cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
         key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
         if not cert.is_file() or not key.is_file():
@@ -286,10 +286,11 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                            check=False, capture_output=True, text=True)
         if certbot is not None:
-            subprocess.run(
-                [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", ip],
-                check=False, capture_output=True, text=True, timeout=120,
-            )
+            for cert_name in (ip, "mihomo-ip-staging"):
+                subprocess.run(
+                    [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
+                    check=False, capture_output=True, text=True, timeout=120,
+                )
         if MANAGED_CONF in created_files:
             config_manager.remove(MANAGED_CONF)
             created_files.remove(MANAGED_CONF)
