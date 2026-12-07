@@ -451,12 +451,19 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
         for index, item in enumerate(current_items, start=1):
             suffix = " [not implemented]" if not item.implemented else ""
             print(f"  {index}) {item.label}{suffix}")
-        print("  0) Exit" if len(stack) == 1 else "  0) Back")
+        if len(stack) > 1:
+            print("  0) Back")
+        print("  q) Exit")
 
         choice = input("Select an option: ").strip().casefold()
-        if choice in {"0", "b", "back", "q", "quit", "exit"}:
+        if choice == "q":
+            return "exit"
+        if choice in {"quit", "exit"}:
+            return "exit"
+        if choice in {"0", "b", "back"}:
             if len(stack) == 1:
-                return "exit"
+                print("Invalid choice. Enter one of the displayed numbers or q to exit.")
+                continue
             stack.pop()
             continue
 
