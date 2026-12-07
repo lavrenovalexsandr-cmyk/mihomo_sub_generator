@@ -175,6 +175,33 @@ def test_virtual_environment_creation_temporarily_relaxes_umask(monkeypatch, tmp
         os.umask(original_umask)
 
 
+def test_virtual_environment_permissions_allow_service_user_traversal(monkeypatch, tmp_path):
+    import os
+
+    install_dir = tmp_path / "install"
+    install_dir.mkdir()
+    monkeypatch.setattr(core, "INSTALL_DIR", install_dir)
+    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: None)
+
+    original_umask = os.umask(0o077)
+    try:
+        core._create_virtual_environment()
+
+        venv_dir = install_dir / ".venv"
+        bin_dir = venv_dir / "bin"
+        pip = bin_dir / "pip"
+        site_packages = next((venv_dir / "lib").glob("python*/site-packages"))
+
+        assert venv_dir.stat().st_mode & 0o777 == 0o755
+        assert bin_dir.stat().st_mode & 0o777 == 0o755
+        assert site_packages.stat().st_mode & 0o777 == 0o755
+        assert pip.stat().st_mode & 0o111
+        assert os.access(pip, os.X_OK)
+        assert _read_umask() == 0o077
+    finally:
+        os.umask(original_umask)
+
+
 def test_virtual_environment_creation_restores_umask_after_failure(monkeypatch, tmp_path):
     import os
 
