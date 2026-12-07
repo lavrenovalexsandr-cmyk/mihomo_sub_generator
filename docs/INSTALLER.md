@@ -68,7 +68,7 @@ The core stage:
 
 If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
 
-After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain an untrusted Let's Encrypt staging certificate only, verify the certificate and proxied login endpoint, and install a daily renewal timer. Production certificate issuance is deliberately disabled during this testing phase. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+After the local health check, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths configure Nginx, obtain a Let's Encrypt certificate, verify the certificate and proxied login endpoint, and install a daily renewal timer. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
 
 ### Complete removal
 
