@@ -262,6 +262,13 @@ def test_web_setup_menu_reprompts_after_invalid_choice(monkeypatch, capsys):
     assert "Invalid choice" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(("answer", "expected"), [("", True), ("y", True), ("n", False), ("cancel", False)])
+def test_https_failure_fallback_choice(monkeypatch, answer, expected):
+    monkeypatch.setattr(core, "ask", lambda _prompt: answer)
+
+    assert core._ask_continue_without_public_access(RuntimeError("simulated TLS failure")) is expected
+
+
 def test_manual_proxy_instructions_include_secret_path_and_loopback_proxy(capsys):
     port = 38127
     ui_path = "/AbCdEf0123456789AbCdEf0123456789/"

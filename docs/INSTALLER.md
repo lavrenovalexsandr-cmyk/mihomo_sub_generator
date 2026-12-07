@@ -138,6 +138,7 @@ The interactive installer must ask for:
 1. Administrative web username.
 2. Administrative web password, entered without echo and never placed in shell history or command-line arguments.
 3. Public global IPv4 address or a fully qualified DNS domain name.
+4. Whether to configure the dedicated Nginx HTTPS virtual host automatically, skip web-server configuration and receive manual proxy instructions, or cancel. If automatic setup fails, the operator can continue without public access or cancel the installation.
 5. Whether to enable 3x-ui Clash/Mihomo Auto-detect when it is found disabled. The installer must explain the setting and exact action before changing anything.
 
 The installer generates independent random values for:

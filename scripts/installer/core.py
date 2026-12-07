@@ -292,6 +292,16 @@ def _manual_proxy_instructions(port: int, ui_path: str) -> None:
     print("Validate the configuration with nginx -t, then reload Nginx.")
 
 
+def _ask_continue_without_public_access(exc: Exception) -> bool:
+    """Confirm that a failed optional HTTPS setup should not abort app installation."""
+    error(f"Automatic HTTPS/Nginx setup failed: {exc.__class__.__name__}: {exc}")
+    warning("The application service is already running locally. No public web access is configured yet.")
+    answer = ask(
+        "Continue installation without public web access? [Y/n] (Enter = yes): "
+    ).strip().casefold()
+    return answer not in {"n", "no", "cancel"}
+
+
 def _create_virtual_environment() -> None:
     """Create the application venv with traversable directories for the service user.
 
@@ -457,6 +467,8 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         else:
             raise RuntimeError("Local application health check failed")
 
+        current_stage = "choose optional public web access"
+        _install_log("Choose automatic HTTPS/Nginx setup or skip public web access")
         web_choice = _ask_web_setup()
         if web_choice == "cancel":
             raise RuntimeError("Installation cancelled by user")
@@ -480,12 +492,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                         NginxConfigManager().remove(Path(nginx_config_file))
                         raise
             except Exception as exc:
-                error(f"Automatic HTTPS/Nginx setup failed: {exc.__class__.__name__}: {exc}")
-                warning("The application service is already running locally. No public web access is configured yet.")
-                fallback = ask(
-                    "Continue installation without public web access? [Y/n] (Enter = yes): "
-                ).strip().casefold()
-                if fallback in {"n", "no", "cancel"}:
+                if not _ask_continue_without_public_access(exc):
                     raise RuntimeError(
                         "Installation cancelled after automatic HTTPS/Nginx setup failed"
                     ) from exc
