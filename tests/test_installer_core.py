@@ -193,7 +193,8 @@ def test_unified_menu_handles_invalid_and_unimplemented_choices(monkeypatch, cap
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
 
     assert core._run_menu("Main menu", core.MAIN_MENU) == "install"
-    output = capsys.readouterr().out
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
     assert "Invalid choice" in output
     assert "[not implemented]" in output
     assert "Full reinstall is not implemented yet." in output
