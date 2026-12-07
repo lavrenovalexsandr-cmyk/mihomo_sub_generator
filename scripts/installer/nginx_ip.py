@@ -22,6 +22,10 @@ from .nginx_common import (
 )
 
 LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
+
+# Temporary test mode: use the untrusted Let's Encrypt staging CA.
+# Set to False after testing to request a publicly trusted production certificate.
+USE_LETSENCRYPT_STAGING = True
 MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
 
 
@@ -109,6 +113,14 @@ server {{
 
 def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess:
     return nginx_common.run_checked(command, timeout=timeout, runner=run_command)
+
+
+def _issue_ip_certificate(certbot: Path, certbot_args: list[str], ip: str) -> None:
+    """Issue the selected IP certificate using staging or production ACME."""
+    command = [*certbot_args, "--cert-name", ip]
+    if USE_LETSENCRYPT_STAGING:
+        command.append("--staging")
+    _run(command, timeout=900)
 
 
 def _nginx_dump() -> str:
@@ -251,18 +263,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
             "--ip-address", ip,
             "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        # Exercise HTTP-01 against staging under a separate certificate name,
-        # then request the production certificate under the final IP name.
-        _run([
-            *certbot_args,
-            "--cert-name", "mihomo-ip-staging",
-            "--staging",
-        ], timeout=900)
-        _run([*certbot_args, "--cert-name", ip], timeout=900)
-        _run(
-            [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
-            timeout=120,
-        )
+        _issue_ip_certificate(certbot, certbot_args, ip)
         cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
         key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
         if not cert.is_file() or not key.is_file():
@@ -286,7 +287,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
             subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
                            check=False, capture_output=True, text=True)
         if certbot is not None:
-            for cert_name in (ip, "mihomo-ip-staging"):
+            for cert_name in (ip,):
                 subprocess.run(
                     [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
                     check=False, capture_output=True, text=True, timeout=120,
