@@ -63,8 +63,16 @@ def validate_certificate(
     )
     san_entries = re.findall(r"(?:DNS|IP Address):[^,\\s]+", san_result.stdout or "")
     expected = f"IP Address:{host}" if mode == "ip" else f"DNS:{host}"
-    if expected not in san_entries:
-        raise ValueError(f"Certificate does not contain the required subjectAltName: {expected}")
+    exact_match = expected in san_entries
+    wildcard_match = False
+    if mode == "domain" and not exact_match:
+        wildcard_match = any(
+            entry.startswith("DNS:*.") and host.endswith(entry[6:])
+            and host.count(".") == entry[6:].count(".") + 1
+            for entry in san_entries
+        )
+    if not exact_match and not wildcard_match:
+        raise ValueError(f"Certificate does not contain a subjectAltName valid for {host}")
 
     cert_public_key = _run(
         [OPENSSL, "x509", "-in", str(certificate), "-pubkey", "-noout"],
