@@ -116,3 +116,14 @@ def test_domain_certificate_uses_staging_lineage_and_can_switch_to_production(mo
         *cert_args, "--cert-name", "panel.example.com"
     ]
     assert len(commands) == 2
+
+def test_https_config_accepts_custom_certificate_and_can_disable_acme(tmp_path):
+    certificate = tmp_path / "fullchain.pem"
+    private_key = tmp_path / "privkey.pem"
+    config = render_https_config(
+        "panel.example.com", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+        certificate=certificate, private_key=private_key, acme_enabled=False,
+    )
+    assert f"ssl_certificate {certificate};" in config
+    assert f"ssl_certificate_key {private_key};" in config
+    assert "location ^~ /.well-known/acme-challenge/" not in config
