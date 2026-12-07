@@ -4,7 +4,7 @@ from __future__ import annotations
 import getpass
 import os
 import sys
-from collections.abc import TextIO
+from typing import TextIO
 
 GREEN = "32"
 RED = "31"
