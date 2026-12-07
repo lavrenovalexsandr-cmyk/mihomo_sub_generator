@@ -49,6 +49,13 @@ def test_https_config_rejects_bad_path_and_port():
         render_https_config("89.125.129.24", 38127, "/bad")
 
 
+def test_local_curl_accepts_untrusted_staging_only(monkeypatch):
+    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", True)
+    assert nginx_ip._curl_tls_args() == ["--insecure"]
+    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", False)
+    assert nginx_ip._curl_tls_args() == []
+
+
 def test_ip_certificate_uses_staging_by_default_and_can_switch_to_production(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(nginx_ip, "_run", lambda command, **kwargs: commands.append(command))
