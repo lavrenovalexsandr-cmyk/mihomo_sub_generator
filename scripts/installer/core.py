@@ -253,6 +253,44 @@ def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
     subprocess.run([SYSTEMCTL, "stop", "nginx"], check=False, text=True, timeout=30)
     subprocess.run([SYSTEMCTL, "disable", "nginx"], check=False, text=True, timeout=30)
 
+def _ask_web_setup() -> str:
+    """Choose automatic Nginx/HTTPS setup, or install the service without public access."""
+    while True:
+        print("\nExternal web access:")
+        print("  1) Configure a dedicated Nginx HTTPS virtual host")
+        print("  2) Skip web-server configuration (install service without public access)")
+        print("  3) Cancel the installation")
+        choice = ask("Choose [1/2/3] (Enter = 2): ").strip().casefold()
+        if choice in {"1", "auto", "automatic"}:
+            return "automatic"
+        if choice in {"", "2", "skip"}:
+            return "skip"
+        if choice in {"3", "cancel", "q"}:
+            return "cancel"
+        error("Invalid choice. Enter 1, 2 or 3.")
+
+
+def _manual_proxy_instructions(port: int, ui_path: str) -> None:
+    """Print a ready-to-paste location pair for an existing HTTPS server block."""
+    print("\nManual Nginx integration:")
+    print("Paste these locations inside the existing HTTPS server block for the selected IP/domain.")
+    print("Do not replace the root location or any existing routes.")
+    print(f"location = {ui_path.rstrip('/')} {{")
+    print("    access_log off;")
+    print(f"    return 301 {ui_path};")
+    print("}")
+    print(f"location ^~ {ui_path} {{")
+    print("    access_log off;")
+    print(f"    proxy_pass http://127.0.0.1:{port};")
+    print("    proxy_http_version 1.1;")
+    print("    proxy_set_header Host $host;")
+    print("    proxy_set_header X-Real-IP $remote_addr;")
+    print("    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;")
+    print("    proxy_set_header X-Forwarded-Proto https;")
+    print("    proxy_redirect off;")
+    print("}")
+    print("Validate the configuration with nginx -t, then reload Nginx.")
+
 
 def _create_virtual_environment() -> None:
     """Create the application venv with traversable directories for the service user.
@@ -419,22 +457,45 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         else:
             raise RuntimeError("Local application health check failed")
 
-        current_stage = "configure HTTPS certificate and Nginx"
-        _install_log("Configure HTTPS certificate and Nginx virtual host")
-        if access_mode == "ip":
-            nginx_config_file = configure_ip_tls(access_host, port, ui_path)
-        else:
-            nginx_config_file = configure_domain_tls(access_host, port, ui_path)
+        web_choice = _ask_web_setup()
+        if web_choice == "cancel":
+            raise RuntimeError("Installation cancelled by user")
 
-        # Persist the exact Nginx file owned by this installation. Future
-        # update/reinstall/remove operations use the same resource manager.
-        if nginx_config_file is not None:
+        if web_choice == "automatic":
+            current_stage = "configure HTTPS certificate and Nginx"
+            _install_log("Configure HTTPS certificate and Nginx virtual host")
             try:
-                state = replace(state, nginx_config_file=str(nginx_config_file))
-                save_state(STATE_FILE, state)
-            except Exception:
-                NginxConfigManager().remove(Path(nginx_config_file))
-                raise
+                if access_mode == "ip":
+                    nginx_config_file = configure_ip_tls(access_host, port, ui_path)
+                else:
+                    nginx_config_file = configure_domain_tls(access_host, port, ui_path)
+
+                # Persist the exact Nginx file owned by this installation. Future
+                # update/reinstall/remove operations use the same resource manager.
+                if nginx_config_file is not None:
+                    try:
+                        state = replace(state, nginx_config_file=str(nginx_config_file))
+                        save_state(STATE_FILE, state)
+                    except Exception:
+                        NginxConfigManager().remove(Path(nginx_config_file))
+                        raise
+            except Exception as exc:
+                error(f"Automatic HTTPS/Nginx setup failed: {exc.__class__.__name__}: {exc}")
+                warning("The application service is already running locally. No public web access is configured yet.")
+                fallback = ask(
+                    "Continue installation without public web access? [Y/n] (Enter = yes): "
+                ).strip().casefold()
+                if fallback in {"n", "no", "cancel"}:
+                    raise RuntimeError(
+                        "Installation cancelled after automatic HTTPS/Nginx setup failed"
+                    ) from exc
+                _restore_nginx_if_newly_installed(nginx_existed_before)
+                web_choice = "skip"
+
+        if web_choice == "skip":
+            warning("Web-server configuration skipped; the application is available only on loopback.")
+            print(f"Planned URL after manual integration: https://{access_host}{ui_path}")
+            _manual_proxy_instructions(port, ui_path)
     except Exception:
         error(f"Installation stage failed: {current_stage}")
         _install_log("Rollback: stop/disable service and remove files created by this attempt")
@@ -474,16 +535,20 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
     print(f"Internal listener: 127.0.0.1:{port}")
     print(f"Administrative URL path: {ui_path}")
     print("Credentials and generated secrets were written to a root-managed environment file.")
-    if access_mode == "ip":
+    if web_choice == "automatic":
         print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.")
-        print("Reused certificates keep their existing renewal configuration; custom certificates must be renewed by the operator.")
-        print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
+        if access_mode == "ip":
+            print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.")
+            print("Reused certificates keep their existing renewal configuration; custom certificates must be renewed by the operator.")
+            print("Ensure inbound TCP ports 80 and 443 are allowed by the VPS/provider firewall.")
+        else:
+            print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.")
+            print("Reused or custom certificates remain under their existing renewal process.")
+            print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
     else:
-        print(f"HTTPS URL: https://{access_host}{ui_path}")
-        print("Certificates issued here with Let's Encrypt use the installer's daily systemd renewal timer.")
-        print("Reused or custom certificates remain under their existing renewal process.")
-        print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
+        print("Web-server configuration: skipped.")
+        print("The application is installed and running on loopback only; it is not publicly reachable yet.")
+        print(f"Planned URL after manual integration: https://{access_host}{ui_path}")
 
 
 

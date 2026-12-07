@@ -239,6 +239,44 @@ def test_install_rejects_unknown_access_mode_before_preflight(monkeypatch, tmp_p
         install(tmp_path, "admin.user", "a sufficiently long password", "other", "example.com")
 
 
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [("1", "automatic"), ("automatic", "automatic"), ("", "skip"),
+     ("2", "skip"), ("skip", "skip"), ("3", "cancel"), ("q", "cancel")],
+)
+def test_web_setup_menu_choices(monkeypatch, capsys, answer, expected):
+    monkeypatch.setattr("builtins.input", lambda _prompt: answer)
+
+    assert core._ask_web_setup() == expected
+
+    output = capsys.readouterr().out
+    assert "Configure a dedicated Nginx HTTPS virtual host" in output
+    assert "Skip web-server configuration" in output
+
+
+def test_web_setup_menu_reprompts_after_invalid_choice(monkeypatch, capsys):
+    answers = iter(["invalid", "2"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+
+    assert core._ask_web_setup() == "skip"
+    assert "Invalid choice" in capsys.readouterr().out
+
+
+def test_manual_proxy_instructions_include_secret_path_and_loopback_proxy(capsys):
+    port = 38127
+    ui_path = "/AbCdEf0123456789AbCdEf0123456789/"
+
+    core._manual_proxy_instructions(port, ui_path)
+
+    output = capsys.readouterr().out
+    assert f"location = {ui_path.rstrip('/')} {{" in output
+    assert f"location ^~ {ui_path} {{" in output
+    assert f"proxy_pass http://127.0.0.1:{port};" in output
+    assert "proxy_set_header X-Forwarded-Proto https;" in output
+    assert "nginx -t" in output
+    assert "reload Nginx" in output
+
+
 def test_failed_install_stops_and_disables_newly_installed_nginx(monkeypatch, tmp_path):
     nginx = tmp_path / "nginx"
     nginx.write_text("binary placeholder")
