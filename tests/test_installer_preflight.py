@@ -169,7 +169,7 @@ def test_detect_public_ipv4_uses_first_available_echo_endpoint():
         calls.append((url, timeout))
         if len(calls) == 1:
             raise OSError("first endpoint unavailable")
-        return BytesIO(b"89.125.129.24\\n")
+        return BytesIO(b"89.125.129.24\n")
 
     assert detect_public_ipv4(fake_urlopen) == "89.125.129.24"
     assert calls == [
