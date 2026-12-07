@@ -150,14 +150,26 @@ def test_virtual_environment_creation_temporarily_relaxes_umask(monkeypatch, tmp
             observed["venv_path"] = path
 
     monkeypatch.setattr(core.venv, "EnvBuilder", FakeEnvBuilder)
-    monkeypatch.setattr(core, "_run", lambda *args, **kwargs: observed.update(pip_umask=_read_umask()))
+
+    def fake_run(command, **kwargs):
+        observed["pip_umask"] = _read_umask()
+        observed["pip_command"] = command
+        observed["pip_timeout"] = kwargs.get("timeout")
+
+    monkeypatch.setattr(core, "_run", fake_run)
 
     try:
         core._create_virtual_environment()
+        venv_dir = tmp_path / "install" / ".venv"
         assert observed["venv_umask"] == 0o022
         assert observed["pip_umask"] == 0o022
         assert observed["builder_options"] == {"with_pip": True, "clear": False, "symlinks": True}
-        assert observed["venv_path"] == tmp_path / "install" / ".venv"
+        assert observed["venv_path"] == venv_dir
+        assert observed["pip_command"] == [
+            str(venv_dir / "bin" / "pip"), "install", "--disable-pip-version-check",
+            "-r", str(tmp_path / "install" / "requirements.txt"),
+        ]
+        assert observed["pip_timeout"] == 900
         assert _read_umask() == 0o077
     finally:
         os.umask(original_umask)
