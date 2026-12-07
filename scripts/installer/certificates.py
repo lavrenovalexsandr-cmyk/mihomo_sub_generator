@@ -46,7 +46,7 @@ def validate_certificate(
     *,
     runner: Callable[..., subprocess.CompletedProcess] = run_command,
 ) -> None:
-    """Require a readable, unexpired certificate with the exact SAN and matching key."""
+    """Require an unexpired certificate with a valid SAN and matching unencrypted key."""
     if mode not in {"ip", "domain"}:
         raise ValueError("Certificate target mode must be ip or domain")
     certificate = Path(certificate).expanduser()
@@ -78,10 +78,13 @@ def validate_certificate(
         [OPENSSL, "x509", "-in", str(certificate), "-pubkey", "-noout"],
         runner=runner,
     ).stdout
-    key_public_key = _run(
-        [OPENSSL, "pkey", "-in", str(private_key), "-pubout"],
-        runner=runner,
-    ).stdout
+    try:
+        key_public_key = _run(
+            [OPENSSL, "pkey", "-passin", "pass:", "-in", str(private_key), "-pubout"],
+            runner=runner,
+        ).stdout
+    except ValueError as exc:
+        raise ValueError("Private key must be valid, readable and not passphrase-protected") from exc
     if not cert_public_key or cert_public_key.strip() != (key_public_key or "").strip():
         raise ValueError("The private key does not match the selected certificate")
 
@@ -152,7 +155,7 @@ def choose_certificate(mode: str, host: str) -> Certificate | None:
 def _ask_custom_certificate(mode: str, host: str) -> Certificate:
     while True:
         certificate = Path(ask("Full-chain certificate file path: ").strip()).expanduser()
-        private_key = Path(ask("Private key file path: ").strip()).expanduser()
+        private_key = Path(ask("Private key file path (unencrypted): ").strip()).expanduser()
         try:
             validate_certificate(mode, host, certificate, private_key)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
