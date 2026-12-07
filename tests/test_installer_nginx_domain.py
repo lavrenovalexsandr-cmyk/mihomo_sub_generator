@@ -91,21 +91,14 @@ def test_domain_topology_requires_expected_include_and_managed_path(tmp_path, mo
 
 
 
-def test_domain_certificate_uses_staging_lineage_and_can_switch_to_production(monkeypatch, tmp_path):
+def test_domain_certificate_issuance_uses_only_lets_encrypt_staging(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(nginx_domain, "_run", lambda command, **kwargs: commands.append(command))
     certbot = tmp_path / "certbot"
     cert_args = [str(certbot), "certonly", "--domain", "panel.example.com"]
 
-    monkeypatch.setattr(nginx_domain, "USE_LETSENCRYPT_STAGING", True)
     nginx_domain._issue_domain_certificate(certbot, cert_args, "panel.example.com")
-    assert commands[-1] == [
-        *cert_args, "--cert-name", "panel.example.com", "--staging"
-    ]
 
-    monkeypatch.setattr(nginx_domain, "USE_LETSENCRYPT_STAGING", False)
-    nginx_domain._issue_domain_certificate(certbot, cert_args, "panel.example.com")
-    assert commands[-1] == [
-        *cert_args, "--cert-name", "panel.example.com"
-    ]
-    assert len(commands) == 2
+    assert commands == [[
+        *cert_args, "--cert-name", "panel.example.com", "--staging"
+    ]]
