@@ -83,7 +83,7 @@ The **Remove** operation is deliberately all-or-nothing; it does not offer selec
 
 The installer never disables, replaces, restores, or otherwise touches the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state and positively verified as generator-owned.
 
-The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. The locally stored certificates and private keys are deleted; a previously issued public certificate remains valid until expiry or separate revocation.
+The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. Only the generator-owned Certbot store and its locally issued certificates/private keys are deleted. Reused certificates in the host-wide Certbot store and user-supplied certificate/key files are never deleted or modified; their renewal and revocation remain the operator's responsibility.
 
 The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
 
