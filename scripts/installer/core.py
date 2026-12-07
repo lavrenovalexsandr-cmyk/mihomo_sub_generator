@@ -258,7 +258,11 @@ def _create_virtual_environment() -> None:
     """
     original_umask = os.umask(0o022)
     try:
-        _create_virtual_environment()
+        venv_dir = INSTALL_DIR / ".venv"
+        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(venv_dir)
+        pip = venv_dir / "bin" / "pip"
+        _run([str(pip), "install", "--disable-pip-version-check", "-r",
+              str(INSTALL_DIR / "requirements.txt")], timeout=900)
     finally:
         os.umask(original_umask)
 
@@ -350,10 +354,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 os.chown(path, 0, 0)
                 os.chmod(path, 0o644)
 
-        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(INSTALL_DIR / ".venv")
-        pip = INSTALL_DIR / ".venv" / "bin" / "pip"
-        _run([str(pip), "install", "--disable-pip-version-check", "-r",
-              str(INSTALL_DIR / "requirements.txt")], timeout=900)
+        _create_virtual_environment()
 
         _write_new_file(ENV_FILE, render_environment(environment), 0o640, 0, gid)
         created_paths.append(ENV_FILE)
