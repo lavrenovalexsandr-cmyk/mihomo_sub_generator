@@ -186,7 +186,17 @@ def create_acme_directories(
         (webroot, 0o755),
     ):
         directory.mkdir(mode=mode, parents=False, exist_ok=False)
+        # mkdir(mode=...) is filtered by the process umask. Enforce the
+        # intended permissions explicitly, especially for the public ACME
+        # webroot that Nginx must be able to traverse.
+        os.chmod(directory, mode)
         created_directories.append(directory)
-    challenge = webroot / ".well-known" / "acme-challenge"
-    challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
-    created_directories.append(challenge.parent)
+
+    well_known = webroot / ".well-known"
+    well_known.mkdir(mode=0o755, exist_ok=False)
+    os.chmod(well_known, 0o755)
+    created_directories.append(well_known)
+
+    challenge = well_known / "acme-challenge"
+    challenge.mkdir(mode=0o755, exist_ok=False)
+    os.chmod(challenge, 0o755)
