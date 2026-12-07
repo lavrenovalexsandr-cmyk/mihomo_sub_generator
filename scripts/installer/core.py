@@ -496,7 +496,7 @@ def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
             error("Invalid choice. Enter one of the displayed numbers.")
             continue
         if not 0 <= selected_index < len(current_items):
-            print("Invalid choice. Enter one of the displayed numbers.")
+            error("Invalid choice. Enter one of the displayed numbers.")
             continue
 
         selected = current_items[selected_index]
@@ -549,7 +549,7 @@ def main() -> int:
         return 0
 
     if os.geteuid() != 0:
-        print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
+        error("--apply must be run as root (for example, with sudo).")
         return 2
 
     while True:
@@ -561,8 +561,8 @@ def main() -> int:
 
         if action == "install":
             if _installation_present():
-                print("An existing installation or leftover installation files were detected.")
-                print("Initial installation is blocked to avoid overwriting existing data.")
+                warning("An existing installation or leftover installation files were detected.")
+                warning("Initial installation is blocked to avoid overwriting existing data.")
                 continue
 
             print("This will create the application account, directories, Python venv and systemd service.")
@@ -582,12 +582,12 @@ def main() -> int:
 
         if action == "remove_full":
             if not _installation_present():
-                print("No installation was detected.")
+                warning("No installation was detected.")
                 continue
 
             print()
             warning("WARNING: this permanently removes the generator, its database and generated files,")
-            print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
+            warning("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
             print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
             if ask('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
                 warning("Removal cancelled.")
