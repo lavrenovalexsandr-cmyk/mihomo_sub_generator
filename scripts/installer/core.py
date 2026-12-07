@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 import venv
 from datetime import datetime, timezone
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .commands import run_command
@@ -401,17 +401,95 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         print("Ensure the domain DNS A/AAAA records point to this VPS and inbound TCP ports 80 and 443 are allowed.")
 
 
-def _ask_operation() -> str:
-    while True:
-        print("Mihomo Subscription Generator")
-        print("  1) Install")
-        print("  2) Remove")
-        choice = input("Choose operation [1/2]: ").strip().casefold()
-        if choice in {"1", "install", "i"}:
-            return "install"
-        if choice in {"2", "remove", "r"}:
-            return "remove"
-        print("Invalid choice. Enter 1 for Install or 2 for Remove.")
+
+@dataclass(frozen=True)
+class MenuItem:
+    """One item in the reusable, arbitrarily nested text menu."""
+
+    label: str
+    action: str | None = None
+    children: tuple["MenuItem", ...] = ()
+    implemented: bool = True
+    unavailable_message: str | None = None
+
+
+MAIN_MENU: tuple[MenuItem, ...] = (
+    MenuItem("Install", action="install"),
+    MenuItem(
+        "Reinstall",
+        children=(
+            MenuItem("Full reinstall", action="reinstall_full", implemented=False,
+                     unavailable_message="Full reinstall is not implemented yet."),
+            MenuItem("Partial reinstall", action="reinstall_partial", implemented=False,
+                     unavailable_message="Partial reinstall is not implemented yet."),
+        ),
+    ),
+    MenuItem(
+        "Remove",
+        children=(
+            MenuItem("Full removal", action="remove_full"),
+            MenuItem("Partial removal", action="remove_partial", implemented=False,
+                     unavailable_message="Partial removal is not implemented yet."),
+        ),
+    ),
+    MenuItem("Exit", action="exit"),
+)
+
+
+def _run_menu(title: str, items: tuple[MenuItem, ...]) -> str:
+    """Navigate any menu depth and return the selected implemented action.
+
+    The menu engine only handles presentation and navigation. It does not know
+    what an action does; operation handlers remain in the caller.
+    """
+    stack: list[tuple[str, tuple[MenuItem, ...]]] = [(title, items)]
+
+    while stack:
+        current_title, current_items = stack[-1]
+        print()
+        print(current_title)
+        for index, item in enumerate(current_items, start=1):
+            suffix = " [not implemented]" if not item.implemented else ""
+            print(f"  {index}) {item.label}{suffix}")
+        print("  0) Exit" if len(stack) == 1 else "  0) Back")
+
+        choice = input("Select an option: ").strip().casefold()
+        if choice in {"0", "b", "back", "q", "quit", "exit"}:
+            if len(stack) == 1:
+                return "exit"
+            stack.pop()
+            continue
+
+        try:
+            selected_index = int(choice) - 1
+        except ValueError:
+            print("Invalid choice. Enter one of the displayed numbers.")
+            continue
+        if not 0 <= selected_index < len(current_items):
+            print("Invalid choice. Enter one of the displayed numbers.")
+            continue
+
+        selected = current_items[selected_index]
+        if selected.children:
+            stack.append((selected.label, selected.children))
+            continue
+        if selected.action is None:
+            print("This menu item has no action configured.")
+            continue
+        if not selected.implemented:
+            print(selected.unavailable_message or "This operation is not implemented yet.")
+            continue
+        return selected.action
+
+    return "exit"
+
+
+def _installation_present() -> bool:
+    """Detect any existing installation artifacts and block unsafe first installs."""
+    return any(
+        path.exists() or path.is_symlink()
+        for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR, UNIT_FILE, STATE_FILE, ENV_FILE)
+    )
 
 
 def main() -> int:
@@ -419,7 +497,7 @@ def main() -> int:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="open the interactive Install/Remove menu and perform the selected operation",
+        help="open the interactive installation management menu",
     )
     parser.add_argument(
         "--source-dir",
@@ -431,49 +509,69 @@ def main() -> int:
 
     if not args.apply:
         print("Read-only installer plan")
-        print("Available operations: Install or Remove")
+        print("Available operations: Install, Full Reinstall, Partial Reinstall, Full Removal, Partial Removal")
         print(f"Application code: {INSTALL_DIR}")
         print(f"Mutable data: {STATE_DIR}")
         print(f"Protected config and local certificates: {CONFIG_DIR}")
         print(f"systemd unit: {UNIT_FILE}")
         print("No files, accounts, packages, services, or firewall rules will be changed in plan mode.")
-        print("Run with --apply to open the interactive Install/Remove menu.")
+        print("Run with --apply to open the interactive management menu.")
         return 0
 
     if os.geteuid() != 0:
         print("--apply must be run as root (for example, with sudo).", file=sys.stderr)
         return 2
 
-    operation = _ask_operation()
-    if operation == "remove":
-        print()
-        print("WARNING: this permanently removes the generator, its database and generated files,")
-        print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
-        print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
-        if input('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
-            print("Removal cancelled.")
-            return 0
-        try:
-            remove_installation()
-        except Exception as exc:
-            print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-            return 1
-        return 0
+    while True:
+        action = _run_menu("Mihomo Subscription Generator — Installation Manager", MAIN_MENU)
 
-    print("This will create the application account, directories, Python venv and systemd service.")
-    print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
-    print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
-    if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
-        print("Cancelled.")
-        return 0
-    username, password = _ask_credentials()
-    access_mode, access_host = _ask_access_target()
-    try:
-        install(args.source_dir, username, password, access_mode, access_host)
-    except Exception as exc:
-        print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
-        return 1
-    return 0
+        if action == "exit":
+            print("Exiting.")
+            return 0
+
+        if action == "install":
+            if _installation_present():
+                print("An existing installation or leftover installation files were detected.")
+                print("Initial installation is blocked to avoid overwriting existing data.")
+                continue
+
+            print("This will create the application account, directories, Python venv and systemd service.")
+            print("It may install python3-venv, Nginx and Certbot, and configure a dedicated HTTPS virtual host.")
+            print("It will not change firewall rules or 3x-ui settings. Certificate issuance requires inbound TCP 80; public HTTPS access requires TCP 443.")
+            if input("Continue with initial installation? [y/N] (enter y or n; Enter = n): ").strip().lower() not in {"y", "yes"}:
+                print("Installation cancelled.")
+                continue
+
+            username, password = _ask_credentials()
+            access_mode, access_host = _ask_access_target()
+            try:
+                install(args.source_dir, username, password, access_mode, access_host)
+            except Exception as exc:
+                print(f"Installation failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            continue
+
+        if action == "remove_full":
+            if not _installation_present():
+                print("No installation was detected.")
+                continue
+
+            print()
+            print("WARNING: this permanently removes the generator, its database and generated files,")
+            print("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
+            print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
+            if input('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
+                print("Removal cancelled.")
+                continue
+
+            try:
+                remove_installation()
+            except Exception as exc:
+                print(f"Removal failed: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+            continue
+
+        print(f"Unknown installer action: {action}", file=sys.stderr)
+        return 2
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
