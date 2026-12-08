@@ -10,6 +10,7 @@ from scripts.installer import (
     nginx_ip,
     remove,
     settings,
+    state,
 )
 
 
@@ -52,6 +53,7 @@ def test_nginx_and_acme_paths_are_shared_by_both_modes_and_removal():
     assert nginx_domain.MANAGED_CONF == settings.NGINX_DOMAIN_MANAGED_CONF
     assert remove.NGINX_CONFIGS == settings.NGINX_MANAGED_CONFIGS
     assert nginx_config.DEFAULT_CONFIG_DIR == settings.NGINX_CONFIG_DIR
+    assert state.NGINX_CONFIG_DIR == settings.NGINX_CONFIG_DIR
 
 
 def test_shared_executable_paths_are_used_by_consumers():
