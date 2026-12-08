@@ -12,29 +12,14 @@ from typing import Callable
 from .state import load_state
 from .console import success, warning
 from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
-
-APP_NAME = "mihomo-sub-generator"
-INSTALL_DIR = Path("/opt") / APP_NAME
-STATE_DIR = Path("/var/lib") / APP_NAME
-CONFIG_DIR = Path("/etc") / APP_NAME
-STATE_FILE = CONFIG_DIR / "install.json"
-UNIT_FILE = Path("/etc/systemd/system") / f"{APP_NAME}.service"
-RENEW_SERVICE = Path("/etc/systemd/system") / f"{APP_NAME}-certbot-renew.service"
-RENEW_TIMER = Path("/etc/systemd/system") / f"{APP_NAME}-certbot-renew.timer"
-DEPLOY_HOOK = Path("/usr/local/sbin") / f"{APP_NAME}-cert-deploy"
-LE_CONFIG_DIR = CONFIG_DIR / "letsencrypt"
-LE_WORK_DIR = STATE_DIR / "letsencrypt-work"
-LE_LOGS_DIR = STATE_DIR / "letsencrypt-logs"
-WEBROOT = Path("/var/lib") / f"{APP_NAME}-acme"
-NGINX_CONFIG_DIR = Path("/etc/nginx/conf.d")
-NGINX_CONFIGS = (
-    Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf"),
-    Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf"),
+from .settings import (
+    APP_NAME, CONFIG_DIR, DEPLOY_HOOK, GROUPDEL, INSTALL_DIR, LE_CONFIG_DIR,
+    LE_LOGS_DIR, LE_WORK_DIR, NGINX, NGINX_CONFIG_DIR, NGINX_MANAGED_CONFIGS,
+    RENEW_SERVICE, RENEW_TIMER, STATE_DIR, STATE_FILE, SYSTEMCTL, UNIT_FILE,
+    USERDEL, WEBROOT,
 )
-SYSTEMCTL = "/usr/bin/systemctl"
-NGINX = "/usr/sbin/nginx"
-USERDEL = "/usr/sbin/userdel"
-GROUPDEL = "/usr/sbin/groupdel"
+
+NGINX_CONFIGS = NGINX_MANAGED_CONFIGS
 
 
 def _remove_path(path: Path) -> None:
