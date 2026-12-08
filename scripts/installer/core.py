@@ -27,6 +27,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .commands import run_command
+from .settings import (
+    APT_GET, APP_NAME, CONFIG_DIR, ENV_FILE, GROUPDEL, INSTALL_DIR,
+    NGINX, SERVICE_GROUP, SERVICE_NAME, SERVICE_USER, STATE_DIR, STATE_FILE,
+    SYSTEMCTL, UNIT_FILE, USERADD, USERDEL,
+)
 from .console import ask, ask_secret, success, warning, error
 from .preflight import (
     check_target, check_domain_matches_ip, detect_public_ipv4,
@@ -39,20 +44,7 @@ from .nginx_config import NginxConfigManager
 from .remove import remove_installation
 
 
-APP_NAME = "mihomo-sub-generator"
-SERVICE_NAME = APP_NAME
-SERVICE_USER = APP_NAME
-SERVICE_GROUP = APP_NAME
-INSTALL_DIR = Path("/opt") / APP_NAME
-STATE_DIR = Path("/var/lib") / APP_NAME
-CONFIG_DIR = Path("/etc") / APP_NAME
-STATE_FILE = CONFIG_DIR / "install.json"
-ENV_FILE = CONFIG_DIR / "app.env"
-UNIT_FILE = Path("/etc/systemd/system") / f"{SERVICE_NAME}.service"
-SYSTEMCTL = "/usr/bin/systemctl"
-USERADD = "/usr/sbin/useradd"
-APT_GET = "/usr/bin/apt-get"
-USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
+ USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 IGNORED_SOURCE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
     "data", "backups", ".pytest_cache", ".mypy_cache",
@@ -246,7 +238,7 @@ def _create_account() -> tuple[int, int]:
 
 def _restore_nginx_if_newly_installed(nginx_existed_before: bool) -> None:
     """Undo service activation caused by installing Nginx on a previously clean host."""
-    if nginx_existed_before or not Path("/usr/sbin/nginx").is_file():
+    if nginx_existed_before or not Path(NGINX).is_file():
         return
     # APT's nginx post-install scripts may enable and start the service before
     # our topology checks run. Keep a failed first install from leaving it active.
@@ -372,7 +364,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         nginx_default_site_disabled=False,
     )
 
-    nginx_existed_before = Path("/usr/sbin/nginx").is_file()
+    nginx_existed_before = Path(NGINX).is_file()
     created_account = False
     created_paths: list[Path] = []
     unit_installed = False
@@ -521,7 +513,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 path.unlink(missing_ok=True)
         if created_account:
             subprocess.run(
-                ["/usr/sbin/userdel", SERVICE_USER],
+                [USERDEL, SERVICE_USER],
                 check=False, text=True, capture_output=True, timeout=30,
             )
             # userdel may already remove the private user group. Only try
@@ -532,7 +524,7 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
                 pass
             else:
                 subprocess.run(
-                    ["/usr/sbin/groupdel", SERVICE_GROUP],
+                    [GROUPDEL, SERVICE_GROUP],
                     check=False, text=True, capture_output=True, timeout=30,
                 )
         raise
