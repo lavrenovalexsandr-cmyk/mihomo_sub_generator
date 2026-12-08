@@ -53,6 +53,8 @@ def test_nginx_and_acme_paths_are_shared_by_both_modes_and_removal():
     assert nginx_domain.MANAGED_CONF == settings.NGINX_DOMAIN_MANAGED_CONF
     assert remove.NGINX_CONFIGS == settings.NGINX_MANAGED_CONFIGS
     assert nginx_config.DEFAULT_CONFIG_DIR == settings.NGINX_CONFIG_DIR
+    assert nginx_config.MANAGED_MARKER == settings.MANAGED_MARKER
+    assert settings.MANAGED_MARKER == "# Managed by mihomo-sub-generator. Do not edit."
     assert state.NGINX_CONFIG_DIR == settings.NGINX_CONFIG_DIR
 
 
