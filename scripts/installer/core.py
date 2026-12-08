@@ -14,19 +14,16 @@ import platform
 import pwd
 import re
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
 import venv
 from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .commands import run_command
+from . import deployment
 from .settings import (
     APT_GET, APP_NAME, CONFIG_DIR, ENV_FILE, GROUPDEL, INSTALL_DIR,
     NGINX, SERVICE_GROUP, SERVICE_NAME, SERVICE_USER, STATE_DIR, STATE_FILE,
@@ -45,12 +42,6 @@ from .remove import remove_installation
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
-IGNORED_SOURCE = shutil.ignore_patterns(
-    ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
-    "data", "backups", ".pytest_cache", ".mypy_cache",
-)
-
-
 def validate_admin_username(value: str) -> str:
     if not USERNAME_RE.fullmatch(value):
         raise ValueError("Username must be 3-64 characters: letters, digits, dot, underscore or hyphen")
@@ -114,18 +105,8 @@ WantedBy=multi-user.target
 
 
 def _write_new_file(path: Path, content: str, mode: int, uid: int, gid: int) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    fd = os.open(path, flags, mode)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(content)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chown(path, uid, gid)
-        os.chmod(path, mode)
-    except Exception:
-        path.unlink(missing_ok=True)
-        raise
+    """Compatibility wrapper; file creation is implemented in deployment.py."""
+    deployment.write_new_file(path, content, mode, uid, gid)
 
 
 def _run(command: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -296,21 +277,10 @@ def _ask_continue_without_public_access(exc: Exception) -> bool:
 
 
 def _create_virtual_environment() -> None:
-    """Create the application venv with traversable directories for the service user.
-
-    install.sh intentionally uses umask 077 for its own sensitive files. That
-    umask is inherited by this Python process, so temporarily relax it while
-    venv and pip create their files, then restore it even if installation fails.
-    """
-    original_umask = os.umask(0o022)
-    try:
-        venv_dir = INSTALL_DIR / ".venv"
-        venv.EnvBuilder(with_pip=True, clear=False, symlinks=True).create(venv_dir)
-        pip = venv_dir / "bin" / "pip"
-        _run([str(pip), "install", "--disable-pip-version-check", "-r",
-              str(INSTALL_DIR / "requirements.txt")], timeout=900)
-    finally:
-        os.umask(original_umask)
+    """Compatibility wrapper for the reusable deployment operation."""
+    deployment.create_virtual_environment(
+        INSTALL_DIR, _run, env_builder=venv.EnvBuilder,
+    )
 
 
 def install(source_dir: Path, username: str, password: str, access_mode: str, access_host: str) -> None:
@@ -380,41 +350,13 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         uid, gid = _create_account()
         created_account = True
 
-        for directory, mode, owner, group in (
-            (INSTALL_DIR, 0o755, 0, 0),
-            (STATE_DIR, 0o750, uid, gid),
-            (STATE_DIR / "generated", 0o700, uid, gid),
-            (CONFIG_DIR, 0o750, 0, gid),
-        ):
-            directory.mkdir(mode=mode, parents=False, exist_ok=False)
-            created_paths.append(directory)
-            os.chown(directory, owner, group)
-            os.chmod(directory, mode)
+        deployment.create_service_directories(
+            INSTALL_DIR, STATE_DIR, CONFIG_DIR, uid, gid, created_paths,
+        )
 
         current_stage = "copy application files"
         _install_log("Stage 6/10: copy application source and templates")
-        shutil.copytree(source_dir / "app", INSTALL_DIR / "app", ignore=IGNORED_SOURCE)
-        shutil.copytree(source_dir / "templates", INSTALL_DIR / "templates", ignore=IGNORED_SOURCE)
-        shutil.copy2(source_dir / "requirements.txt", INSTALL_DIR / "requirements.txt")
-        for path in (INSTALL_DIR / "app", INSTALL_DIR / "templates", INSTALL_DIR / "requirements.txt"):
-            if path.is_dir():
-                for child in path.rglob("*"):
-                    if child.is_file():
-                        os.chown(child, 0, 0)
-                        os.chmod(child, 0o644)
-                    elif child.is_dir():
-                        os.chown(child, 0, 0)
-                        os.chmod(child, 0o755)
-            else:
-                os.chown(path, 0, 0)
-                os.chmod(path, 0o644)
-
-        # copytree preserves the source directory mode. When install.sh is
-        # piped to bash, its umask 077 can leave these roots at 0700, which
-        # prevents the dedicated service user from importing app.main.
-        for directory in (INSTALL_DIR / "app", INSTALL_DIR / "templates"):
-            os.chown(directory, 0, 0)
-            os.chmod(directory, 0o755)
+        deployment.copy_application(source_dir, INSTALL_DIR)
 
         current_stage = "create Python virtual environment and install dependencies"
         _install_log("Stage 7/10: create Python virtual environment and install dependencies")
@@ -432,33 +374,10 @@ def install(source_dir: Path, username: str, password: str, access_mode: str, ac
         _write_new_file(UNIT_FILE, render_service(port), 0o644, 0, 0)
         created_paths.append(UNIT_FILE)
         unit_installed = True
-        _install_log("  Reload systemd manager configuration")
-        _run([SYSTEMCTL, "daemon-reload"])
-        _install_log("  Enable and start application service")
-        _run([SYSTEMCTL, "enable", "--now", f"{SERVICE_NAME}.service"], timeout=60)
-        _install_log("  Confirm systemd reports the service as active")
-        _run([SYSTEMCTL, "is-active", "--quiet", f"{SERVICE_NAME}.service"], timeout=15)
+        deployment.start_service(SYSTEMCTL, SERVICE_NAME, _run, _install_log)
 
         current_stage = "wait for local application health endpoint"
-        health_url = f"http://127.0.0.1:{port}/health"
-        _install_log(f"Stage 10/10: wait for local health endpoint (port {port})")
-        for attempt in range(10):
-            try:
-                with urllib.request.urlopen(health_url, timeout=3) as response:
-                    if response.status == 200:
-                        _install_log(f"  Health check passed on attempt {attempt + 1}/10 (HTTP {response.status})")
-                        break
-                    _install_log(f"  Health check attempt {attempt + 1}/10 returned HTTP {response.status}")
-            except (OSError, urllib.error.URLError) as exc:
-                _install_log(f"  Health check attempt {attempt + 1}/10 failed: {exc.__class__.__name__}: {exc}")
-                if attempt == 9:
-                    raise RuntimeError(
-                        "Service is active but local /health did not respond after 10 attempts; "
-                        f"last error: {exc.__class__.__name__}: {exc}"
-                    ) from exc
-                time.sleep(1)
-        else:
-            raise RuntimeError("Local application health check failed")
+        deployment.wait_for_health(port, _install_log)
 
         current_stage = "choose optional public web access"
         _install_log("Choose automatic HTTPS/Nginx setup or skip public web access")
