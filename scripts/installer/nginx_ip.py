@@ -22,7 +22,7 @@ from .nginx_common import (
     LE_LOGS_DIR, LE_WORK_DIR, NGINX, OPENSSL, RENEW_SERVICE, RENEW_TIMER,
     SYSTEMCTL, WEBROOT,
 )
-from .settings import NGINX_CONFIG_DIR, NGINX_IP_MANAGED_CONF
+from .settings import MANAGED_MARKER, NGINX_CONFIG_DIR, NGINX_IP_MANAGED_CONF
 
 MANAGED_CONF = NGINX_IP_MANAGED_CONF
 
@@ -37,7 +37,7 @@ def render_deploy_hook() -> str:
 
 def render_http_config(ip: str) -> str:
     ip = validate_ipv4(ip)
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
+    return f"""{MANAGED_MARKER}
 server {{
     listen 80;
     server_name {ip};
@@ -75,7 +75,7 @@ def render_https_config(
     }}
 
 """ if acme_enabled else ""
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
+    return f"""{MANAGED_MARKER}
 server {{
     listen 80;
     server_name {ip};
