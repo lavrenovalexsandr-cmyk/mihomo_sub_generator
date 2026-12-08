@@ -12,10 +12,10 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from .nginx_common import NGINX, SYSTEMCTL
+from .settings import NGINX, NGINX_CONFIG_DIR, SYSTEMCTL
 
 MANAGED_MARKER = "# Managed by mihomo-sub-generator. Do not edit."
-DEFAULT_CONFIG_DIR = Path("/etc/nginx/conf.d")
+DEFAULT_CONFIG_DIR = NGINX_CONFIG_DIR
 
 
 def _run(command: list[str], *, timeout: int = 30,
