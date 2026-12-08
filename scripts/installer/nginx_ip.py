@@ -8,7 +8,6 @@ a hard conflict; unrelated HTTP-only vhosts can remain enabled.
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
