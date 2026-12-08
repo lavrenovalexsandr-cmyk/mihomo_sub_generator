@@ -17,12 +17,12 @@ from .validation import validate_public_ipv4
 from .nginx_config import NginxConfigManager
 from .certificates import choose_certificate
 from .tls_manager import configure_tls as _configure_tls
-from .nginx_common import (
-    APT_GET, CERTBOT_VENV, CURL, DEPLOY_HOOK, LE_ARGS, LE_CONFIG_DIR,
-    LE_LOGS_DIR, LE_WORK_DIR, NGINX, OPENSSL, RENEW_SERVICE, RENEW_TIMER,
-    SYSTEMCTL, WEBROOT,
+from .nginx_common import LE_ARGS
+from .settings import (
+    APT_GET, CERTBOT_VENV, CURL, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, MANAGED_MARKER, NGINX, NGINX_CONFIG_DIR, OPENSSL,
+    RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT, NGINX_IP_MANAGED_CONF,
 )
-from .settings import MANAGED_MARKER, NGINX_CONFIG_DIR, NGINX_IP_MANAGED_CONF
 
 MANAGED_CONF = NGINX_IP_MANAGED_CONF
 
