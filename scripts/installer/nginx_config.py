@@ -12,9 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
-from .settings import NGINX, NGINX_CONFIG_DIR, SYSTEMCTL
-
-MANAGED_MARKER = "# Managed by mihomo-sub-generator. Do not edit."
+from .settings import MANAGED_MARKER, NGINX, NGINX_CONFIG_DIR, SYSTEMCTL
 DEFAULT_CONFIG_DIR = NGINX_CONFIG_DIR
 
 
