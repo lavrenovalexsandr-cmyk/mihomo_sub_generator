@@ -8,23 +8,19 @@ import subprocess
 from pathlib import Path
 
 from .commands import run_command
-from . import nginx_common
+from . import nginx_common, settings
 from .validation import normalize_domain
 from .nginx_config import NginxConfigManager
 from .certificates import choose_certificate
 from .tls_manager import configure_tls as _configure_tls
 from .nginx_common import (
-    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
-    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+    APT_GET, CERTBOT_VENV, CURL, DEPLOY_HOOK, LE_ARGS, LE_CONFIG_DIR,
+    LE_LOGS_DIR, LE_WORK_DIR, NGINX, OPENSSL, RENEW_SERVICE, RENEW_TIMER,
+    SYSTEMCTL, WEBROOT,
 )
+from .settings import NGINX_CONFIG_DIR, NGINX_DOMAIN_MANAGED_CONF
 
-LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
-
-# Temporary debugging mode: use an untrusted Let's Encrypt staging certificate.
-# Set to False to issue a trusted production certificate when testing is complete.
-USE_LETSENCRYPT_STAGING = True
-
-MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf")
+MANAGED_CONF = NGINX_DOMAIN_MANAGED_CONF
 
 
 def validate_domain(value: str) -> str:
@@ -146,14 +142,14 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
 def _issue_domain_certificate(certbot: Path, cert_args: list[str], domain: str) -> None:
     """Issue the selected certificate lineage using staging or production ACME."""
     command = [*cert_args, "--cert-name", domain]
-    if USE_LETSENCRYPT_STAGING:
+    if settings.USE_LETSENCRYPT_STAGING:
         command.append("--staging")
     _run(command, timeout=900)
 
 
 def _curl_tls_args() -> list[str]:
     """Allow the untrusted staging CA only for the installer's local HTTPS probe."""
-    return ["--insecure"] if USE_LETSENCRYPT_STAGING else []
+    return ["--insecure"] if settings.USE_LETSENCRYPT_STAGING else []
 
 
 def _nginx_dump() -> str:
@@ -163,7 +159,7 @@ def _nginx_dump() -> str:
 def _check_domain_available(dump: str, domain: str) -> None:
     """Refuse to shadow an existing vhost for this exact hostname."""
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
-    if f"include /etc/nginx/conf.d/*.conf;" not in uncommented:
+    if f"include {NGINX_CONFIG_DIR}/*.conf;" not in uncommented:
         raise RuntimeError("Nginx does not include /etc/nginx/conf.d/*.conf; refusing to guess an insertion point")
     if MANAGED_CONF.exists() or MANAGED_CONF.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {MANAGED_CONF}")
@@ -229,7 +225,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
 
     def validate_issued_certificate(certificate: Path, host: str) -> None:
         san = _run([
-            "/usr/bin/openssl", "x509", "-in", str(certificate),
+            OPENSSL, "x509", "-in", str(certificate),
             "-noout", "-ext", "subjectAltName",
         ]).stdout
         if f"DNS:{host}" not in san:
@@ -248,7 +244,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
     def build_probe(use_letsencrypt: bool) -> list[str]:
         tls_args = _curl_tls_args() if use_letsencrypt else ["--insecure"]
         return [
-            "/usr/bin/curl", *tls_args, "--noproxy", "*", "--fail", "--silent",
+            CURL, *tls_args, "--noproxy", "*", "--fail", "--silent",
             "--show-error", "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{domain}:443:127.0.0.1:443",
             f"https://{domain}{ui_path}login",
