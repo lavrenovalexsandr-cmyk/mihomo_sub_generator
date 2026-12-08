@@ -18,7 +18,7 @@ from .nginx_common import (
     LE_LOGS_DIR, LE_WORK_DIR, NGINX, OPENSSL, RENEW_SERVICE, RENEW_TIMER,
     SYSTEMCTL, WEBROOT,
 )
-from .settings import NGINX_CONFIG_DIR, NGINX_DOMAIN_MANAGED_CONF
+from .settings import MANAGED_MARKER, NGINX_CONFIG_DIR, NGINX_DOMAIN_MANAGED_CONF
 
 MANAGED_CONF = NGINX_DOMAIN_MANAGED_CONF
 
@@ -43,7 +43,7 @@ def ipv6_available() -> bool:
 def render_http_config(domain: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
     ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
+    return f"""{MANAGED_MARKER}
 server {{
     listen 80;
 {ipv6_listen}    server_name {domain};
@@ -84,7 +84,7 @@ def render_https_config(
 """ if acme_enabled else ""
     http_ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
     https_ipv6_listen = "    listen [::]:443 ssl;\n" if ipv6 else ""
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
+    return f"""{MANAGED_MARKER}
 server {{
     listen 80;
 {http_ipv6_listen}    server_name {domain};
