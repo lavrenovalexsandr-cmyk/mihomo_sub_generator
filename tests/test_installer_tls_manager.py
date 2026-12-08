@@ -54,8 +54,6 @@ def test_configure_tls_reuses_selected_certificate_without_acme(
     result = tls_manager.configure_tls(
         host="panel.example.com",
         mode="domain",
-        port=38127,
-        ui_path="/abcdefghijklmnopqrstuvwxyz123456/",
         nginx_binary=str(nginx),
         systemctl=str(systemctl),
         apt_get="/usr/bin/apt-get",
