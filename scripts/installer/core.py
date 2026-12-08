@@ -44,7 +44,7 @@ from .nginx_config import NginxConfigManager
 from .remove import remove_installation
 
 
- USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
 IGNORED_SOURCE = shutil.ignore_patterns(
     ".git", ".venv", "venv", "__pycache__", "*.pyc", ".env", ".env.*",
     "data", "backups", ".pytest_cache", ".mypy_cache",
