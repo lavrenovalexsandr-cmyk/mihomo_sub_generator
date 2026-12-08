@@ -13,8 +13,6 @@ def configure_tls(
     *,
     host: str,
     mode: str,
-    port: int,
-    ui_path: str,
     nginx_binary: str,
     systemctl: str,
     apt_get: str,
