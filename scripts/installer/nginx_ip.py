@@ -249,7 +249,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         ]
 
     return _configure_tls(
-        host=ip, mode="ip", port=port, ui_path=ui_path,
+        host=ip, mode="ip",
         nginx_binary=NGINX, systemctl=SYSTEMCTL, apt_get=APT_GET,
         managed_conf=MANAGED_CONF,
         le_config_dir=LE_CONFIG_DIR, le_work_dir=LE_WORK_DIR,
