@@ -255,7 +255,7 @@ def configure_domain_tls(domain: str, port: int, ui_path: str) -> Path:
         ]
 
     return _configure_tls(
-        host=domain, mode="domain", port=port, ui_path=ui_path,
+        host=domain, mode="domain",
         nginx_binary=NGINX, systemctl=SYSTEMCTL, apt_get=APT_GET,
         managed_conf=MANAGED_CONF,
         le_config_dir=LE_CONFIG_DIR, le_work_dir=LE_WORK_DIR,
