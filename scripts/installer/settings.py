@@ -3,6 +3,7 @@ from pathlib import Path
 
 
 APP_NAME = "mihomo-sub-generator"
+MANAGED_MARKER = f"# Managed by {APP_NAME}. Do not edit."
 SERVICE_NAME = APP_NAME
 SERVICE_USER = APP_NAME
 SERVICE_GROUP = APP_NAME
