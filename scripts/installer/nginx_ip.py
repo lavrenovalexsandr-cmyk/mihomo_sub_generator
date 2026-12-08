@@ -12,22 +12,19 @@ import subprocess
 from pathlib import Path
 
 from .commands import run_command
-from . import nginx_common
+from . import nginx_common, settings
 from .validation import validate_public_ipv4
 from .nginx_config import NginxConfigManager
 from .certificates import choose_certificate
 from .tls_manager import configure_tls as _configure_tls
 from .nginx_common import (
-    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
-    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+    APT_GET, CERTBOT_VENV, CURL, DEPLOY_HOOK, LE_ARGS, LE_CONFIG_DIR,
+    LE_LOGS_DIR, LE_WORK_DIR, NGINX, OPENSSL, RENEW_SERVICE, RENEW_TIMER,
+    SYSTEMCTL, WEBROOT,
 )
+from .settings import NGINX_CONFIG_DIR, NGINX_IP_MANAGED_CONF
 
-LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
-
-# Temporary test mode: use the untrusted Let's Encrypt staging CA.
-# Set to False after testing to request a publicly trusted production certificate.
-USE_LETSENCRYPT_STAGING = True
-MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
+MANAGED_CONF = NGINX_IP_MANAGED_CONF
 
 
 def validate_ipv4(value: str) -> str:
@@ -128,14 +125,14 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
 def _issue_ip_certificate(certbot: Path, certbot_args: list[str], ip: str) -> None:
     """Issue the selected IP certificate using staging or production ACME."""
     command = [*certbot_args, "--cert-name", ip]
-    if USE_LETSENCRYPT_STAGING:
+    if settings.USE_LETSENCRYPT_STAGING:
         command.append("--staging")
     _run(command, timeout=900)
 
 
 def _curl_tls_args() -> list[str]:
     """Allow the untrusted staging CA only for the installer's local HTTPS probe."""
-    return ["--insecure"] if USE_LETSENCRYPT_STAGING else []
+    return ["--insecure"] if settings.USE_LETSENCRYPT_STAGING else []
 
 
 def _nginx_dump() -> str:
@@ -145,7 +142,7 @@ def _nginx_dump() -> str:
 def _check_fresh_nginx_topology(
     dump: str,
     *,
-    conf_dir: Path = Path("/etc/nginx/conf.d"),
+    conf_dir: Path = NGINX_CONFIG_DIR,
     managed_conf: Path | None = None,
     ip: str | None = None,
 ) -> None:
@@ -221,7 +218,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
 
     def validate_issued_certificate(certificate: Path, host: str) -> None:
         san = _run([
-            "/usr/bin/openssl", "x509", "-in", str(certificate),
+            OPENSSL, "x509", "-in", str(certificate),
             "-noout", "-ext", "subjectAltName",
         ]).stdout
         if f"IP Address:{host}" not in san:
@@ -242,7 +239,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         # IP TLS has no SNI; probe the default certificate without NAT loopback.
         tls_args = _curl_tls_args() if use_letsencrypt else ["--insecure"]
         return [
-            "/usr/bin/curl", *tls_args, "--noproxy", "*", "--fail", "--silent",
+            CURL, *tls_args, "--noproxy", "*", "--fail", "--silent",
             "--show-error", "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{ip}:443:127.0.0.1:443",
             f"https://{ip}{ui_path}login",
