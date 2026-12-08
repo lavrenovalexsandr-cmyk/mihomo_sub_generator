@@ -9,18 +9,11 @@ import venv
 from pathlib import Path
 from typing import Callable
 
-from .commands import APT_GET, run_command
-
-NGINX = "/usr/sbin/nginx"
-SYSTEMCTL = "/usr/bin/systemctl"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
-RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
-RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
-DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
+from .commands import run_command
+from .settings import (
+    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+)
 
 
 def letsencrypt_args(config_dir: Path, work_dir: Path, logs_dir: Path) -> list[str]:
@@ -31,8 +24,11 @@ def letsencrypt_args(config_dir: Path, work_dir: Path, logs_dir: Path) -> list[s
     ]
 
 
+LE_ARGS = letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
+
+
 def render_deploy_hook() -> str:
-    return "#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/usr/bin/systemctl reload nginx\n"
+    return f"#!/bin/sh\nset -eu\n{NGINX} -t\n{SYSTEMCTL} reload nginx\n"
 
 
 
