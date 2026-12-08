@@ -10,8 +10,9 @@ import subprocess
 from .commands import run_command
 from .console import ask
 
-OPENSSL = "/usr/bin/openssl"
-LE_LIVE_DIRS = (Path("/etc/letsencrypt/live"),)
+from .settings import OPENSSL, SYSTEM_LETSENCRYPT_LIVE_DIR
+
+LE_LIVE_DIRS = (SYSTEM_LETSENCRYPT_LIVE_DIR,)
 
 
 @dataclass(frozen=True)
