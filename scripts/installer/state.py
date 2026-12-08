@@ -87,7 +87,7 @@ class InstallState:
         if self.nginx_config_file is not None:
             nginx_path = Path(self.nginx_config_file)
             if nginx_path.parent != NGINX_CONFIG_DIR or nginx_path.suffix != ".conf":
-                raise ValueError("nginx_config_file must be a .conf file directly inside {NGINX_CONFIG_DIR}")
+                raise ValueError(f"nginx_config_file must be a .conf file directly inside {NGINX_CONFIG_DIR}")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path
