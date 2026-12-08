@@ -160,7 +160,7 @@ def _check_domain_available(dump: str, domain: str) -> None:
     """Refuse to shadow an existing vhost for this exact hostname."""
     uncommented = "\n".join(line.split("#", 1)[0] for line in dump.splitlines())
     if f"include {NGINX_CONFIG_DIR}/*.conf;" not in uncommented:
-        raise RuntimeError("Nginx does not include /etc/nginx/conf.d/*.conf; refusing to guess an insertion point")
+        raise RuntimeError(f"Nginx does not include {NGINX_CONFIG_DIR}/*.conf; refusing to guess an insertion point")
     if MANAGED_CONF.exists() or MANAGED_CONF.is_symlink():
         raise RuntimeError(f"Managed Nginx path already exists: {MANAGED_CONF}")
     for directive in re.findall(r"(?<![A-Za-z0-9_])server_name\s+([^;]+);", uncommented):
