@@ -50,9 +50,9 @@ def test_https_config_rejects_bad_path_and_port():
 
 
 def test_local_curl_accepts_untrusted_staging_only(monkeypatch):
-    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", True)
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", True)
     assert nginx_ip._curl_tls_args() == ["--insecure"]
-    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", False)
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", False)
     assert nginx_ip._curl_tls_args() == []
 
 
@@ -62,13 +62,13 @@ def test_ip_certificate_uses_staging_by_default_and_can_switch_to_production(mon
     certbot = tmp_path / "certbot"
     cert_args = [str(certbot), "certonly", "--ip-address", "89.125.129.24"]
 
-    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", True)
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", True)
     nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
     assert commands[-1] == [
         *cert_args, "--cert-name", "89.125.129.24", "--staging"
     ]
 
-    monkeypatch.setattr(nginx_ip, "USE_LETSENCRYPT_STAGING", False)
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", False)
     nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
     assert commands[-1] == [
         *cert_args, "--cert-name", "89.125.129.24"
