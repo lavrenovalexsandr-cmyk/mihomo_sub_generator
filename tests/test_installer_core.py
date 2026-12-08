@@ -259,7 +259,8 @@ def test_web_setup_menu_reprompts_after_invalid_choice(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
 
     assert core._ask_web_setup() == "skip"
-    assert "Invalid choice" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "Invalid choice" in captured.err
 
 
 @pytest.mark.parametrize(("answer", "expected"), [("", True), ("y", True), ("n", False), ("cancel", False)])
