@@ -176,3 +176,22 @@ def test_removing_app_config_automatically_removes_required_service_unit():
     )
     assert service_action.automatic is True
     assert "app.env is required" in service_action.reason
+
+
+
+def test_full_plan_removes_account_before_final_installer_metadata():
+    plan = build_removal_plan(selection(
+        RemovalComponent.APPLICATION_FILES,
+        RemovalComponent.APPLICATION_DATA,
+        RemovalComponent.APPLICATION_CONFIG,
+        RemovalComponent.NGINX_CONFIG,
+        RemovalComponent.LETS_ENCRYPT,
+        RemovalComponent.SYSTEM_ACCOUNT,
+    ))
+
+    resources = [action.resource for action in plan.actions]
+    assert plan.remove_install_metadata is True
+    assert resources[-2:] == [
+        "application_system_account",
+        "installer_state_metadata",
+    ]
