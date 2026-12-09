@@ -88,7 +88,9 @@ def _runner(calls, *, nginx_test_status=0, timer_disable_status=0):
 
 
 def _nginx_binary(tmp_path):
-    binary = tmp_path / "nginx"
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir(exist_ok=True)
+    binary = binary_dir / "nginx"
     binary.write_text("#!/bin/sh\n")
     binary.chmod(0o755)
     return str(binary)
@@ -221,6 +223,7 @@ def test_infrastructure_path_changed_to_symlink_blocks_all_commands(
     target = tmp_path / "outside"
     target.write_text("keep")
     certs = paths["letsencrypt_config_and_certificates"][0]
+    (certs / "payload").unlink()
     certs.rmdir()
     certs.symlink_to(target)
 
