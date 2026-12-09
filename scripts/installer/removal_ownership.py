@@ -17,14 +17,19 @@ from .removal_preflight import RemovalPreflight
 from .settings import (
     APP_NAME,
     CERTBOT_VENV,
+    DEPLOY_HOOK,
     CONFIG_DIR,
     ENV_FILE,
     INSTALL_DIR,
     LE_CONFIG_DIR,
     LE_LOGS_DIR,
     LE_WORK_DIR,
+    NGINX_MANAGED_CONFIGS,
+    RENEW_SERVICE,
+    RENEW_TIMER,
     STATE_DIR,
     STATE_FILE,
+    UNIT_FILE,
     WEBROOT,
 )
 
@@ -54,6 +59,11 @@ def _resource_roots() -> tuple[tuple[Path, str], ...]:
         (STATE_FILE, "installer_state_metadata"),
         (LE_CONFIG_DIR, "letsencrypt_config_and_certificates"),
         (WEBROOT, "acme_webroot"),
+        (UNIT_FILE, "application_systemd_unit"),
+        (RENEW_SERVICE, "certbot_renewal_service"),
+        (RENEW_TIMER, "certbot_renewal_timer"),
+        (DEPLOY_HOOK, "certificate_deploy_hook"),
+        *((path, "managed_nginx_config") for path in NGINX_MANAGED_CONFIGS),
     )
 
 
@@ -219,6 +229,29 @@ def check_account_ownership(
             resources=resources,
             selected_paths=selected_paths,
         )
+
+    external_resources = (
+        UNIT_FILE,
+        RENEW_SERVICE,
+        RENEW_TIMER,
+        DEPLOY_HOOK,
+        *NGINX_MANAGED_CONFIGS,
+        *((Path(preflight.state.nginx_config_file),)
+          if preflight.state.nginx_config_file else ()),
+    )
+    for path in external_resources:
+        if not path.exists() and not path.is_symlink():
+            continue
+        if path.is_symlink() or os.path.ismount(path):
+            raise RuntimeError(f"Cannot safely inspect managed resource: {path}")
+        if not _is_selected(path, selected_paths):
+            _scan_preserved_tree(
+                path,
+                uid=uid,
+                gid=gid,
+                resources=resources,
+                selected_paths=selected_paths,
+            )
 
     return AccountOwnershipCheck(
         uid=uid,
