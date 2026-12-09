@@ -15,7 +15,7 @@ def _completed(command, code=0, stdout="", stderr=""):
 
 def _app(state=None):
     return SimpleNamespace(
-        state=state or SimpleNamespace(nginx_config_file=None, internal_port=38127),
+        state=state or SimpleNamespace(nginx_config_file=None, internal_port=38127, access_host="example.com"),
     )
 
 
@@ -273,9 +273,27 @@ def test_full_preflight_accepts_intact_certbot_renewal_integration(
     certbot.write_text("#!/bin/sh\\necho certbot 5.4\\n")
     service.write_text(f"[Service]\\nExecStart={certbot} renew --quiet\\n")
     timer.write_text("[Timer]\\nOnCalendar=daily\\n")
+    le_config = tmp_path / "letsencrypt"
+    le_work = tmp_path / "letsencrypt-work"
+    le_logs = tmp_path / "letsencrypt-logs"
+    webroot = tmp_path / "acme"
+    for directory in (le_config, le_work, le_logs, webroot):
+        directory.mkdir()
+    lineage = le_config / "live" / "example.com"
+    lineage.mkdir(parents=True)
+    (lineage / "fullchain.pem").write_text("certificate")
+    (lineage / "privkey.pem").write_text("private key")
+    deploy_hook = tmp_path / "cert-deploy"
+    deploy_hook.write_text("#!/bin/sh\\nexit 0\\n")
+    deploy_hook.chmod(0o755)
     monkeypatch.setattr(full_reinstall, "RENEW_SERVICE", service)
     monkeypatch.setattr(full_reinstall, "RENEW_TIMER", timer)
     monkeypatch.setattr(full_reinstall, "CERTBOT_VENV", certbot_root)
+    monkeypatch.setattr(full_reinstall, "LE_CONFIG_DIR", le_config)
+    monkeypatch.setattr(full_reinstall, "LE_WORK_DIR", le_work)
+    monkeypatch.setattr(full_reinstall, "LE_LOGS_DIR", le_logs)
+    monkeypatch.setattr(full_reinstall, "WEBROOT", webroot)
+    monkeypatch.setattr(full_reinstall, "DEPLOY_HOOK", deploy_hook)
 
     validated = full_reinstall.resolve_full_reinstall_preflight(
         tmp_path,
