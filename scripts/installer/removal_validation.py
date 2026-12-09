@@ -125,6 +125,8 @@ def format_removal_preview(validated: ValidatedRemoval) -> str:
         if check.empty_parent_directories:
             lines.append("  Shared directories expected to become empty:")
             lines.extend(f"    - {path}" for path in check.empty_parent_directories)
+        lines.append("  The application user is removed before the private group.")
+        lines.append("  Installer metadata is removed only after account removal succeeds.")
 
     lines.extend(("", "No changes have been made to the system."))
     return "\n".join(lines)
