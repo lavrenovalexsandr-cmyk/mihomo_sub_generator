@@ -67,7 +67,10 @@ def test_configure_tls_reuses_selected_certificate_without_acme(
         renew_timer=tmp_path / "renew.timer",
         le_args=["--config-dir", str(tmp_path / "letsencrypt")],
         runner=runner,
-        select_certificate=lambda mode, host: selected,
+        select_certificate=lambda mode, host: (_ for _ in ()).throw(
+            AssertionError("interactive selection must be skipped for a preselected certificate")
+        ),
+        selected_certificate=selected,
         check_topology=lambda: calls.append(("topology", 0)),
         render_http=lambda: "http config",
         render_https=lambda **kwargs: (
