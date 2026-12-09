@@ -69,7 +69,7 @@ def test_full_preflight_validates_managed_nginx_without_modifying_it(
     nginx_dir = tmp_path / "nginx" / "conf.d"
     nginx_dir.mkdir(parents=True)
     config = nginx_dir / "mihomo-sub-generator-domain.conf"
-    config.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
+    config.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver_name example.com;\\nlocation /AbCdEf0123456789AbCdEf0123456789/ { proxy_pass http://127.0.0.1:38127; }\n")
     nginx = tmp_path / "nginx-bin"
     nginx.write_text("nginx")
     nginx.chmod(0o755)
@@ -85,7 +85,7 @@ def test_full_preflight_validates_managed_nginx_without_modifying_it(
         tmp_path,
         runner=lambda command, **kwargs: calls.append(command) or _completed(command),
         application_preflight=lambda _source: _app(
-            SimpleNamespace(nginx_config_file=str(config), internal_port=38127)
+            SimpleNamespace(nginx_config_file=str(config), internal_port=38127, access_host="example.com", ui_path="/AbCdEf0123456789AbCdEf0123456789/")
         ),
         python_executable="/usr/bin/python3",
     )
