@@ -41,7 +41,7 @@ def _state():
     return InstallState(
         schema_version=1,
         access_mode="ip",
-        access_host="203.0.113.10",
+        access_host="1.1.1.1",
         internal_port=38127,
         ui_path="/AbCdEf0123456789AbCdEf0123456789/",
         created_at="2026-12-05T10:00:00+00:00",
