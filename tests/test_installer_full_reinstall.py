@@ -15,7 +15,7 @@ def _completed(command, code=0, stdout="", stderr=""):
 
 def _app(state=None):
     return SimpleNamespace(
-        state=state or SimpleNamespace(nginx_config_file=None, internal_port=38127, access_host="example.com"),
+        state=state or SimpleNamespace(nginx_config_file=None, internal_port=38127, access_host="example.com", ui_path="/AbCdEf0123456789AbCdEf0123456789/"),
     )
 
 
