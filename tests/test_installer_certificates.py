@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.installer import certificates
+from scripts.installer import certificates, certificate_selection
 
 
 def _certificate_runner(*, san: str, key: str = "PUBLIC KEY"):
@@ -104,11 +104,40 @@ def test_find_matching_certificates_scans_lineages_without_modifying_them(tmp_pa
 
 def test_choose_certificate_offers_reuse_letsencrypt_and_custom(monkeypatch, tmp_path):
     existing = certificates.Certificate(tmp_path / "fullchain.pem", tmp_path / "privkey.pem", "Certbot: existing")
-    monkeypatch.setattr(certificates, "find_matching_certificates", lambda mode, host: [existing])
+    monkeypatch.setattr(certificate_selection, "find_matching_certificates", lambda mode, host: [existing])
     answers = iter(["1"])
-    monkeypatch.setattr(certificates, "ask", lambda prompt: next(answers))
-    assert certificates.choose_certificate("domain", "panel.example.com") == existing
+    monkeypatch.setattr(certificate_selection, "ask", lambda prompt: next(answers))
+    assert certificate_selection.choose_certificate("domain", "panel.example.com") == existing
 
     answers = iter(["L"])
     monkeypatch.setattr(certificates, "ask", lambda prompt: next(answers))
     assert certificates.choose_certificate("domain", "panel.example.com") is None
+
+
+
+def test_resolve_certificate_accepts_preselected_paths_without_prompting(tmp_path):
+    cert = tmp_path / "fullchain.pem"
+    key = tmp_path / "privkey.pem"
+    cert.write_text("certificate")
+    key.write_text("private key")
+
+    selected = certificates.resolve_certificate(
+        "domain", "panel.example.com", cert, key,
+        runner=_certificate_runner(san="DNS:panel.example.com"),
+    )
+
+    assert selected.certificate == cert
+    assert selected.private_key == key
+    assert selected.source == "preselected certificate"
+
+
+def test_resolve_certificate_rejects_missing_preselected_paths(tmp_path):
+    cert = tmp_path / "fullchain.pem"
+    key = tmp_path / "missing-privkey.pem"
+    cert.touch()
+
+    with pytest.raises(ValueError, match="Private key file does not exist"):
+        certificates.resolve_certificate(
+            "domain", "panel.example.com", cert, key,
+            runner=_certificate_runner(san="DNS:panel.example.com"),
+        )
