@@ -350,3 +350,113 @@ def test_service_stop_failure_prevents_data_deletion(monkeypatch, tmp_path):
         for values in paths.values()
         for path in values
     )
+
+
+
+def test_account_and_metadata_are_removed_in_order_and_empty_roots_cleaned(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+    from scripts.installer import removal_ops
+
+    config = tmp_path / "etc" / "app"
+    install = tmp_path / "opt" / "app"
+    state = tmp_path / "var" / "lib" / "app"
+    for directory in (config, install, state):
+        directory.mkdir(parents=True)
+    metadata = config / "install.json"
+    metadata.write_text("{}")
+
+    plan = SimpleNamespace(
+        actions=(
+            SimpleNamespace(resource="application_system_account"),
+            SimpleNamespace(resource="installer_state_metadata"),
+        ),
+        preserved=frozenset(),
+    )
+    preflight = SimpleNamespace(
+        paths_for=lambda resource: (metadata,) if resource == "installer_state_metadata" else (),
+        runtime_service_path=None,
+    )
+    validated = ValidatedRemoval(
+        plan=plan,
+        preflight=preflight,
+        account_ownership=SimpleNamespace(
+            uid=4242, gid=4343,
+            empty_parent_directories=(config, install, state),
+        ),
+    )
+    monkeypatch.setattr(removal_executor, "USERDEL", "/test/userdel")
+    monkeypatch.setattr(removal_executor, "GROUPDEL", "/test/groupdel")
+    monkeypatch.setattr(removal_executor, "INSTALL_DIR", install)
+    monkeypatch.setattr(removal_executor, "STATE_DIR", state)
+    monkeypatch.setattr(removal_executor, "CONFIG_DIR", config)
+    monkeypatch.setattr(removal_ops.pwd, "getpwnam", lambda _name: object())
+    monkeypatch.setattr(
+        removal_ops.grp, "getgrnam",
+        lambda _name: (_ for _ in ()).throw(KeyError()),
+    )
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command == ["/test/userdel", "mihomo-sub-generator"]:
+            assert metadata.exists(), "installer metadata must survive until account removal"
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert report.completed
+    assert report.removed_resources == (
+        "application_system_account", "installer_state_metadata"
+    )
+    assert calls == [["/test/userdel", "mihomo-sub-generator"]]
+    assert not metadata.exists()
+    assert not config.exists()
+    assert not install.exists()
+    assert not state.exists()
+
+
+def test_account_removal_failure_preserves_final_installer_metadata(
+    monkeypatch, tmp_path
+):
+    from types import SimpleNamespace
+    from scripts.installer import removal_ops
+
+    config = tmp_path / "etc" / "app"
+    config.mkdir(parents=True)
+    metadata = config / "install.json"
+    metadata.write_text("{}")
+    plan = SimpleNamespace(
+        actions=(
+            SimpleNamespace(resource="application_system_account"),
+            SimpleNamespace(resource="installer_state_metadata"),
+        ),
+        preserved=frozenset(),
+    )
+    validated = ValidatedRemoval(
+        plan=plan,
+        preflight=SimpleNamespace(
+            paths_for=lambda resource: (metadata,) if resource == "installer_state_metadata" else (),
+            runtime_service_path=None,
+        ),
+        account_ownership=SimpleNamespace(uid=4242, gid=4343, empty_parent_directories=(config,)),
+    )
+    monkeypatch.setattr(removal_executor, "USERDEL", "/test/userdel")
+    monkeypatch.setattr(removal_executor, "GROUPDEL", "/test/groupdel")
+    monkeypatch.setattr(removal_executor, "INSTALL_DIR", tmp_path / "opt" / "app")
+    monkeypatch.setattr(removal_executor, "STATE_DIR", tmp_path / "var" / "lib" / "app")
+    monkeypatch.setattr(removal_executor, "CONFIG_DIR", config)
+    monkeypatch.setattr(removal_ops.pwd, "getpwnam", lambda _name: object())
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "account is in use")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert not report.completed
+    assert "application_system_account" in report.errors[0]
+    assert metadata.read_text() == "{}"
+    assert calls == [["/test/userdel", "mihomo-sub-generator"]]
