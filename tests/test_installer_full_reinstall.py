@@ -24,6 +24,7 @@ def test_full_preflight_is_read_only_and_marks_missing_ensurepip_for_repair(
 ):
     apt = tmp_path / "apt-get"
     apt.write_text("apt")
+    apt.chmod(0o755)
     monkeypatch.setattr(full_reinstall, "APT_GET", str(apt))
     calls = []
 
@@ -271,6 +272,7 @@ def test_full_preflight_accepts_intact_certbot_renewal_integration(
     certbot = certbot_root / "bin" / "certbot"
     certbot.parent.mkdir(parents=True)
     certbot.write_text("#!/bin/sh\\necho certbot 5.4\\n")
+    certbot.chmod(0o755)
     service.write_text(f"[Service]\\nExecStart={certbot} renew --quiet\\n")
     timer.write_text("[Timer]\\nOnCalendar=daily\\n")
     le_config = tmp_path / "letsencrypt"
