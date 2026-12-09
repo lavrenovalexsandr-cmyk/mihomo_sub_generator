@@ -75,6 +75,13 @@ def execute_application_removal(
                 )
 
             for path in paths:
+                # The filesystem may have changed since preflight. A selected
+                # resource root that became a symlink is no longer the path
+                # that was approved and must not be silently unlinked.
+                if path.is_symlink():
+                    raise RuntimeError(
+                        f"Validated resource changed into a symlink: {path}"
+                    )
                 remove_path(path)
 
             removed.append(resource)
