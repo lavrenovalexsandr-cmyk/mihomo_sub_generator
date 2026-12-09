@@ -69,7 +69,9 @@ def _has_known_descendant(path: Path, resources: tuple[tuple[Path, str], ...]) -
     return any(resource.is_relative_to(path) and resource != path for resource, _ in resources)
 
 
-def _check_node_ownership(path: Path, uid: int, gid: int) -> os.stat_result:
+def _check_node_ownership(
+    path: Path, uid: int | None, gid: int | None
+) -> os.stat_result:
     try:
         info = path.lstat()
     except OSError as exc:
@@ -85,8 +87,8 @@ def _check_node_ownership(path: Path, uid: int, gid: int) -> os.stat_result:
 def _scan_preserved_tree(
     path: Path,
     *,
-    uid: int,
-    gid: int,
+    uid: int | None,
+    gid: int | None,
     resources: tuple[tuple[Path, str], ...],
     selected_paths: tuple[Path, ...],
 ) -> None:
@@ -159,6 +161,8 @@ def check_account_ownership(
     for root in shared_roots:
         if root.is_symlink():
             raise RuntimeError(f"Cannot safely inspect managed directory symlink: {root}")
+        if root.exists() and os.path.ismount(root):
+            raise RuntimeError(f"Cannot safely inspect managed mount point: {root}")
         if not root.exists():
             continue
         try:
@@ -206,6 +210,8 @@ def check_account_ownership(
     # ACME webroot is a standalone managed directory rather than a child of a
     # shared root. It is checked separately unless selected for removal.
     if WEBROOT.exists() and not _is_selected(WEBROOT, selected_paths):
+        if WEBROOT.is_symlink() or os.path.ismount(WEBROOT):
+            raise RuntimeError(f"Cannot safely inspect managed ACME webroot: {WEBROOT}")
         _scan_preserved_tree(
             WEBROOT,
             uid=uid,
