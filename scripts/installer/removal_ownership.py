@@ -168,6 +168,7 @@ def check_account_ownership(
 
     shared_roots = (INSTALL_DIR, STATE_DIR, CONFIG_DIR)
     empty_roots: list[Path] = []
+    non_empty_roots: list[Path] = []
     for root in shared_roots:
         if root.is_symlink():
             raise RuntimeError(f"Cannot safely inspect managed directory symlink: {root}")
@@ -211,11 +212,9 @@ def check_account_ownership(
                 selected_paths=selected_paths,
             )
         if retained_entries:
-            raise RuntimeError(
-                f"Cannot remove system account {APP_NAME}: managed directory "
-                f"will remain non-empty after the selected removal: {root}"
-            )
-        empty_roots.append(root)
+            non_empty_roots.append(root)
+        else:
+            empty_roots.append(root)
 
     # ACME webroot is a standalone managed directory rather than a child of a
     # shared root. It is checked separately unless selected for removal.
@@ -252,6 +251,16 @@ def check_account_ownership(
                 resources=resources,
                 selected_paths=selected_paths,
             )
+
+    # Inspect external managed resources before reporting non-empty shared
+    # roots. A retained systemd unit, for example, may be the more important
+    # reason account deletion is unsafe and should be reported precisely.
+    if non_empty_roots:
+        root = non_empty_roots[0]
+        raise RuntimeError(
+            f"Cannot remove system account {APP_NAME}: managed directory "
+            f"will remain non-empty after the selected removal: {root}"
+        )
 
     return AccountOwnershipCheck(
         uid=uid,
