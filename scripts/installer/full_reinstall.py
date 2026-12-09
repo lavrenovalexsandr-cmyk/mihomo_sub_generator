@@ -102,7 +102,7 @@ def resolve_full_reinstall_preflight(
                 "Could not verify Python virtualenv support; refusing to guess that "
                 f"installing python3-venv will fix it: {_detail(ensurepip)}"
             )
-    if install_python_venv and not Path(APT_GET).is_file():
+    if install_python_venv and (not Path(APT_GET).is_file() or not os.access(APT_GET, os.X_OK)):
         raise RuntimeError(
             "Python virtualenv support is unavailable and apt-get is not installed; "
             "cannot safely perform Full Reinstall"
@@ -143,9 +143,13 @@ def resolve_full_reinstall_preflight(
     renewal_configured = renewal_service_exists and renewal_timer_exists
     if renewal_configured:
         service_text = _regular_file(RENEW_SERVICE, "Certbot renewal service")
-        _regular_file(RENEW_TIMER, "Certbot renewal timer")
+        timer_text = _regular_file(RENEW_TIMER, "Certbot renewal timer")
+        if "[Service]" not in service_text or "ExecStart=" not in service_text:
+            raise RuntimeError("Certbot renewal service is missing its expected Service/ExecStart directives")
+        if "[Timer]" not in timer_text or "OnCalendar=" not in timer_text:
+            raise RuntimeError("Certbot renewal timer is missing its expected Timer/OnCalendar directives")
         certbot = CERTBOT_VENV / "bin" / "certbot"
-        if certbot.is_symlink() or not certbot.is_file():
+        if certbot.is_symlink() or not certbot.is_file() or not os.access(certbot, os.X_OK):
             raise RuntimeError(
                 "Certbot renewal units exist but the managed Certbot executable is missing; "
                 "refusing to leave a broken renewal timer"
