@@ -136,6 +136,7 @@ def check_account_ownership(
     *,
     user_lookup=None,
     group_lookup=None,
+    passwd_lookup=None,
 ) -> AccountOwnershipCheck:
     """Fail closed if any retained managed resource uses the app UID or GID.
 
@@ -146,6 +147,7 @@ def check_account_ownership(
     """
     get_user = user_lookup or pwd.getpwnam
     get_group = group_lookup or grp.getgrnam
+    get_passwd_entries = passwd_lookup or pwd.getpwall
     try:
         account = get_user(APP_NAME)
     except KeyError:
@@ -169,6 +171,22 @@ def check_account_ownership(
             f"Cannot remove system account {APP_NAME}: the named group has "
             "other supplementary members"
         )
+    if group is not None:
+        try:
+            other_primary_users = [
+                entry.pw_name
+                for entry in get_passwd_entries()
+                if entry.pw_name != APP_NAME and entry.pw_gid == group.gr_gid
+            ]
+        except Exception as exc:
+            raise RuntimeError(
+                f"Cannot verify primary-group usage for {APP_NAME}: {exc}"
+            ) from exc
+        if other_primary_users:
+            raise RuntimeError(
+                f"Cannot remove system group {APP_NAME}: it is also the primary "
+                f"group of other accounts: {', '.join(other_primary_users)}"
+            )
     selected_paths = tuple(
         path
         for _resource, paths in preflight.paths
