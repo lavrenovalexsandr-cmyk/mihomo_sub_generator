@@ -27,6 +27,7 @@ def configure_tls(
     le_args: list[str],
     runner: Callable[..., subprocess.CompletedProcess],
     select_certificate: Callable[[str, str], object | None],
+    selected_certificate: object | None = None,
     check_topology: Callable[[], None],
     render_http: Callable[[], str],
     render_https: Callable[..., str],
@@ -46,7 +47,8 @@ def configure_tls(
 
     # Check topology before changing service state or creating files.
     check_topology()
-    selected_certificate = select_certificate(mode, host)
+    if selected_certificate is None:
+        selected_certificate = select_certificate(mode, host)
     use_letsencrypt = selected_certificate is None
 
     if use_letsencrypt:
