@@ -212,7 +212,14 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_domain_tls(domain: str, port: int, ui_path: str, *, certificate_path: Path | str | None = None, private_key_path: Path | str | None = None) -> Path:
+def configure_domain_tls(
+    domain: str,
+    port: int,
+    ui_path: str,
+    *,
+    certificate_path: Path | str | None = None,
+    private_key_path: Path | str | None = None,
+) -> Path:
     """Configure domain HTTPS using the shared TLS lifecycle."""
     domain = validate_domain(domain)
     if (certificate_path is not None or private_key_path is not None):
