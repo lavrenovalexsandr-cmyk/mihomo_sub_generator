@@ -148,5 +148,5 @@ def test_preview_explains_temporary_service_stop_for_data_removal():
 
     preview = removal_validation.format_removal_preview(validated)
 
-    assert "temporarily stopped while data/configuration is removed" in preview
-    assert "restarted if it was active, unless app.env is removed" in preview
+    assert "temporarily stopped while application data is removed" in preview
+    assert "restarted afterward if it was active" in preview
