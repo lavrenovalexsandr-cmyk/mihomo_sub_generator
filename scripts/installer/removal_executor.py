@@ -165,8 +165,13 @@ def execute_application_removal(
                 except Exception as restart_exc:
                     errors.append(f"application_service_restart: {restart_exc}")
             errors.append(f"certbot_renewal_stop: {exc}")
+            warnings.append(
+                "Certbot renewal unit state may have changed before the stop "
+                "operation failed; inspect the timer and service before retrying."
+            )
             return RemovalReport(
                 preserved_resources=_preserved_components(validated),
+                warnings=tuple(warnings),
                 errors=tuple(errors),
             )
 
