@@ -129,9 +129,10 @@ def build_removal_plan(selection: RemovalSelection) -> RemovalPlan:
     """Build a deterministic removal plan without changing the system.
 
     Dependencies are intentionally conservative. Removing application files
-    also removes its systemd unit, while removing Let's Encrypt infrastructure
-    requires the managed Nginx configuration to be selected explicitly because
-    that configuration may reference locally managed certificates.
+    or app.env also removes its systemd unit. The unit requires app.env through
+    a mandatory systemd EnvironmentFile directive. Removing Let's Encrypt
+    infrastructure requires the managed Nginx configuration to be selected
+    explicitly because that configuration may reference local certificates.
     """
     if not selection.components:
         raise ValueError("Select at least one component to remove")
@@ -140,7 +141,10 @@ def build_removal_plan(selection: RemovalSelection) -> RemovalPlan:
     effective = set(requested)
     automatic: set[RemovalComponent] = set()
 
-    if RemovalComponent.APPLICATION_FILES in effective:
+    if (
+        RemovalComponent.APPLICATION_FILES in effective
+        or RemovalComponent.APPLICATION_CONFIG in effective
+    ):
         if RemovalComponent.APPLICATION_SERVICE not in effective:
             effective.add(RemovalComponent.APPLICATION_SERVICE)
             automatic.add(RemovalComponent.APPLICATION_SERVICE)
@@ -167,7 +171,11 @@ def build_removal_plan(selection: RemovalSelection) -> RemovalPlan:
                     resource=resource,
                     automatic=is_automatic,
                     reason=(
-                        "Required because application files are being removed"
+                        (
+                            "Required because application files are being removed"
+                            if RemovalComponent.APPLICATION_FILES in requested
+                            else "Required because app.env is required by the systemd service"
+                        )
                         if is_automatic
                         else None
                     ),
