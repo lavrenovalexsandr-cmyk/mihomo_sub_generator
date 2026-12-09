@@ -210,3 +210,36 @@ def test_https_config_accepts_custom_certificate_and_can_disable_acme(tmp_path):
     assert f"ssl_certificate {certificate};" in config
     assert f"ssl_certificate_key {private_key};" in config
     assert "location ^~ /.well-known/acme-challenge/" not in config
+
+
+def test_configure_ip_tls_accepts_preselected_certificate_paths(monkeypatch):
+    selected = object()
+    monkeypatch.setattr(
+        nginx_ip, "resolve_certificate",
+        lambda mode, host, cert, key: selected,
+    )
+    captured = {}
+    monkeypatch.setattr(
+        nginx_ip, "_configure_tls",
+        lambda **kwargs: captured.update(kwargs) or nginx_ip.MANAGED_CONF,
+    )
+
+    result = nginx_ip.configure_ip_tls(
+        "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+        certificate_path="/certs/fullchain.pem",
+        private_key_path="/certs/privkey.pem",
+    )
+
+    assert result == nginx_ip.MANAGED_CONF
+    assert captured["selected_certificate"] is selected
+    assert captured["host"] == "89.125.129.24"
+    assert captured["mode"] == "ip"
+
+
+def test_configure_ip_tls_requires_both_preselected_certificate_paths():
+    with pytest.raises(ValueError, match="Both certificate_path and private_key_path"):
+        nginx_ip.configure_ip_tls(
+            "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+            certificate_path="/certs/fullchain.pem",
+        )
+
