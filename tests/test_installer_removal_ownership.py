@@ -77,7 +77,7 @@ def _preflight(paths):
 def _account_lookups(uid=4242, gid=4343):
     return (
         lambda _name: SimpleNamespace(pw_uid=uid, pw_gid=gid),
-        lambda _name: SimpleNamespace(gr_gid=gid),
+        lambda _name: SimpleNamespace(gr_gid=gid, gr_mem=()),
     )
 
 
@@ -207,7 +207,7 @@ def test_account_check_rejects_non_private_group(monkeypatch, tmp_path):
     paths = _configure(monkeypatch, tmp_path)
     result = _preflight(paths)
     user_lookup = lambda _name: SimpleNamespace(pw_uid=4242, pw_gid=9999)
-    group_lookup = lambda _name: SimpleNamespace(gr_gid=4343)
+    group_lookup = lambda _name: SimpleNamespace(gr_gid=4343, gr_mem=())
 
     with pytest.raises(RuntimeError, match="not the account's private primary group"):
         ownership.check_account_ownership(
