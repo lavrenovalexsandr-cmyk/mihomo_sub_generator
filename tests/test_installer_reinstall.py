@@ -92,11 +92,13 @@ def _fixture(monkeypatch, tmp_path):
     return paths, source
 
 
-def _runner(calls, *, active=True):
+def _runner(calls, *, active=True, enabled=True):
     def run(command, **kwargs):
         calls.append(command)
         if command[1:3] == ["is-active", "--quiet"]:
             return subprocess.CompletedProcess(command, 0 if active else 3, "", "")
+        if command[1:3] == ["is-enabled", "--quiet"]:
+            return subprocess.CompletedProcess(command, 0 if enabled else 1, "", "")
         return subprocess.CompletedProcess(command, 0, "", "")
     return run
 
@@ -188,7 +190,7 @@ def test_partial_reinstall_rolls_back_old_code_venv_and_unit_on_health_failure(
     with pytest.raises(RuntimeError, match="health endpoint failed"):
         reinstall.execute_partial_reinstall(
             validated,
-            runner=_runner(calls),
+            runner=_runner(calls, enabled=False),
             env_builder=FakeEnvBuilder,
             start_service=lambda *args: None,
             health_waiter=lambda *_args: (_ for _ in ()).throw(
@@ -210,6 +212,7 @@ def test_partial_reinstall_rolls_back_old_code_venv_and_unit_on_health_failure(
     assert (paths["STATE_DIR"] / "app.sqlite3").read_text() == "sqlite bytes"
     assert not list(paths["INSTALL_DIR"].glob(".reinstall-*"))
     assert ["/usr/bin/systemctl", "start", "mihomo-sub-generator.service"] in calls
+    assert ["/usr/bin/systemctl", "disable", "mihomo-sub-generator.service"] in calls
 
 
 
