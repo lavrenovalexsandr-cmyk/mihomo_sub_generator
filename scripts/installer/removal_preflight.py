@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .nginx_config import validate_managed_path, MANAGED_MARKER
-from .removal_plan import RemovalComponent, RemovalPlan
+from .removal_plan import RemovalPlan
 from .settings import (
     APP_NAME, CERTBOT_VENV, CONFIG_DIR, DEPLOY_HOOK, ENV_FILE, INSTALL_DIR,
     LE_CONFIG_DIR, LE_LOGS_DIR, LE_WORK_DIR, NGINX_CONFIG_DIR,
