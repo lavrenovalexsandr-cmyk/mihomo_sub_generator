@@ -126,8 +126,9 @@ def test_data_and_config_are_deleted_only_when_explicitly_selected(tmp_path):
     validated, paths = _validated(
         tmp_path, RemovalComponent.APPLICATION_DATA, RemovalComponent.APPLICATION_CONFIG
     )
+    calls = []
     report = removal_executor.execute_application_removal(
-        validated, runner=lambda command, **kwargs: subprocess.CompletedProcess(command, 3, "", "")
+        validated, runner=_runner(calls)
     )
 
     assert report.completed
@@ -306,26 +307,24 @@ def test_data_removal_temporarily_stops_and_restarts_active_service(monkeypatch,
     )
 
 
-def test_config_removal_leaves_previously_active_service_stopped(monkeypatch, tmp_path):
+def test_config_removal_also_removes_service_unit(monkeypatch, tmp_path):
     validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_CONFIG)
     monkeypatch.setattr(removal_executor, "SYSTEMCTL", "/test/systemctl")
     calls = []
 
-    def runner(command, **kwargs):
-        calls.append(command)
-        if command[1:3] == ["is-active", "--quiet"]:
-            return subprocess.CompletedProcess(command, 0, "", "")
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    report = removal_executor.execute_application_removal(validated, runner=runner)
+    report = removal_executor.execute_application_removal(
+        validated, runner=_runner(calls)
+    )
 
     assert report.completed
     assert not paths["application_env"][0].exists()
-    assert ["/test/systemctl", "stop", "mihomo-sub-generator.service"] in calls
-    assert not any(command[1:2] == ["start"] for command in calls)
-    assert report.warnings == (
-        "Application service was left stopped because app.env was removed.",
-    )
+    assert not paths["application_systemd_unit"][0].exists()
+    assert set(report.removed_resources) == {
+        "application_systemd_unit", "application_env"
+    }
+    assert not report.warnings
+    assert ["/test/systemctl", "disable", "--now", "mihomo-sub-generator.service"] in calls
+    assert ["/test/systemctl", "daemon-reload"] in calls
 
 
 def test_service_stop_failure_prevents_data_deletion(monkeypatch, tmp_path):
