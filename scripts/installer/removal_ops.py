@@ -143,6 +143,47 @@ def stop_and_disable_units(
             )
 
 
+def stop_unit_temporarily(
+    unit: str,
+    *,
+    runner: CommandRunner = subprocess.run,
+    systemctl: str,
+) -> bool:
+    """Stop a running unit for a data/config operation; return prior active state."""
+    active = run_command(
+        [systemctl, "is-active", "--quiet", unit], runner=runner
+    )
+    if active.returncode not in {0, 3, 4}:
+        detail = (active.stderr or active.stdout or "systemctl is-active failed").strip()
+        raise RuntimeError(
+            f"Cannot determine whether {unit} is active: {detail.splitlines()[-1]}"
+        )
+    if active.returncode != 0:
+        return False
+
+    result = run_command([systemctl, "stop", unit], runner=runner)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "systemctl stop failed").strip()
+        raise RuntimeError(
+            f"Cannot safely modify application data while {unit} may be active: "
+            f"{detail.splitlines()[-1]}"
+        )
+    return True
+
+
+def start_unit(
+    unit: str,
+    *,
+    runner: CommandRunner = subprocess.run,
+    systemctl: str,
+) -> None:
+    """Restart a unit that was active before a temporary removal operation."""
+    result = run_command([systemctl, "start", unit], runner=runner)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "systemctl start failed").strip()
+        raise RuntimeError(f"Could not restart {unit}: {detail.splitlines()[-1]}")
+
+
 def reload_systemd(
     *,
     runner: CommandRunner = subprocess.run,
