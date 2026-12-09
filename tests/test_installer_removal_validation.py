@@ -150,3 +150,23 @@ def test_preview_explains_temporary_service_stop_for_data_removal():
 
     assert "temporarily stopped while application data is removed" in preview
     assert "restarted afterward if it was active" in preview
+
+
+
+def test_preview_explains_nginx_and_lets_encrypt_removal_order():
+    validated = removal_validation.ValidatedRemoval(
+        plan=removal_validation.build_removal_plan(
+            _selection(
+                RemovalComponent.NGINX_CONFIG,
+                RemovalComponent.LETS_ENCRYPT,
+            )
+        ),
+        preflight=SimpleNamespace(paths=()),
+    )
+
+    preview = removal_validation.format_removal_preview(validated)
+
+    assert "only the managed application config is removed" in preview
+    assert "remaining configuration is tested" in preview
+    assert "renewal timer is disabled and renewal service stopped first" in preview
+    assert "certificates are not revoked" in preview
