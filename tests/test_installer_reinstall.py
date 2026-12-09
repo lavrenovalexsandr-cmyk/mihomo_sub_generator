@@ -210,3 +210,47 @@ def test_partial_reinstall_rolls_back_old_code_venv_and_unit_on_health_failure(
     assert (paths["STATE_DIR"] / "app.sqlite3").read_text() == "sqlite bytes"
     assert not list(paths["INSTALL_DIR"].glob(".reinstall-*"))
     assert ["/usr/bin/systemctl", "start", "mihomo-sub-generator.service"] in calls
+
+
+
+def test_partial_reinstall_rolls_back_when_virtualenv_creation_fails(monkeypatch, tmp_path):
+    paths, source = _fixture(monkeypatch, tmp_path)
+    validated = reinstall.resolve_reinstall_preflight(source)
+    calls = []
+
+    class BrokenEnvBuilder:
+        def __init__(self, **kwargs):
+            pass
+
+        def create(self, path):
+            Path(path).mkdir()
+            (Path(path) / "partial-marker").write_text("incomplete")
+            raise RuntimeError("virtualenv creation failed")
+
+    with pytest.raises(RuntimeError, match="virtualenv creation failed"):
+        reinstall.execute_partial_reinstall(
+            validated,
+            runner=_runner(calls),
+            env_builder=BrokenEnvBuilder,
+            start_service=lambda *args: pytest.fail("service must not start"),
+            health_waiter=lambda *_args: pytest.fail("health check must not run"),
+            logger=lambda _message: None,
+        )
+
+    assert (paths["INSTALL_DIR"] / "app" / "main.py").read_text() == "old application"
+    assert (paths["INSTALL_DIR"] / ".venv" / "old-marker").read_text() == "old venv"
+    assert not (paths["INSTALL_DIR"] / ".venv" / "partial-marker").exists()
+    assert paths["ENV_FILE"].read_text().startswith("APP_ADMIN_USERNAME=admin")
+    assert (paths["STATE_DIR"] / "app.sqlite3").read_text() == "sqlite bytes"
+    assert not list(paths["INSTALL_DIR"].glob(".reinstall-*"))
+
+
+def test_reinstall_preflight_rejects_mismatched_private_group(monkeypatch, tmp_path):
+    _paths, source = _fixture(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        reinstall.grp, "getgrnam",
+        lambda _name: SimpleNamespace(gr_gid=999),
+    )
+
+    with pytest.raises(RuntimeError, match="dedicated private group"):
+        reinstall.resolve_reinstall_preflight(source)
