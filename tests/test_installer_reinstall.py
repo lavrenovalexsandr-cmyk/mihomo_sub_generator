@@ -33,7 +33,7 @@ def _patch_paths(monkeypatch, root):
         if hasattr(core, name):
             monkeypatch.setattr(core, name, value)
     monkeypatch.setattr(deployment.os, "chown", lambda *args, **kwargs: None)
-    monkeypatch.setattr(deployment.os, "chmod", lambda *args: None)
+    monkeypatch.setattr(deployment.os, "chmod", lambda *args, **kwargs: None)
     return paths
 
 
