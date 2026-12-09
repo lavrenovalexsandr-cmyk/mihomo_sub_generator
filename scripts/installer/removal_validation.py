@@ -87,6 +87,20 @@ def format_removal_preview(validated: ValidatedRemoval) -> str:
     if plan.remove_install_metadata:
         lines.extend(("", "  REMOVE LAST: Installer metadata (install.json)"))
 
+    if any(component.value == "nginx_config" for component in plan.effective):
+        lines.extend((
+            "",
+            "  NGINX: only the managed application config is removed",
+            "  NGINX: remaining configuration is tested; active Nginx is reloaded",
+        ))
+
+    if any(component.value == "lets_encrypt" for component in plan.effective):
+        lines.extend((
+            "",
+            "  CERTBOT: renewal timer is disabled and renewal service stopped first",
+            "  CERTIFICATES: local files are deleted; certificates are not revoked",
+        ))
+
     runtime_dependent = any(
         component.value == "application_data"
         for component in plan.effective
