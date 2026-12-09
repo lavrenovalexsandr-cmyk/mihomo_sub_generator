@@ -46,7 +46,7 @@ class RemovalSelection:
 class RemovalAction:
     """One exact logical resource group to remove."""
 
-    component: RemovalComponent
+    component: RemovalComponent | None
     resource: str
     automatic: bool = False
     reason: str | None = None
@@ -177,6 +177,15 @@ def build_removal_plan(selection: RemovalSelection) -> RemovalPlan:
     effective_frozen = frozenset(effective)
     preserved = frozenset(set(RemovalComponent) - effective)
     remove_install_metadata = _MANAGED_COMPONENTS.issubset(effective_frozen)
+    if remove_install_metadata:
+        actions.append(
+            RemovalAction(
+                component=None,
+                resource="installer_state_metadata",
+                automatic=True,
+                reason="Removed last because no managed resources remain",
+            )
+        )
 
     return RemovalPlan(
         requested=requested,
