@@ -181,3 +181,56 @@ def test_stop_and_disable_units_fails_closed_on_unexpected_status_query(tmp_path
 
     assert len(calls) == 1
     assert calls[0][1:3] == ["is-active", "--quiet"]
+
+
+
+def test_strict_account_removal_stops_after_userdel_failure(monkeypatch):
+    monkeypatch.setattr(removal_ops.pwd, "getpwnam", lambda _name: object())
+    monkeypatch.setattr(removal_ops.grp, "getgrnam", lambda _name: object())
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        return _result(command, 1, stderr="account is in use")
+
+    with pytest.raises(RuntimeError, match="system account: account is in use"):
+        removal_ops.remove_system_account_strict(
+            "app", userdel="/usr/sbin/userdel",
+            groupdel="/usr/sbin/groupdel", runner=runner,
+        )
+
+    assert calls == [["/usr/sbin/userdel", "app"]]
+
+
+def test_strict_account_removal_skips_group_already_removed_by_userdel(monkeypatch):
+    monkeypatch.setattr(removal_ops.pwd, "getpwnam", lambda _name: object())
+    monkeypatch.setattr(
+        removal_ops.grp, "getgrnam",
+        lambda _name: (_ for _ in ()).throw(KeyError()),
+    )
+    calls = []
+
+    removal_ops.remove_system_account_strict(
+        "app", userdel="/usr/sbin/userdel",
+        groupdel="/usr/sbin/groupdel",
+        runner=lambda command, **kwargs: calls.append(command) or _result(command),
+    )
+
+    assert calls == [["/usr/sbin/userdel", "app"]]
+
+
+def test_strict_account_removal_removes_remaining_private_group(monkeypatch):
+    monkeypatch.setattr(
+        removal_ops.pwd, "getpwnam",
+        lambda _name: (_ for _ in ()).throw(KeyError()),
+    )
+    monkeypatch.setattr(removal_ops.grp, "getgrnam", lambda _name: object())
+    calls = []
+
+    removal_ops.remove_system_account_strict(
+        "app", userdel="/usr/sbin/userdel",
+        groupdel="/usr/sbin/groupdel",
+        runner=lambda command, **kwargs: calls.append(command) or _result(command),
+    )
+
+    assert calls == [["/usr/sbin/groupdel", "app"]]
