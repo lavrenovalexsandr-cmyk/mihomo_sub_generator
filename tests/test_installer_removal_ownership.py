@@ -213,3 +213,16 @@ def test_account_check_rejects_non_private_group(monkeypatch, tmp_path):
         ownership.check_account_ownership(
             result, user_lookup=user_lookup, group_lookup=group_lookup
         )
+
+
+
+def test_account_check_rejects_group_with_other_members(monkeypatch, tmp_path):
+    paths = _configure(monkeypatch, tmp_path)
+    result = _preflight(paths)
+    user_lookup, _group_lookup = _account_lookups()
+    group_lookup = lambda _name: SimpleNamespace(gr_gid=4343, gr_mem=["another-user"])
+
+    with pytest.raises(RuntimeError, match="other supplementary members"):
+        ownership.check_account_ownership(
+            result, user_lookup=user_lookup, group_lookup=group_lookup
+        )
