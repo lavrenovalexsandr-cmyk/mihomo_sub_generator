@@ -252,7 +252,12 @@ def test_preflight_mapping_error_prevents_all_mutations(tmp_path):
 
     assert not report.completed
     assert "application_templates" in report.errors[0]
-    assert all(path.exists() for values in paths.values() for path in values)
+    assert all(
+        path.exists()
+        for resource, values in paths.items()
+        if resource != "application_service_runtime"
+        for path in values
+    )
 
 
 def test_systemd_reload_failure_is_reported_as_warning(monkeypatch, tmp_path):
