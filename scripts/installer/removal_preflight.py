@@ -151,4 +151,16 @@ def resolve_removal_preflight(plan: RemovalPlan) -> RemovalPreflight:
             _reject_unsafe_path(path)
         paths.append((resource, resolved))
 
+    # Removing a live database, generated output, or app.env while the service
+    # is running is unsafe. Validate the unit even when the user chose to keep
+    # it; the executor will stop it temporarily and decide whether to restart.
+    selected_resources = {action.resource for action in plan.actions}
+    needs_temporary_stop = bool(
+        selected_resources
+        & {"sqlite_database", "generated_files", "application_env"}
+    ) and "application_systemd_unit" not in selected_resources
+    if needs_temporary_stop:
+        _validate_service_unit()
+        paths.append(("application_service_runtime", (UNIT_FILE,)))
+
     return RemovalPreflight(state=state, paths=tuple(paths))
