@@ -1,10 +1,11 @@
 """Complete removal of a Mihomo Subscription Generator installation."""
 from __future__ import annotations
 
+# pwd/grp remain imported here so existing tests and callers can patch the
+# standard-library account lookups used by removal_ops.
 import grp
 import os
 import pwd
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Callable
@@ -12,6 +13,13 @@ from typing import Callable
 from .state import load_state
 from .console import success, warning
 from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
+from .removal_ops import (
+    reload_systemd,
+    remove_path as _remove_path,
+    remove_system_account,
+    run_command as _run,
+    stop_and_disable_units,
+)
 from .settings import (
     APP_NAME, CONFIG_DIR, DEPLOY_HOOK, GROUPDEL, INSTALL_DIR, LE_CONFIG_DIR,
     LE_LOGS_DIR, LE_WORK_DIR, NGINX, NGINX_CONFIG_DIR, NGINX_MANAGED_CONFIGS,
@@ -20,30 +28,6 @@ from .settings import (
 )
 
 NGINX_CONFIGS = NGINX_MANAGED_CONFIGS
-
-
-def _remove_path(path: Path) -> None:
-    """Remove only the named path; never follow symlinks or cross mount points."""
-    if path.is_symlink():
-        path.unlink()
-    elif path.exists():
-        if os.path.ismount(path):
-            raise RuntimeError(f"Refusing to recursively remove a mount point: {path}")
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
-
-def _run(
-    command: list[str],
-    *,
-    timeout: int = 60,
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> subprocess.CompletedProcess:
-    return runner(
-        command, check=False, capture_output=True, text=True, timeout=timeout
-    )
 
 
 def _validate_managed_files() -> None:
@@ -110,27 +94,9 @@ def remove_installation(
         (RENEW_TIMER.name, RENEW_TIMER, True),
         (RENEW_SERVICE.name, RENEW_SERVICE, False),
     )
-    for unit, unit_file, disable_unit in managed_units:
-        active = _run([SYSTEMCTL, "is-active", "--quiet", unit], runner=runner)
-        if disable_unit:
-            enabled = _run([SYSTEMCTL, "is-enabled", "--quiet", unit], runner=runner)
-            should_stop = (
-                unit_file.exists() or unit_file.is_symlink()
-                or active.returncode == 0 or enabled.returncode == 0
-            )
-            action = "disable"
-            command = [SYSTEMCTL, "disable", "--now", unit]
-        else:
-            should_stop = active.returncode == 0
-            action = "stop"
-            command = [SYSTEMCTL, "stop", unit]
-        if should_stop:
-            result = _run(command, runner=runner)
-            if result.returncode != 0:
-                detail = (result.stderr or result.stdout or f"systemctl {action} failed").strip()
-                raise RuntimeError(
-                    f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
-                )
+    stop_and_disable_units(
+        managed_units, runner=runner, systemctl=SYSTEMCTL
+    )
 
     # Remove only the exact Nginx config recorded by this installation.
     # Older state files did not record the path; retain a bounded legacy fallback.
@@ -151,10 +117,9 @@ def remove_installation(
     _remove_path(RENEW_TIMER)
     _remove_path(UNIT_FILE)
 
-    daemon_reload = _run([SYSTEMCTL, "daemon-reload"], runner=runner)
-    if daemon_reload.returncode != 0:
-        detail = (daemon_reload.stderr or daemon_reload.stdout or "systemctl daemon-reload failed").strip()
-        warnings.append("Could not reload systemd unit definitions: " + detail.splitlines()[-1])
+    systemd_warning = reload_systemd(runner=runner, systemctl=SYSTEMCTL)
+    if systemd_warning:
+        warnings.append(systemd_warning)
 
     # These directories are exclusively allocated to this application's Certbot
     # installation; certificates are removed locally, not revoked at Let's Encrypt.
@@ -164,31 +129,11 @@ def remove_installation(
     for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
         _remove_path(path)
 
-    try:
-        pwd.getpwnam(APP_NAME)
-    except KeyError:
-        pass
-    else:
-        result = _run([USERDEL, APP_NAME], timeout=30, runner=runner)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            warnings.append(
-                "Could not remove the application system account"
-                + (f": {detail.splitlines()[-1]}" if detail else "")
-            )
-
-    try:
-        grp.getgrnam(APP_NAME)
-    except KeyError:
-        pass
-    else:
-        result = _run([GROUPDEL, APP_NAME], timeout=30, runner=runner)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            warnings.append(
-                "Could not remove the application system group"
-                + (f": {detail.splitlines()[-1]}" if detail else "")
-            )
+    warnings.extend(
+        remove_system_account(
+            APP_NAME, userdel=USERDEL, groupdel=GROUPDEL, runner=runner
+        )
+    )
 
     success("Mihomo Subscription Generator has been removed.")
     print("Application, database, generated files, configuration and local certificates were deleted.")
