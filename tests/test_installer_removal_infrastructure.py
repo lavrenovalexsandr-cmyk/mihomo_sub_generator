@@ -181,6 +181,7 @@ def test_renewal_stop_failure_prevents_all_infrastructure_deletion(
 
     assert not report.completed
     assert "certbot_renewal_stop" in report.errors[0]
+    assert "state may have changed" in report.warnings[0]
     assert all(path.exists() for values in paths.values() for path in values)
     assert [nginx, "-t"] not in calls
 
