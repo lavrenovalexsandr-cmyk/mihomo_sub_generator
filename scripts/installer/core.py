@@ -40,6 +40,7 @@ from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
 from .nginx_config import NginxConfigManager
 from .remove import remove_installation
+from .reinstall import execute_partial_reinstall, resolve_reinstall_preflight
 from .removal_executor import execute_application_removal
 from .removal_plan import RemovalComponent, RemovalSelection
 from .removal_validation import (
@@ -496,8 +497,7 @@ MAIN_MENU: tuple[MenuItem, ...] = (
         children=(
             MenuItem("Full reinstall", action="reinstall_full", implemented=False,
                      unavailable_message="Full reinstall is not implemented yet."),
-            MenuItem("Partial reinstall", action="reinstall_partial", implemented=False,
-                     unavailable_message="Partial reinstall is not implemented yet."),
+            MenuItem("Partial reinstall (preserve data, config and certificates)", action="reinstall_partial"),
         ),
     ),
     MenuItem(
@@ -617,6 +617,49 @@ def _ask_partial_removal_selection() -> RemovalSelection | None:
             error("Invalid selection. Enter comma-separated component numbers, or q to cancel.")
 
 
+def _run_partial_reinstall(source_dir: Path) -> None:
+    """Refresh application code and runtime while preserving persistent resources."""
+    if not _installation_present():
+        warning("No installation was detected; Partial Reinstall requires an existing installation.")
+        return
+
+    try:
+        validated = resolve_reinstall_preflight(source_dir)
+    except Exception as exc:
+        error(f"Partial Reinstall preflight failed: {exc.__class__.__name__}: {exc}")
+        return
+
+    print()
+    print("Partial Reinstall plan:")
+    print(f"  REPLACE: application code and templates in {INSTALL_DIR}")
+    print(f"  REPLACE: requirements.txt and Python virtualenv")
+    print(f"  REPLACE: application systemd unit (listener port {validated.state.internal_port})")
+    print("  PRESERVE: SQLite database and generated files")
+    print("  PRESERVE: app.env, administrator credentials and application secrets")
+    print("  PRESERVE: installer state, access URL and UI path")
+    print("  PRESERVE: application system account/group")
+    print("  PRESERVE: Certbot, local certificates, renewal units and Nginx configuration")
+    print("  PRESERVE: firewall rules and system packages")
+    print("The old code, virtualenv and service unit are retained for rollback until health check succeeds.")
+    warning("The application service will be stopped during the reinstall and started afterward.")
+    if ask('Type "REINSTALL" to confirm: ').strip() != "REINSTALL":
+        warning("Partial Reinstall cancelled; no changes were made.")
+        return
+
+    try:
+        result = execute_partial_reinstall(validated)
+    except Exception as exc:
+        error(f"Partial Reinstall failed: {exc.__class__.__name__}: {exc}")
+        return
+
+    success("Partial Reinstall completed; the application health check passed.")
+    print("Preserved resources:")
+    for item in result.preserved:
+        print(f"  - {item}")
+    for message in result.warnings:
+        warning(message)
+
+
 def _run_partial_removal() -> None:
     """Validate, preview and execute a user-confirmed Partial Remove plan."""
     if not _installation_present():
@@ -717,6 +760,10 @@ def main() -> int:
                 install(args.source_dir, username, password, access_mode, access_host)
             except Exception as exc:
                 error(f"Installation failed: {exc.__class__.__name__}: {exc}")
+            continue
+
+        if action == "reinstall_partial":
+            _run_partial_reinstall(args.source_dir)
             continue
 
         if action == "remove_partial":
