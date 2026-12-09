@@ -53,6 +53,16 @@ def _validated(tmp_path, *components):
         elif resource == "application_env":
             add(resource, config / "app.env")
 
+    if any(
+        action.resource in {"sqlite_database", "generated_files", "application_env"}
+        for action in plan.actions
+    ) and "application_systemd_unit" not in {
+        action.resource for action in plan.actions
+    }:
+        paths["application_service_runtime"] = (
+            systemd / "mihomo-sub-generator.service",
+        )
+
     preflight = SimpleNamespace(
         paths_for=lambda resource: paths.get(resource, ())
     )
@@ -191,8 +201,13 @@ def test_missing_selected_resources_are_idempotently_accepted(tmp_path):
     env = paths["application_env"][0]
     env.unlink()
 
+    def inactive_runner(command, **kwargs):
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 3, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
     report = removal_executor.execute_application_removal(
-        validated, runner=lambda *args, **kwargs: pytest.fail("no service selected")
+        validated, runner=inactive_runner
     )
 
     assert report.completed
@@ -257,3 +272,66 @@ def test_systemd_reload_failure_is_reported_as_warning(monkeypatch, tmp_path):
     assert report.warnings == (
         "Could not reload systemd unit definitions: reload failed",
     )
+
+
+
+def test_data_removal_temporarily_stops_and_restarts_active_service(monkeypatch, tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_DATA)
+    monkeypatch.setattr(removal_executor, "SYSTEMCTL", "/test/systemctl")
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert report.completed
+    assert report.removed_resources == ("sqlite_database", "generated_files")
+    assert ["/test/systemctl", "stop", "mihomo-sub-generator.service"] in calls
+    assert ["/test/systemctl", "start", "mihomo-sub-generator.service"] in calls
+    assert calls.index(["/test/systemctl", "stop", "mihomo-sub-generator.service"]) < calls.index(
+        ["/test/systemctl", "start", "mihomo-sub-generator.service"]
+    )
+
+
+def test_config_removal_leaves_previously_active_service_stopped(monkeypatch, tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_CONFIG)
+    monkeypatch.setattr(removal_executor, "SYSTEMCTL", "/test/systemctl")
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert report.completed
+    assert not paths["application_env"][0].exists()
+    assert ["/test/systemctl", "stop", "mihomo-sub-generator.service"] in calls
+    assert not any(command[1:2] == ["start"] for command in calls)
+    assert report.warnings == (
+        "Application service was left stopped because app.env was removed.",
+    )
+
+
+def test_service_stop_failure_prevents_data_deletion(monkeypatch, tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_DATA)
+    monkeypatch.setattr(removal_executor, "SYSTEMCTL", "/test/systemctl")
+
+    def runner(command, **kwargs):
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if command[1:2] == ["stop"]:
+            return subprocess.CompletedProcess(command, 1, "", "stop denied")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert not report.completed
+    assert "application_service_stop" in report.errors[0]
+    assert all(path.exists() for values in paths.values() for path in values)
