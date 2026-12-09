@@ -318,10 +318,12 @@ def execute_partial_reinstall(
             except Exception as rollback_exc:
                 rollback_errors.append(f"could not restart previous service: {rollback_exc}")
 
-        if stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
-
         detail = f"{exc.__class__.__name__}: {exc}"
         if rollback_errors:
+            # Keep the backup directory when rollback is incomplete so an
+            # administrator can recover the remaining original files manually.
+            detail += f"; rollback copies preserved at {stage_dir}"
             detail += "; rollback issues: " + "; ".join(rollback_errors)
+        elif stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
         raise RuntimeError(detail) from exc
