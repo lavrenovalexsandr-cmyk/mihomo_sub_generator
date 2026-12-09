@@ -89,6 +89,13 @@ def resolve_full_reinstall_preflight(
         runner=runner,
     )
     install_python_venv = ensurepip.returncode != 0
+    if install_python_venv:
+        ensurepip_detail = _detail(ensurepip).casefold()
+        if "ensurepip" not in ensurepip_detail:
+            raise RuntimeError(
+                "Could not verify Python virtualenv support; refusing to guess that "
+                f"installing python3-venv will fix it: {_detail(ensurepip)}"
+            )
     if install_python_venv and not Path(APT_GET).is_file():
         raise RuntimeError(
             "Python virtualenv support is unavailable and apt-get is not installed; "
@@ -177,11 +184,19 @@ def execute_full_reinstall(
             raise RuntimeError(f"Installing python3-venv failed: {_detail(install)}")
         repaired.append("python3-venv (installed because virtualenv support was missing)")
 
-    result = partial_executor(
-        validated.application,
-        runner=runner,
-        **partial_options,
-    )
+    try:
+        result = partial_executor(
+            validated.application,
+            runner=runner,
+            **partial_options,
+        )
+    except Exception as exc:
+        if repaired:
+            raise RuntimeError(
+                f"{exc.__class__.__name__}: {exc}; the additive python3-venv prerequisite "
+                "was installed successfully and remains installed"
+            ) from exc
+        raise
     return FullReinstallResult(
         preserved=result.preserved,
         repaired=tuple(repaired),
