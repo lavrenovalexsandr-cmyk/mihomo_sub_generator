@@ -73,7 +73,7 @@ def _validated(tmp_path, *components):
 def _runner(calls, *, nginx_test_status=0, timer_disable_status=0):
     def run(command, **kwargs):
         calls.append(command)
-        if command[-2:] == ["-t"] and command[0].endswith("/nginx"):
+        if command[-1:] == ["-t"] and command[0].endswith("/nginx"):
             status = nginx_test_status if calls.count(command) == 1 else 0
             return subprocess.CompletedProcess(command, status, "", "nginx config invalid" if status else "")
         if command[1:3] == ["is-active", "--quiet"]:
