@@ -14,6 +14,7 @@ from .nginx_config import NginxConfigManager
 from .removal_ops import (
     reload_systemd,
     remove_path,
+    remove_system_account_strict,
     start_unit,
     stop_and_disable_units,
     stop_unit_temporarily,
@@ -28,6 +29,11 @@ from .settings import (
     RENEW_SERVICE,
     RENEW_TIMER,
     SYSTEMCTL,
+    USERDEL,
+    GROUPDEL,
+    INSTALL_DIR,
+    STATE_DIR,
+    CONFIG_DIR,
 )
 
 
@@ -52,7 +58,10 @@ _INFRASTRUCTURE_RESOURCES = frozenset({
     "certbot_renewal_service",
     "certbot_renewal_timer",
 })
-_SUPPORTED_RESOURCES = _APPLICATION_RESOURCES | _INFRASTRUCTURE_RESOURCES
+_SUPPORTED_RESOURCES = _APPLICATION_RESOURCES | _INFRASTRUCTURE_RESOURCES | frozenset({
+    "application_system_account",
+    "installer_state_metadata",
+})
 _RUNTIME_DEPENDENT_RESOURCES = frozenset({
     "sqlite_database",
     "generated_files",
@@ -100,7 +109,7 @@ def execute_application_removal(
     try:
         for action in plan.actions:
             paths = validated.preflight.paths_for(action.resource)
-            if not paths:
+            if not paths and action.resource != "application_system_account":
                 raise RuntimeError(
                     f"{action.resource}: validated path is missing from preflight"
                 )
@@ -185,7 +194,27 @@ def execute_application_removal(
         paths = resolved_paths[resource]
 
         try:
-            if resource == "application_systemd_unit":
+            if resource == "application_system_account":
+                if validated.account_ownership is None:
+                    raise RuntimeError(
+                        "System-account removal has no successful ownership check"
+                    )
+                remove_system_account_strict(
+                    APP_NAME,
+                    userdel=USERDEL,
+                    groupdel=GROUPDEL,
+                    runner=runner,
+                )
+
+            elif resource == "installer_state_metadata":
+                # This is deliberately the final plan action. Until every
+                # managed resource and the optional account are removed, the
+                # install state remains available for safe retries.
+                for path in paths:
+                    validate_removal_path(path)
+                    remove_path(path)
+
+            elif resource == "application_systemd_unit":
                 stop_and_disable_units(
                     [(f"{APP_NAME}.service", paths[0], True)],
                     runner=runner,
@@ -246,6 +275,25 @@ def execute_application_removal(
             "Certbot renewal units were stopped before removal failed; "
             "review their state before retrying."
         )
+
+    if "installer_state_metadata" in removed:
+        # Never recursively remove shared roots. Remove only directories that
+        # are genuinely empty; unexpected administrator files are preserved.
+        for directory in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
+            try:
+                validate_removal_path(directory)
+                directory.rmdir()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                if directory.exists() or directory.is_symlink():
+                    warnings.append(
+                        f"Preserved non-empty or inaccessible managed directory "
+                        f"{directory}: {exc}"
+                    )
+            except Exception as exc:
+                errors.append(f"managed_directory_cleanup ({directory}): {exc}")
+                break
 
     return RemovalReport(
         removed_resources=tuple(removed),
