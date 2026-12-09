@@ -238,7 +238,7 @@ def test_infrastructure_path_changed_to_symlink_blocks_all_commands(
     assert paths["managed_nginx_config"][0].exists()
 
 
-def test_system_account_and_installer_metadata_remain_unsupported(tmp_path):
+def test_system_account_requires_ownership_check_before_any_mutation(tmp_path):
     validated, _paths, _nginx_dir = _validated(
         tmp_path,
         RemovalComponent.NGINX_CONFIG,
@@ -252,4 +252,4 @@ def test_system_account_and_installer_metadata_remain_unsupported(tmp_path):
     )
 
     assert not report.completed
-    assert "application_system_account" in report.errors[0]
+    assert "no successful account ownership check" in report.errors[0]
