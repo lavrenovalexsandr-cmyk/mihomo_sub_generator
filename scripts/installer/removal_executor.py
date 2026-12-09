@@ -23,13 +23,11 @@ from .removal_plan import RemovalReport
 from .removal_validation import ValidatedRemoval
 from .settings import (
     APP_NAME,
-    GROUPDEL,
     NGINX,
     NGINX_CONFIG_DIR,
     RENEW_SERVICE,
     RENEW_TIMER,
     SYSTEMCTL,
-    USERDEL,
 )
 
 
