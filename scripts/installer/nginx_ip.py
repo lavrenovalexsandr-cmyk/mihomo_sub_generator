@@ -38,15 +38,6 @@ def render_deploy_hook() -> str:
 
 def render_http_config(ip: str) -> str:
     ip = validate_ipv4(ip)
-    if (certificate_path is not None or private_key_path is not None):
-        if certificate_path is None or private_key_path is None:
-            raise ValueError("Both certificate_path and private_key_path must be provided")
-        selected_certificate = resolve_certificate(
-            "ip", ip,
-            certificate_path, private_key_path,
-        )
-    else:
-        selected_certificate = None
     return f"""{MANAGED_MARKER}
 server {{
     listen 80;
@@ -225,6 +216,15 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
 def configure_ip_tls(ip: str, port: int, ui_path: str, *, certificate_path: Path | str | None = None, private_key_path: Path | str | None = None) -> Path:
     """Configure IP HTTPS using the shared TLS lifecycle."""
     ip = validate_ipv4(ip)
+    if (certificate_path is not None or private_key_path is not None):
+        if certificate_path is None or private_key_path is None:
+            raise ValueError("Both certificate_path and private_key_path must be provided")
+        selected_certificate = resolve_certificate(
+            "ip", ip,
+            certificate_path, private_key_path,
+        )
+    else:
+        selected_certificate = None
 
     def validate_issued_certificate(certificate: Path, host: str) -> None:
         san = _run([
