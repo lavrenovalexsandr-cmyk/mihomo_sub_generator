@@ -1,214 +1,77 @@
-"""Complete removal of a Mihomo Subscription Generator installation."""
+"""Complete removal of a Mihomo Subscription Generator installation.
+
+Full Remove is intentionally a thin policy wrapper around the same planner,
+read-only validation and executor used by Partial Remove. This keeps resource
+ordering, path safety and retry behavior consistent between both workflows.
+"""
 from __future__ import annotations
 
-import grp
-import os
-import pwd
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Callable
 
-from .state import load_state
-from .nginx_config import NginxConfigManager, validate_managed_path, MANAGED_MARKER
-
-APP_NAME = "mihomo-sub-generator"
-INSTALL_DIR = Path("/opt") / APP_NAME
-STATE_DIR = Path("/var/lib") / APP_NAME
-CONFIG_DIR = Path("/etc") / APP_NAME
-STATE_FILE = CONFIG_DIR / "install.json"
-UNIT_FILE = Path("/etc/systemd/system") / f"{APP_NAME}.service"
-RENEW_SERVICE = Path("/etc/systemd/system") / f"{APP_NAME}-certbot-renew.service"
-RENEW_TIMER = Path("/etc/systemd/system") / f"{APP_NAME}-certbot-renew.timer"
-DEPLOY_HOOK = Path("/usr/local/sbin") / f"{APP_NAME}-cert-deploy"
-LE_CONFIG_DIR = CONFIG_DIR / "letsencrypt"
-LE_WORK_DIR = STATE_DIR / "letsencrypt-work"
-LE_LOGS_DIR = STATE_DIR / "letsencrypt-logs"
-WEBROOT = Path("/var/lib") / f"{APP_NAME}-acme"
-NGINX_CONFIG_DIR = Path("/etc/nginx/conf.d")
-NGINX_CONFIGS = (
-    Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf"),
-    Path("/etc/nginx/conf.d/mihomo-sub-generator-domain.conf"),
+from .console import success, warning
+from .settings import (
+    APP_NAME,
+    CERTBOT_VENV,
+    CONFIG_DIR,
+    DEPLOY_HOOK,
+    ENV_FILE,
+    INSTALL_DIR,
+    LE_CONFIG_DIR,
+    LE_LOGS_DIR,
+    LE_WORK_DIR,
+    NGINX,
+    NGINX_MANAGED_CONFIGS,
+    RENEW_SERVICE,
+    RENEW_TIMER,
+    SERVICE_GROUP,
+    SERVICE_NAME,
+    SERVICE_USER,
+    STATE_DIR,
+    STATE_FILE,
+    SYSTEMCTL,
+    UNIT_FILE,
+    WEBROOT,
 )
-SYSTEMCTL = "/usr/bin/systemctl"
-NGINX = "/usr/sbin/nginx"
-USERDEL = "/usr/sbin/userdel"
-GROUPDEL = "/usr/sbin/groupdel"
 
-
-def _remove_path(path: Path) -> None:
-    """Remove only the named path; never follow symlinks or cross mount points."""
-    if path.is_symlink():
-        path.unlink()
-    elif path.exists():
-        if os.path.ismount(path):
-            raise RuntimeError(f"Refusing to recursively remove a mount point: {path}")
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
-
-def _run(
-    command: list[str],
-    *,
-    timeout: int = 60,
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> subprocess.CompletedProcess:
-    return runner(
-        command, check=False, capture_output=True, text=True, timeout=timeout
-    )
-
-
-def _validate_managed_files() -> None:
-    if not STATE_FILE.is_file():
-        raise RuntimeError(
-            f"Installer state was not found at {STATE_FILE}; refusing an unsafe removal"
-        )
-    # Do not let a replaced product root redirect recursive deletion outside
-    # the paths created by this installer.
-    for root in (STATE_DIR, CONFIG_DIR):
-        if root.is_symlink() or (root.exists() and os.path.ismount(root)):
-            raise RuntimeError(f"Refusing to remove a symlink or mount point: {root}")
-    for directory in (INSTALL_DIR, LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
-        if directory.exists() and not directory.is_symlink() and os.path.ismount(directory):
-            raise RuntimeError(f"Refusing to recursively remove a mount point: {directory}")
-
-    # A valid state file identifies this product installation and its owned resources.
-    state = load_state(STATE_FILE)
-
-    if UNIT_FILE.exists():
-        unit = UNIT_FILE.read_text(encoding="utf-8")
-        if (
-            f"WorkingDirectory={INSTALL_DIR}" not in unit
-            or f"User={APP_NAME}" not in unit
-        ):
-            raise RuntimeError(
-                f"Existing systemd unit does not match this application: {UNIT_FILE}"
-            )
-
-    managed_paths = (
-        (Path(state.nginx_config_file),)
-        if state.nginx_config_file
-        else NGINX_CONFIGS
-    )
-    for path in managed_paths:
-        if path.exists() or path.is_symlink():
-            validate_managed_path(path, NGINX_CONFIG_DIR)
-            if path.is_symlink() or not path.is_file():
-                raise RuntimeError(f"Refusing to remove a non-regular Nginx path: {path}")
-            content = path.read_text(encoding="utf-8")
-            if MANAGED_MARKER not in content:
-                raise RuntimeError(
-                    f"Refusing to remove an Nginx file without the application marker: {path}"
-                )
+# Compatibility aliases: callers and tests historically imported these from
+# this module; canonical values remain defined only in settings.py.
+NGINX_CONFIGS = NGINX_MANAGED_CONFIGS
+from .removal_ops import remove_path as _remove_path
+from .removal_plan import RemovalComponent, RemovalSelection
+from .removal_validation import validate_removal_selection
+from .removal_executor import execute_application_removal
 
 
 def remove_installation(
     *,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[str]:
-    """Remove the application and only its explicitly managed resources.
+    """Remove every managed component after read-only validation.
 
-    Nginx itself (package and service), unrelated virtual hosts, the stock
-    default-site symlink, firewall rules and system Python packages are left
-    untouched.
+    Nginx itself, unrelated virtual hosts, firewall rules and system packages
+    are preserved. User data and local certificates are included because this
+    is the explicitly confirmed Full Remove operation.
     """
-    _validate_managed_files()
-    state = load_state(STATE_FILE)
-    warnings: list[str] = []
+    selection = RemovalSelection(frozenset(RemovalComponent))
+    validated = validate_removal_selection(selection)
+    report = execute_application_removal(validated, runner=runner)
 
-    # Stop active units and disable enabled units before deleting their files.
-    managed_units = (
-        (f"{APP_NAME}.service", UNIT_FILE, True),
-        (RENEW_TIMER.name, RENEW_TIMER, True),
-        (RENEW_SERVICE.name, RENEW_SERVICE, False),
+    if report.errors:
+        raise RuntimeError("; ".join(report.errors))
+
+    success("Mihomo Subscription Generator has been removed.")
+    print(
+        "Application code, database, generated files, configuration, local "
+        "certificates and managed Nginx configuration were removed."
     )
-    for unit, unit_file, disable_unit in managed_units:
-        active = _run([SYSTEMCTL, "is-active", "--quiet", unit], runner=runner)
-        if disable_unit:
-            enabled = _run([SYSTEMCTL, "is-enabled", "--quiet", unit], runner=runner)
-            should_stop = (
-                unit_file.exists() or unit_file.is_symlink()
-                or active.returncode == 0 or enabled.returncode == 0
-            )
-            action = "disable"
-            command = [SYSTEMCTL, "disable", "--now", unit]
-        else:
-            should_stop = active.returncode == 0
-            action = "stop"
-            command = [SYSTEMCTL, "stop", unit]
-        if should_stop:
-            result = _run(command, runner=runner)
-            if result.returncode != 0:
-                detail = (result.stderr or result.stdout or f"systemctl {action} failed").strip()
-                raise RuntimeError(
-                    f"Cannot safely remove while {unit} may still be active: {detail.splitlines()[-1]}"
-                )
-
-    # Remove only the exact Nginx config recorded by this installation.
-    # Older state files did not record the path; retain a bounded legacy fallback.
-    managed_paths = (
-        (Path(state.nginx_config_file),)
-        if state.nginx_config_file
-        else NGINX_CONFIGS
+    print(
+        "Nginx package and service, unrelated Nginx configuration, firewall "
+        "rules and system packages were preserved."
     )
-    manager = NginxConfigManager(nginx=NGINX, systemctl=SYSTEMCTL, config_dir=NGINX_CONFIG_DIR, runner=runner)
-    for path in managed_paths:
-        # A missing owned config is normal (for example, Nginx was removed
-        # separately). NginxConfigManager.remove() returns False and removal
-        # continues; an existing unowned or unsafe path still raises.
-        manager.remove(path)
-
-    _remove_path(DEPLOY_HOOK)
-    _remove_path(RENEW_SERVICE)
-    _remove_path(RENEW_TIMER)
-    _remove_path(UNIT_FILE)
-
-    daemon_reload = _run([SYSTEMCTL, "daemon-reload"], runner=runner)
-    if daemon_reload.returncode != 0:
-        detail = (daemon_reload.stderr or daemon_reload.stdout or "systemctl daemon-reload failed").strip()
-        warnings.append("Could not reload systemd unit definitions: " + detail.splitlines()[-1])
-
-    # These directories are exclusively allocated to this application's Certbot
-    # installation; certificates are removed locally, not revoked at Let's Encrypt.
-    for path in (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT):
-        _remove_path(path)
-
-    for path in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
-        _remove_path(path)
-
-    try:
-        pwd.getpwnam(APP_NAME)
-    except KeyError:
-        pass
-    else:
-        result = _run([USERDEL, APP_NAME], timeout=30, runner=runner)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            warnings.append(
-                "Could not remove the application system account"
-                + (f": {detail.splitlines()[-1]}" if detail else "")
-            )
-
-    try:
-        grp.getgrnam(APP_NAME)
-    except KeyError:
-        pass
-    else:
-        result = _run([GROUPDEL, APP_NAME], timeout=30, runner=runner)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            warnings.append(
-                "Could not remove the application system group"
-                + (f": {detail.splitlines()[-1]}" if detail else "")
-            )
-
-    print("Mihomo Subscription Generator has been removed.")
-    print("Application, database, generated files, configuration and local certificates were deleted.")
-    print("Nginx package and service, all unrelated Nginx configuration, firewall rules and system packages were preserved.")
-    if warnings:
-        print("Removal completed with warnings:")
-        for warning in warnings:
-            print(f"  - {warning}")
-    return warnings
+    if report.warnings:
+        warning("Removal completed with warnings:")
+        for message in report.warnings:
+            warning(f"  - {message}")
+    return list(report.warnings)

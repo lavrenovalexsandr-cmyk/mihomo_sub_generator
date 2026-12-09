@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -50,10 +51,23 @@ def test_create_acme_directories_tracks_created_paths(tmp_path):
     logs = tmp_path / "var" / "logs"
     webroot = tmp_path / "acme"
     created = []
-    nginx_common.create_acme_directories(config, work, logs, webroot, created)
+    original_umask = os.umask(0o077)
+    try:
+        nginx_common.create_acme_directories(config, work, logs, webroot, created)
+    finally:
+        os.umask(original_umask)
+
     assert config.is_dir() and work.is_dir() and logs.is_dir() and webroot.is_dir()
-    assert (webroot / ".well-known" / "acme-challenge").is_dir()
-    assert created == [config, work, logs, webroot, webroot / ".well-known"]
+    well_known = webroot / ".well-known"
+    challenge = well_known / "acme-challenge"
+    assert challenge.is_dir()
+    assert config.stat().st_mode & 0o777 == 0o700
+    assert work.stat().st_mode & 0o777 == 0o700
+    assert logs.stat().st_mode & 0o777 == 0o700
+    assert webroot.stat().st_mode & 0o777 == 0o755
+    assert well_known.stat().st_mode & 0o777 == 0o755
+    assert challenge.stat().st_mode & 0o777 == 0o755
+    assert created == [config, work, logs, webroot, well_known]
 
 
 def test_run_checked_converts_command_errors_to_runtime_error():
@@ -99,3 +113,10 @@ def test_install_renewal_units_uses_shared_service_and_timer_generation(tmp_path
         ["/usr/bin/systemctl", "daemon-reload"],
         ["/usr/bin/systemctl", "enable", "--now", "renew.timer"],
     ]
+
+
+def test_nginx_path_quotes_special_characters_and_rejects_newlines():
+    assert nginx_common.nginx_path("/etc/letsencrypt/live/panel/fullchain.pem") == "/etc/letsencrypt/live/panel/fullchain.pem"
+    assert nginx_common.nginx_path("/etc/my cert/fullchain.pem") == '"/etc/my cert/fullchain.pem"'
+    with pytest.raises(ValueError, match="newline"):
+        nginx_common.nginx_path("/etc/certs/\nfullchain.pem")

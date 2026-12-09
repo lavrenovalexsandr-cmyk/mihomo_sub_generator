@@ -5,8 +5,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from .settings import APT_GET
 
-APT_GET = "/usr/bin/apt-get"
+
 APT_LOCK_TIMEOUT_SECONDS = 600
 
 

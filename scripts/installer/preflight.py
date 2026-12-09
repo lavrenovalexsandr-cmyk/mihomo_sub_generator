@@ -10,7 +10,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import urllib.request
 from dataclasses import dataclass
+
+from .console import success, warning, error
 from pathlib import Path
 from typing import Callable
 
@@ -69,6 +72,48 @@ def listening_tcp_ports(proc_net: Path = Path("/proc/net")) -> set[int] | None:
                     continue
     return ports if found else None
 
+
+
+def detect_public_ipv4(urlopen: Callable = urllib.request.urlopen) -> str | None:
+    """Discover the VPS public IPv4 using small plain-text IP echo endpoints."""
+    for url in ("https://api.ipify.org", "https://ipv4.icanhazip.com"):
+        try:
+            with urlopen(url, timeout=5) as response:
+                value = response.read(64).decode("ascii").strip()
+            address = ipaddress.ip_address(value)
+            if isinstance(address, ipaddress.IPv4Address) and address.is_global:
+                return str(address)
+        except (OSError, UnicodeError, ValueError, TimeoutError):
+            continue
+    return None
+
+
+def check_domain_matches_ip(
+    domain: str,
+    expected_ip: str,
+    resolver: Callable = socket.getaddrinfo,
+) -> Check:
+    """Compare public DNS answers with the VPS public IPv4."""
+    try:
+        answers = resolver(domain, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return Check("Domain-to-VPS match", False, "DNS lookup failed during address comparison")
+    addresses: set[str] = set()
+    for item in answers:
+        try:
+            address = ipaddress.ip_address(item[4][0])
+        except (ValueError, IndexError, TypeError):
+            continue
+        if address.is_global:
+            addresses.add(str(address))
+    ordered = sorted(addresses)
+    matched = expected_ip in addresses
+    detail = (
+        f"VPS IPv4 {expected_ip} is present in DNS"
+        if matched else
+        f"VPS IPv4 {expected_ip} is not present in DNS; domain resolves to: {', '.join(ordered) or 'no public addresses'}"
+    )
+    return Check("Domain-to-VPS match", matched, detail, required=False)
 
 def check_target(domain: str | None, ip: str | None, resolver: Callable = socket.getaddrinfo) -> Check | None:
     """Validate target syntax here; perform DNS/network checks only in preflight."""
@@ -340,24 +385,24 @@ def main() -> int:
     print("Read-only: no files, packages, services, firewall rules, or Nginx settings will be changed.\n")
     for item in checks:
         status = "OK" if item.ok else ("WARN" if not item.required else "FAIL")
-        if item.name == "Firewall protection" and not item.ok:
-            red_bold = "\033[1;31m"
-            reset = "\033[0m"
-            print(f"{red_bold}!!! FIREWALL NOT DETECTED !!!{reset}")
-            print(f"{red_bold}{item.detail}{reset}")
+        line = f"[{status}] {item.name}: {item.detail}"
+        if item.ok:
+            success(line)
+        elif item.required:
+            error(line)
         else:
-            print(f"[{status}] {item.name}: {item.detail}")
+            warning(line)
 
     failures = [item for item in checks if item.required and not item.ok]
     warnings = [item for item in checks if not item.required and not item.ok]
     print()
     if failures:
-        print(f"Preflight failed: {len(failures)} required check(s) need attention.")
+        error(f"Preflight failed: {len(failures)} required check(s) need attention.")
         return 1
     if warnings:
-        print(f"Preflight completed with {len(warnings)} warning(s).")
+        warning(f"Preflight completed with {len(warnings)} warning(s).")
     else:
-        print("Preflight passed.")
+        success("Preflight passed.")
     return 0
 
 

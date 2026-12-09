@@ -9,18 +9,11 @@ import venv
 from pathlib import Path
 from typing import Callable
 
-from .commands import APT_GET, run_command
-
-NGINX = "/usr/sbin/nginx"
-SYSTEMCTL = "/usr/bin/systemctl"
-CERTBOT_VENV = Path("/opt/mihomo-sub-generator/certbot")
-WEBROOT = Path("/var/lib/mihomo-sub-generator-acme")
-LE_CONFIG_DIR = Path("/etc/mihomo-sub-generator/letsencrypt")
-LE_WORK_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-work")
-LE_LOGS_DIR = Path("/var/lib/mihomo-sub-generator/letsencrypt-logs")
-RENEW_SERVICE = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.service")
-RENEW_TIMER = Path("/etc/systemd/system/mihomo-sub-generator-certbot-renew.timer")
-DEPLOY_HOOK = Path("/usr/local/sbin/mihomo-sub-generator-cert-deploy")
+from .commands import run_command
+from .settings import (
+    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+)
 
 
 def letsencrypt_args(config_dir: Path, work_dir: Path, logs_dir: Path) -> list[str]:
@@ -31,9 +24,23 @@ def letsencrypt_args(config_dir: Path, work_dir: Path, logs_dir: Path) -> list[s
     ]
 
 
-def render_deploy_hook() -> str:
-    return "#!/bin/sh\nset -eu\n/usr/sbin/nginx -t\n/usr/bin/systemctl reload nginx\n"
+LE_ARGS = letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
 
+
+def render_deploy_hook() -> str:
+    return f"#!/bin/sh\nset -eu\n{NGINX} -t\n{SYSTEMCTL} reload nginx\n"
+
+
+
+
+def nginx_path(path: Path | str) -> str:
+    """Safely represent a filesystem path as one Nginx configuration token."""
+    value = str(path)
+    if any(character in value for character in ("\x00", "\r", "\n", "$")):
+        raise ValueError("Certificate paths must not contain NUL, newline or Nginx variable characters")
+    if re.fullmatch(r"[A-Za-z0-9_./+-]+", value):
+        return value
+    return '"' + value.replace("\\\\", "\\\\\\\\").replace('"', '\\"') + '"'
 
 def validate_app_settings(port: int, ui_path: str) -> None:
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
@@ -186,7 +193,17 @@ def create_acme_directories(
         (webroot, 0o755),
     ):
         directory.mkdir(mode=mode, parents=False, exist_ok=False)
+        # mkdir(mode=...) is filtered by the process umask. Enforce the
+        # intended permissions explicitly, especially for the public ACME
+        # webroot that Nginx must be able to traverse.
+        os.chmod(directory, mode)
         created_directories.append(directory)
-    challenge = webroot / ".well-known" / "acme-challenge"
-    challenge.mkdir(parents=True, exist_ok=False, mode=0o755)
-    created_directories.append(challenge.parent)
+
+    well_known = webroot / ".well-known"
+    well_known.mkdir(mode=0o755, exist_ok=False)
+    os.chmod(well_known, 0o755)
+    created_directories.append(well_known)
+
+    challenge = well_known / "acme-challenge"
+    challenge.mkdir(mode=0o755, exist_ok=False)
+    os.chmod(challenge, 0o755)

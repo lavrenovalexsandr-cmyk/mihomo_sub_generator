@@ -8,21 +8,24 @@ a hard conflict; unrelated HTTP-only vhosts can remain enabled.
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
 from .commands import run_command
-from . import nginx_common
+from . import nginx_common, settings
 from .validation import validate_public_ipv4
 from .nginx_config import NginxConfigManager
-from .nginx_common import (
-    APT_GET, CERTBOT_VENV, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
-    LE_WORK_DIR, NGINX, RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT,
+from .certificate_selection import choose_certificate
+from .certificates import resolve_certificate
+from .tls_manager import configure_tls as _configure_tls
+from .nginx_common import LE_ARGS
+from .settings import (
+    APT_GET, CERTBOT_VENV, CURL, DEPLOY_HOOK, LE_CONFIG_DIR, LE_LOGS_DIR,
+    LE_WORK_DIR, MANAGED_MARKER, NGINX, NGINX_CONFIG_DIR, OPENSSL,
+    RENEW_SERVICE, RENEW_TIMER, SYSTEMCTL, WEBROOT, NGINX_IP_MANAGED_CONF,
 )
 
-LE_ARGS = nginx_common.letsencrypt_args(LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR)
-MANAGED_CONF = Path("/etc/nginx/conf.d/mihomo-sub-generator-ip.conf")
+MANAGED_CONF = NGINX_IP_MANAGED_CONF
 
 
 def validate_ipv4(value: str) -> str:
@@ -35,7 +38,7 @@ def render_deploy_hook() -> str:
 
 def render_http_config(ip: str) -> str:
     ip = validate_ipv4(ip)
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
+    return f"""{MANAGED_MARKER}
 server {{
     listen 80;
     server_name {ip};
@@ -52,25 +55,34 @@ server {{
     }}
 }}
 """
-
-
-def render_https_config(ip: str, port: int, ui_path: str) -> str:
+def render_https_config(
+    ip: str,
+    port: int,
+    ui_path: str,
+    *,
+    certificate: Path | str | None = None,
+    private_key: Path | str | None = None,
+    acme_enabled: bool = True,
+) -> str:
     ip = validate_ipv4(ip)
     nginx_common.validate_app_settings(port, ui_path)
-    cert_dir = str(LE_CONFIG_DIR / "live" / ip)
-    return f"""# Managed by mihomo-sub-generator. Do not edit.
-server {{
-    listen 80;
-    server_name {ip};
-    access_log off;
-
-    location ^~ /.well-known/acme-challenge/ {{
+    cert_dir = LE_CONFIG_DIR / "live" / ip
+    certificate = nginx_common.nginx_path(certificate or (cert_dir / "fullchain.pem"))
+    private_key = nginx_common.nginx_path(private_key or (cert_dir / "privkey.pem"))
+    acme_location = f"""    location ^~ /.well-known/acme-challenge/ {{
         root {WEBROOT};
         default_type text/plain;
         try_files $uri =404;
     }}
 
-    location / {{
+""" if acme_enabled else ""
+    return f"""{MANAGED_MARKER}
+server {{
+    listen 80;
+    server_name {ip};
+    access_log off;
+
+{acme_location}    location / {{
         return 301 https://{ip}$request_uri;
     }}
 }}
@@ -80,8 +92,8 @@ server {{
     server_name _;
     access_log off;
 
-    ssl_certificate {cert_dir}/fullchain.pem;
-    ssl_certificate_key {cert_dir}/privkey.pem;
+    ssl_certificate {certificate};
+    ssl_certificate_key {private_key};
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_session_cache shared:SSL:10m;
     ssl_session_timeout 1d;
@@ -111,6 +123,19 @@ def _run(command: list[str], *, timeout: int = 300) -> subprocess.CompletedProce
     return nginx_common.run_checked(command, timeout=timeout, runner=run_command)
 
 
+def _issue_ip_certificate(certbot: Path, certbot_args: list[str], ip: str) -> None:
+    """Issue the selected IP certificate using staging or production ACME."""
+    command = [*certbot_args, "--cert-name", ip]
+    if settings.USE_LETSENCRYPT_STAGING:
+        command.append("--staging")
+    _run(command, timeout=900)
+
+
+def _curl_tls_args() -> list[str]:
+    """Allow the untrusted staging CA only for the installer's local HTTPS probe."""
+    return ["--insecure"] if settings.USE_LETSENCRYPT_STAGING else []
+
+
 def _nginx_dump() -> str:
     return nginx_common.nginx_dump(NGINX, _run)
 
@@ -118,7 +143,7 @@ def _nginx_dump() -> str:
 def _check_fresh_nginx_topology(
     dump: str,
     *,
-    conf_dir: Path = Path("/etc/nginx/conf.d"),
+    conf_dir: Path = NGINX_CONFIG_DIR,
     managed_conf: Path | None = None,
     ip: str | None = None,
 ) -> None:
@@ -188,125 +213,76 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
-    """Configure IP HTTPS without taking over any existing Nginx vhost.
-
-    Nginx package installation is explicitly confirmed when it is absent.
-    Existing HTTPS listeners or a duplicate IP hostname cause a safe refusal.
-    Unrelated HTTP-only sites are left untouched.
-    """
+def configure_ip_tls(
+    ip: str,
+    port: int,
+    ui_path: str,
+    *,
+    certificate_path: Path | str | None = None,
+    private_key_path: Path | str | None = None,
+) -> Path:
+    """Configure IP HTTPS using the shared TLS lifecycle."""
     ip = validate_ipv4(ip)
-    nginx_common.ensure_nginx_installed(NGINX, APT_GET, _run)
-
-    if not Path(NGINX).is_file() or not Path(SYSTEMCTL).is_file():
-        raise RuntimeError("Nginx or systemd is unavailable")
-    # Inspect the complete configuration before changing the service state.
-    # Do not start a pre-existing stopped Nginx instance just to discover that
-    # its virtual-host topology is incompatible.
-    dump = _nginx_dump()
-    _check_fresh_nginx_topology(dump, ip=ip)
-
-    nginx_was_active = subprocess.run(
-        [SYSTEMCTL, "is-active", "--quiet", "nginx"], check=False
-    ).returncode == 0
-    nginx_was_enabled = subprocess.run(
-        [SYSTEMCTL, "is-enabled", "--quiet", "nginx"], check=False
-    ).returncode == 0
-
-    config_manager = NginxConfigManager()
-    created_directories: list[Path] = []
-    created_files: list[Path] = []
-    nginx_started_by_installer = False
-    nginx_enabled_by_installer = False
-    renewal_timer_enable_attempted = False
-    certbot: Path | None = None
-    try:
-        nginx_common.ensure_paths_absent(
-            (LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT),
-            "An existing Certbot certificate path would conflict",
+    if (certificate_path is not None or private_key_path is not None):
+        if certificate_path is None or private_key_path is None:
+            raise ValueError("Both certificate_path and private_key_path must be provided")
+        selected_certificate = resolve_certificate(
+            "ip", ip,
+            certificate_path, private_key_path,
         )
-        if WEBROOT.exists() or WEBROOT.is_symlink():
-            raise RuntimeError(f"ACME webroot already exists; refusing to reuse it: {WEBROOT}")
-        nginx_common.create_acme_directories(
-            LE_CONFIG_DIR, LE_WORK_DIR, LE_LOGS_DIR, WEBROOT, created_directories
-        )
-        nginx_common.ensure_paths_absent(
-            (DEPLOY_HOOK, RENEW_SERVICE, RENEW_TIMER),
-            "Refusing to overwrite existing renewal path",
-        )
-        config_manager.install(MANAGED_CONF, render_http_config(ip))
-        created_files.append(MANAGED_CONF)
-        if not nginx_was_active:
-            nginx_started_by_installer = True
-            nginx_enabled_by_installer = not nginx_was_enabled
-            _run([SYSTEMCTL, "enable", "--now", "nginx"])
-        certbot = _install_certbot()
-        _write_atomic(DEPLOY_HOOK, render_deploy_hook(), 0o750)
-        created_files.append(DEPLOY_HOOK)
-        certbot_args = [
+    else:
+        selected_certificate = None
+
+    def validate_issued_certificate(certificate: Path, host: str) -> None:
+        san = _run([
+            OPENSSL, "x509", "-in", str(certificate),
+            "-noout", "-ext", "subjectAltName",
+        ]).stdout
+        if f"IP Address:{host}" not in san:
+            raise RuntimeError(
+                "Issued certificate does not contain the requested IP subjectAltName"
+            )
+
+    def build_certbot_args(certbot: Path) -> list[str]:
+        return [
             str(certbot), *LE_ARGS, "certonly", "--non-interactive",
             "--agree-tos", "--register-unsafely-without-email",
             "--preferred-profile", "shortlived",
             "--webroot", "--webroot-path", str(WEBROOT),
-            "--ip-address", ip,
-            "--deploy-hook", str(DEPLOY_HOOK),
+            "--ip-address", ip, "--deploy-hook", str(DEPLOY_HOOK),
         ]
-        # Exercise HTTP-01 against staging under a separate certificate name,
-        # then request the production certificate under the final IP name.
-        _run([
-            *certbot_args,
-            "--cert-name", "mihomo-ip-staging",
-            "--staging",
-        ], timeout=900)
-        _run([*certbot_args, "--cert-name", ip], timeout=900)
-        _run(
-            [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", "mihomo-ip-staging"],
-            timeout=120,
-        )
-        cert = LE_CONFIG_DIR / "live" / ip / "fullchain.pem"
-        key = LE_CONFIG_DIR / "live" / ip / "privkey.pem"
-        if not cert.is_file() or not key.is_file():
-            raise RuntimeError("Certbot did not create the expected IP certificate and key")
-        san = _run(["/usr/bin/openssl", "x509", "-in", str(cert), "-noout", "-ext", "subjectAltName"]).stdout
-        if f"IP Address:{ip}" not in san:
-            raise RuntimeError("Issued certificate does not contain the requested IP subjectAltName")
-        config_manager.update(MANAGED_CONF, render_https_config(ip, port, ui_path))
-        # Verify the no-SNI IP certificate and the reverse-proxied login page
-        # locally, without depending on external NAT loopback support.
-        _run([
-            "/usr/bin/curl", "--noproxy", "*", "--fail", "--silent",
+
+    def build_probe(use_letsencrypt: bool) -> list[str]:
+        # IP TLS has no SNI; probe the default certificate without NAT loopback.
+        tls_args = _curl_tls_args() if use_letsencrypt else ["--insecure"]
+        return [
+            CURL, *tls_args, "--noproxy", "*", "--fail", "--silent",
             "--show-error", "--output", "/dev/null", "--max-time", "15",
             "--connect-to", f"{ip}:443:127.0.0.1:443",
             f"https://{ip}{ui_path}login",
-        ], timeout=20)
-        renewal_timer_enable_attempted = True
-        _install_renewal_units(certbot, created_files)
-    except Exception:
-        if renewal_timer_enable_attempted:
-            subprocess.run([SYSTEMCTL, "disable", "--now", RENEW_TIMER.name],
-                           check=False, capture_output=True, text=True)
-        if certbot is not None:
-            for cert_name in (ip, "mihomo-ip-staging"):
-                subprocess.run(
-                    [str(certbot), *LE_ARGS, "delete", "--non-interactive", "--cert-name", cert_name],
-                    check=False, capture_output=True, text=True, timeout=120,
-                )
-        if MANAGED_CONF in created_files:
-            config_manager.remove(MANAGED_CONF)
-            created_files.remove(MANAGED_CONF)
-        for created_file in reversed(created_files):
-            created_file.unlink(missing_ok=True)
-        for directory in reversed(created_directories):
-            shutil.rmtree(directory, ignore_errors=True)
-        subprocess.run([SYSTEMCTL, "daemon-reload"], check=False, capture_output=True, text=True)
-        if nginx_started_by_installer:
-            subprocess.run(
-                [SYSTEMCTL, "stop", "nginx"], check=False, capture_output=True, text=True
-            )
-        if nginx_enabled_by_installer:
-            subprocess.run(
-                [SYSTEMCTL, "disable", "nginx"], check=False, capture_output=True, text=True
-            )
-        raise
+        ]
 
-    return MANAGED_CONF
+    return _configure_tls(
+        host=ip, mode="ip",
+        nginx_binary=NGINX, systemctl=SYSTEMCTL, apt_get=APT_GET,
+        managed_conf=MANAGED_CONF,
+        le_config_dir=LE_CONFIG_DIR, le_work_dir=LE_WORK_DIR,
+        le_logs_dir=LE_LOGS_DIR, webroot=WEBROOT,
+        deploy_hook=DEPLOY_HOOK, renew_service=RENEW_SERVICE,
+        renew_timer=RENEW_TIMER, le_args=LE_ARGS, runner=_run,
+        select_certificate=choose_certificate,
+        selected_certificate=selected_certificate,
+        check_topology=lambda: _check_fresh_nginx_topology(_nginx_dump(), ip=ip),
+        render_http=lambda: render_http_config(ip),
+        render_https=lambda **kwargs: render_https_config(
+            ip, port, ui_path, **kwargs
+        ),
+        install_certbot=_install_certbot,
+        build_certbot_args=build_certbot_args,
+        issue_certificate=_issue_ip_certificate,
+        validate_certificate=validate_issued_certificate,
+        build_probe=build_probe,
+        install_renewal=_install_renewal_units,
+        render_deploy_hook=render_deploy_hook,
+        config_manager=NginxConfigManager(),
+    )

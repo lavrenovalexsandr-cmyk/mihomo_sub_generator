@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from .validation import normalize_domain, validate_public_ipv4
+from .settings import NGINX_CONFIG_DIR
 
 
 _UI_PATH = re.compile(r"^/[A-Za-z0-9_-]{24,64}/$")
@@ -85,8 +86,8 @@ class InstallState:
                 raise ValueError(f"{field_name} must be an absolute path")
         if self.nginx_config_file is not None:
             nginx_path = Path(self.nginx_config_file)
-            if nginx_path.parent != Path("/etc/nginx/conf.d") or nginx_path.suffix != ".conf":
-                raise ValueError("nginx_config_file must be a .conf file directly inside /etc/nginx/conf.d")
+            if nginx_path.parent != NGINX_CONFIG_DIR or nginx_path.suffix != ".conf":
+                raise ValueError(f"nginx_config_file must be a .conf file directly inside {NGINX_CONFIG_DIR}")
 
         if self.standard_subscription_path is not None:
             value = self.standard_subscription_path

@@ -49,6 +49,33 @@ def test_https_config_rejects_bad_path_and_port():
         render_https_config("89.125.129.24", 38127, "/bad")
 
 
+def test_local_curl_accepts_untrusted_staging_only(monkeypatch):
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", True)
+    assert nginx_ip._curl_tls_args() == ["--insecure"]
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", False)
+    assert nginx_ip._curl_tls_args() == []
+
+
+def test_ip_certificate_uses_staging_by_default_and_can_switch_to_production(monkeypatch, tmp_path):
+    commands = []
+    monkeypatch.setattr(nginx_ip, "_run", lambda command, **kwargs: commands.append(command))
+    certbot = tmp_path / "certbot"
+    cert_args = [str(certbot), "certonly", "--ip-address", "89.125.129.24"]
+
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", True)
+    nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
+    assert commands[-1] == [
+        *cert_args, "--cert-name", "89.125.129.24", "--staging"
+    ]
+
+    monkeypatch.setattr(nginx_ip.settings, "USE_LETSENCRYPT_STAGING", False)
+    nginx_ip._issue_ip_certificate(certbot, cert_args, "89.125.129.24")
+    assert commands[-1] == [
+        *cert_args, "--cert-name", "89.125.129.24"
+    ]
+    assert len(commands) == 2
+
+
 def test_topology_check_allows_existing_http_only_sites_and_stock_default(tmp_path):
     conf_dir = tmp_path / "conf.d"
     sites = tmp_path / "sites-enabled"
@@ -131,6 +158,7 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
     monkeypatch.setattr(nginx_ip, "SYSTEMCTL", str(systemctl))
     # Keep this test independent of the host running pytest (which may have Nginx installed).
     monkeypatch.setattr(nginx_ip, "_nginx_dump", lambda: "nginx config")
+    monkeypatch.setattr(nginx_ip, "choose_certificate", lambda mode, host: None)
     monkeypatch.setattr(nginx_ip, "_check_fresh_nginx_topology", lambda dump, **kwargs: None)
     monkeypatch.setattr(
         nginx_ip.subprocess, "run",
@@ -152,6 +180,7 @@ def test_rollback_preserves_preexisting_certbot_paths(monkeypatch, tmp_path, con
 
     assert sentinel.read_text() == "pre-existing"
 
+
 def test_deploy_hook_is_a_valid_multiline_shell_script():
     hook = render_deploy_hook()
     assert hook.startswith("#!/bin/sh\n")
@@ -170,3 +199,47 @@ def test_topology_check_allows_additional_http_only_server_blocks(tmp_path):
         conf_dir=conf_dir,
         ip="89.125.129.24",
     )
+
+def test_https_config_accepts_custom_certificate_and_can_disable_acme(tmp_path):
+    certificate = tmp_path / "fullchain.pem"
+    private_key = tmp_path / "privkey.pem"
+    config = render_https_config(
+        "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+        certificate=certificate, private_key=private_key, acme_enabled=False,
+    )
+    assert f"ssl_certificate {certificate};" in config
+    assert f"ssl_certificate_key {private_key};" in config
+    assert "location ^~ /.well-known/acme-challenge/" not in config
+
+
+def test_configure_ip_tls_accepts_preselected_certificate_paths(monkeypatch):
+    selected = object()
+    monkeypatch.setattr(
+        nginx_ip, "resolve_certificate",
+        lambda mode, host, cert, key: selected,
+    )
+    captured = {}
+    monkeypatch.setattr(
+        nginx_ip, "_configure_tls",
+        lambda **kwargs: captured.update(kwargs) or nginx_ip.MANAGED_CONF,
+    )
+
+    result = nginx_ip.configure_ip_tls(
+        "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+        certificate_path="/certs/fullchain.pem",
+        private_key_path="/certs/privkey.pem",
+    )
+
+    assert result == nginx_ip.MANAGED_CONF
+    assert captured["selected_certificate"] is selected
+    assert captured["host"] == "89.125.129.24"
+    assert captured["mode"] == "ip"
+
+
+def test_configure_ip_tls_requires_both_preselected_certificate_paths():
+    with pytest.raises(ValueError, match="Both certificate_path and private_key_path"):
+        nginx_ip.configure_ip_tls(
+            "89.125.129.24", 38127, "/abcdefghijklmnopqrstuvwxyz123456/",
+            certificate_path="/certs/fullchain.pem",
+        )
+
