@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -140,12 +139,7 @@ def test_account_check_does_not_follow_preserved_symlink(monkeypatch, tmp_path):
     outside.write_text("outside")
     link = paths["CONFIG_DIR"] / "app.env"
     link.symlink_to(outside)
-    result = _preflight(paths)
-    user_lookup, group_lookup = _account_lookups()
+    info = ownership._check_node_ownership(link, 4242, 4343)
 
-    checked = ownership.check_account_ownership(
-        result, user_lookup=user_lookup, group_lookup=group_lookup
-    )
-
-    assert checked.uid == 4242
+    assert stat.S_ISLNK(info.st_mode)
     assert link.is_symlink()
