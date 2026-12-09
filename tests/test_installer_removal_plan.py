@@ -160,3 +160,19 @@ def test_install_metadata_is_an_explicit_final_plan_action():
     assert plan.actions[-1].component is None
     assert plan.actions[-1].resource == "installer_state_metadata"
     assert plan.actions[-1].automatic is True
+
+
+def test_removing_app_config_automatically_removes_required_service_unit():
+    plan = build_removal_plan(selection(RemovalComponent.APPLICATION_CONFIG))
+
+    assert plan.requested == frozenset({RemovalComponent.APPLICATION_CONFIG})
+    assert plan.effective == frozenset({
+        RemovalComponent.APPLICATION_CONFIG,
+        RemovalComponent.APPLICATION_SERVICE,
+    })
+    service_action = next(
+        action for action in plan.actions
+        if action.component is RemovalComponent.APPLICATION_SERVICE
+    )
+    assert service_action.automatic is True
+    assert "app.env is required" in service_action.reason
