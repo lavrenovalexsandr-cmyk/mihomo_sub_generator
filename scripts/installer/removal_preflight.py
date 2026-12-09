@@ -43,6 +43,7 @@ def _reject_unsafe_path(path: Path) -> None:
 
 
 def _validate_state_file() -> InstallState:
+    _reject_unsafe_path(CONFIG_DIR)
     if not STATE_FILE.is_file() or STATE_FILE.is_symlink():
         raise RuntimeError(
             f"Installer state was not found or is unsafe at {STATE_FILE}; "
@@ -94,9 +95,6 @@ def resolve_removal_preflight(plan: RemovalPlan) -> RemovalPreflight:
     state = _validate_state_file()
     paths: list[tuple[str, tuple[Path, ...]]] = []
 
-    for root in (INSTALL_DIR, STATE_DIR, CONFIG_DIR):
-        _reject_unsafe_path(root)
-
     for action in plan.actions:
         resource = action.resource
         resolved: tuple[Path, ...] = ()
@@ -144,6 +142,12 @@ def resolve_removal_preflight(plan: RemovalPlan) -> RemovalPreflight:
             raise RuntimeError(f"Unknown removal resource in plan: {resource}")
 
         for path in resolved:
+            if path.is_relative_to(INSTALL_DIR):
+                _reject_unsafe_path(INSTALL_DIR)
+            elif path.is_relative_to(STATE_DIR):
+                _reject_unsafe_path(STATE_DIR)
+            elif path.is_relative_to(CONFIG_DIR):
+                _reject_unsafe_path(CONFIG_DIR)
             _reject_unsafe_path(path)
         paths.append((resource, resolved))
 
