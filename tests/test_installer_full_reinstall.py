@@ -72,6 +72,7 @@ def test_full_preflight_validates_managed_nginx_without_modifying_it(
     config.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
     nginx = tmp_path / "nginx-bin"
     nginx.write_text("nginx")
+    nginx.chmod(0o755)
     monkeypatch.setattr(full_reinstall, "NGINX_CONFIG_DIR", nginx_dir)
     monkeypatch.setattr(full_reinstall, "NGINX", str(nginx))
     monkeypatch.setattr(
@@ -104,6 +105,7 @@ def test_full_preflight_refuses_invalid_nginx_configuration(monkeypatch, tmp_pat
     config.write_text("# Managed by mihomo-sub-generator. Do not edit.\n")
     nginx = tmp_path / "nginx-bin"
     nginx.write_text("nginx")
+    nginx.chmod(0o755)
     monkeypatch.setattr(full_reinstall, "NGINX_CONFIG_DIR", nginx_dir)
     monkeypatch.setattr(full_reinstall, "NGINX", str(nginx))
 
