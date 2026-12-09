@@ -7,6 +7,7 @@ identity remain untouched.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -22,11 +23,16 @@ from .reinstall import (
 from .settings import (
     APT_GET,
     CERTBOT_VENV,
+    DEPLOY_HOOK,
+    LE_CONFIG_DIR,
+    LE_LOGS_DIR,
+    LE_WORK_DIR,
     MANAGED_MARKER,
     NGINX,
     NGINX_CONFIG_DIR,
     RENEW_SERVICE,
     RENEW_TIMER,
+    WEBROOT,
 )
 
 
@@ -149,6 +155,42 @@ def resolve_full_reinstall_preflight(
                 "Certbot renewal service does not reference this installation's managed Certbot; "
                 "refusing to overwrite an unfamiliar unit"
             )
+
+        for directory, label in (
+            (LE_CONFIG_DIR, "Let's Encrypt configuration/certificates"),
+            (LE_WORK_DIR, "Let's Encrypt work directory"),
+            (LE_LOGS_DIR, "Let's Encrypt logs directory"),
+            (WEBROOT, "ACME webroot"),
+        ):
+            if directory.is_symlink() or not directory.is_dir():
+                raise RuntimeError(
+                    f"Certbot renewal is configured but {label} is missing or unsafe: {directory}"
+                )
+
+        hook_text = _regular_file(DEPLOY_HOOK, "Certificate deploy hook")
+        if not hook_text.strip() or not os.access(DEPLOY_HOOK, os.X_OK):
+            raise RuntimeError(
+                "Certbot renewal is configured but the certificate deploy hook is empty or not executable"
+            )
+
+        live_dir = LE_CONFIG_DIR / "live" / application.state.access_host
+        certificate = live_dir / "fullchain.pem"
+        private_key = live_dir / "privkey.pem"
+        for path, label in (
+            (certificate, "Let's Encrypt full-chain certificate"),
+            (private_key, "Let's Encrypt private key"),
+        ):
+            # Certbot's live/ entries are expected to be symlinks into archive/.
+            # Resolve them and ensure they remain inside this managed lineage.
+            try:
+                resolved = path.resolve(strict=True)
+                resolved.relative_to(LE_CONFIG_DIR.resolve(strict=True))
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(
+                    f"Certbot renewal is configured but {label} is missing or escapes the managed directory: {path}"
+                ) from exc
+            if not resolved.is_file():
+                raise RuntimeError(f"{label} is not a regular file: {path}")
 
     return FullReinstallPreflight(
         application=application,
