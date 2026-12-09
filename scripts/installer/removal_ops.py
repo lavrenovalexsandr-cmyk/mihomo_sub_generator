@@ -45,6 +45,15 @@ def _assert_no_mount_points(path: Path) -> None:
         pending.extend(children)
 
 
+def validate_removal_path(path: Path) -> None:
+    """Recheck a preflight-approved resource immediately before execution."""
+    path = Path(path)
+    if path.is_symlink():
+        raise RuntimeError(f"Validated resource changed into a symlink: {path}")
+    if path.exists():
+        _assert_no_mount_points(path)
+
+
 def remove_path(path: Path) -> None:
     """Remove only the named path; never follow symlinks or cross mount points."""
     path = Path(path)
