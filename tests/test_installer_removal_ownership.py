@@ -163,3 +163,40 @@ def test_account_check_does_not_follow_preserved_symlink(monkeypatch, tmp_path):
 
     assert stat.S_ISLNK(info.st_mode)
     assert link.is_symlink()
+
+
+
+def test_temporary_runtime_service_is_still_retained_for_account_ownership_check(
+    monkeypatch, tmp_path
+):
+    paths = _configure(monkeypatch, tmp_path)
+    unit = paths["UNIT_FILE"]
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(
+        f"[Service]\nUser={ownership.APP_NAME}\n"
+        f"WorkingDirectory={paths['INSTALL_DIR']}\n"
+    )
+    result = _preflight(paths)
+
+    assert result.runtime_service_path == unit
+    assert all(unit not in selected for _resource, selected in result.paths)
+
+    original_lstat = Path.lstat
+
+    def fake_lstat(path):
+        info = original_lstat(path)
+        if path == unit:
+            return SimpleNamespace(
+                st_uid=4242,
+                st_gid=0,
+                st_mode=stat.S_IFREG | 0o644,
+            )
+        return info
+
+    monkeypatch.setattr(Path, "lstat", fake_lstat)
+    user_lookup, group_lookup = _account_lookups()
+
+    with pytest.raises(RuntimeError, match="retained resource is owned"):
+        ownership.check_account_ownership(
+            result, user_lookup=user_lookup, group_lookup=group_lookup
+        )
