@@ -76,7 +76,7 @@ def _preflight(paths):
 
 def _account_lookups(uid=4242, gid=4343):
     return (
-        lambda _name: SimpleNamespace(pw_uid=uid),
+        lambda _name: SimpleNamespace(pw_uid=uid, pw_gid=gid),
         lambda _name: SimpleNamespace(gr_gid=gid),
     )
 
@@ -197,6 +197,19 @@ def test_temporary_runtime_service_is_still_retained_for_account_ownership_check
     user_lookup, group_lookup = _account_lookups()
 
     with pytest.raises(RuntimeError, match="retained resource is owned"):
+        ownership.check_account_ownership(
+            result, user_lookup=user_lookup, group_lookup=group_lookup
+        )
+
+
+
+def test_account_check_rejects_non_private_group(monkeypatch, tmp_path):
+    paths = _configure(monkeypatch, tmp_path)
+    result = _preflight(paths)
+    user_lookup = lambda _name: SimpleNamespace(pw_uid=4242, pw_gid=9999)
+    group_lookup = lambda _name: SimpleNamespace(gr_gid=4343)
+
+    with pytest.raises(RuntimeError, match="not the account's private primary group"):
         ownership.check_account_ownership(
             result, user_lookup=user_lookup, group_lookup=group_lookup
         )
