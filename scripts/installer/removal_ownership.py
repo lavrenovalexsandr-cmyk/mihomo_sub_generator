@@ -159,6 +159,11 @@ def check_account_ownership(
         return AccountOwnershipCheck(uid=None, gid=None, empty_parent_directories=())
     uid = account.pw_uid if account is not None else None
     gid = group.gr_gid if group is not None else None
+    if account is not None and group is not None and account.pw_gid != group.gr_gid:
+        raise RuntimeError(
+            f"Cannot remove system account {APP_NAME}: the named group is not "
+            "the account's private primary group"
+        )
     selected_paths = tuple(
         path
         for _resource, paths in preflight.paths
