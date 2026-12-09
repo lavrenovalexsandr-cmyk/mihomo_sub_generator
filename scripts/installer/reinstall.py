@@ -23,7 +23,6 @@ from .removal_ops import (
     validate_removal_path,
 )
 from .settings import (
-    APP_NAME,
     CONFIG_DIR,
     ENV_FILE,
     INSTALL_DIR,
@@ -54,6 +53,7 @@ class ReinstallResult:
     """Outcome of a successful reinstall."""
 
     preserved: tuple[str, ...]
+    warnings: tuple[str, ...] = ()
 
 
 def _require_regular_file(path: Path, label: str) -> None:
@@ -85,6 +85,7 @@ def resolve_reinstall_preflight(
     _require_directory(INSTALL_DIR, "Application installation directory")
     _require_directory(STATE_DIR, "Application data directory")
     _require_directory(CONFIG_DIR, "Application configuration directory")
+    _require_directory(UNIT_FILE.parent, "systemd unit directory")
     _require_regular_file(STATE_FILE, "Installer state")
     _require_regular_file(ENV_FILE, "Application configuration")
 
@@ -246,7 +247,13 @@ def execute_partial_reinstall(
         waiter(validated.state.internal_port, log)
 
         log("Stage 5/5: remove rollback copies")
-        shutil.rmtree(stage_dir)
+        cleanup_warnings = ()
+        try:
+            shutil.rmtree(stage_dir)
+        except OSError as cleanup_exc:
+            cleanup_warnings = (
+                f"Reinstall succeeded, but rollback copies remain at {stage_dir}: {cleanup_exc}",
+            )
         return ReinstallResult(
             preserved=(
                 "SQLite database",
@@ -257,7 +264,8 @@ def execute_partial_reinstall(
                 "Certbot and local Let's Encrypt certificates",
                 "managed and unrelated Nginx configuration",
                 "firewall rules and system packages",
-            )
+            ),
+            warnings=cleanup_warnings,
         )
     except Exception as exc:
         log("Reinstall failed; restoring the previous application files")
