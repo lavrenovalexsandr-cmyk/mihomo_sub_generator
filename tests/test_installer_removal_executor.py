@@ -169,6 +169,8 @@ def test_nested_mount_point_blocks_directory_deletion_before_contents_change(
     assert "mount point" in report.errors[0]
     assert nested_mount.is_dir()
     assert (nested_mount / "keep").read_text() == "mounted data"
+    assert paths["application_systemd_unit"][0].exists()
+    assert calls == []
 
 
 def test_unsupported_infrastructure_plan_is_rejected_before_any_mutation(tmp_path):
@@ -214,3 +216,44 @@ def test_executor_rejects_resource_replaced_by_symlink_after_preflight(tmp_path)
     assert "symlink" in report.errors[0]
     assert env.is_symlink()
     assert outside.read_text() == "must remain"
+
+
+
+def test_preflight_mapping_error_prevents_all_mutations(tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_FILES)
+    original_paths_for = validated.preflight.paths_for
+    validated.preflight.paths_for = lambda resource: (
+        () if resource == "application_templates" else original_paths_for(resource)
+    )
+
+    report = removal_executor.execute_application_removal(
+        validated, runner=lambda *args, **kwargs: pytest.fail("must not run")
+    )
+
+    assert not report.completed
+    assert "application_templates" in report.errors[0]
+    assert all(path.exists() for values in paths.values() for path in values)
+
+
+def test_systemd_reload_failure_is_reported_as_warning(monkeypatch, tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_SERVICE)
+    monkeypatch.setattr(removal_executor, "SYSTEMCTL", "/test/systemctl")
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 3, "", "")
+        if command[1:3] == ["is-enabled", "--quiet"]:
+            return subprocess.CompletedProcess(command, 0, "", "")
+        if command[1:2] == ["daemon-reload"]:
+            return subprocess.CompletedProcess(command, 1, "", "reload failed")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    report = removal_executor.execute_application_removal(validated, runner=runner)
+
+    assert report.completed
+    assert not paths["application_systemd_unit"][0].exists()
+    assert report.warnings == (
+        "Could not reload systemd unit definitions: reload failed",
+    )
