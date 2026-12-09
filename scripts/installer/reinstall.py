@@ -18,6 +18,7 @@ from typing import Callable
 from . import deployment
 from .removal_ops import (
     reload_systemd,
+    run_command,
     start_unit,
     stop_unit_temporarily,
     validate_removal_path,
@@ -163,6 +164,14 @@ def execute_partial_reinstall(
 ) -> ReinstallResult:
     """Replace application code/venv/unit with rollback while preserving data."""
     log = logger
+    enabled_result = run_command(
+        [SYSTEMCTL, "is-enabled", "--quiet", f"{SERVICE_NAME}.service"],
+        runner=runner,
+    )
+    if enabled_result.returncode not in {0, 1, 4}:
+        detail = (enabled_result.stderr or enabled_result.stdout or "systemctl is-enabled failed").strip()
+        raise RuntimeError(f"Cannot determine the application service enablement state: {detail}")
+    enabled_before = enabled_result.returncode == 0
     active_before = stop_unit_temporarily(
         f"{SERVICE_NAME}.service", runner=runner, systemctl=SYSTEMCTL
     )
@@ -309,6 +318,14 @@ def execute_partial_reinstall(
         reload_warning = reload_systemd(runner=runner, systemctl=SYSTEMCTL)
         if reload_warning:
             rollback_errors.append(reload_warning)
+
+        if not enabled_before:
+            disable_result = run_command(
+                [SYSTEMCTL, "disable", f"{SERVICE_NAME}.service"],
+                runner=runner,
+            )
+            if disable_result.returncode not in {0, 1, 4}:
+                rollback_errors.append("could not restore the previous disabled service state")
 
         if active_before:
             try:
