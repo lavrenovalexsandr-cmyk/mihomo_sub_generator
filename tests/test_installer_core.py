@@ -336,16 +336,16 @@ def test_unified_menu_exits_from_nested_menu(monkeypatch):
     assert core._run_menu("Main menu", core.MAIN_MENU) == "exit"
 
 
-def test_unified_menu_handles_invalid_and_unimplemented_choices(monkeypatch, capsys):
-    answers = iter(["invalid", "2", "1", "0", "1"])
+def test_unified_menu_handles_invalid_choice_and_full_reinstall_is_available(monkeypatch, capsys):
+    answers = iter(["invalid", "2", "0", "1"])
     monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
 
     assert core._run_menu("Main menu", core.MAIN_MENU) == "install"
     captured = capsys.readouterr()
     output = captured.out + captured.err
     assert "Invalid choice" in output
-    assert "[not implemented]" in output
-    assert "Full reinstall is not implemented yet." in output
+    assert "Full reinstall" in output
+    assert "[not implemented]" not in output
 
 
 def test_partial_removal_menu_item_is_implemented():
@@ -483,13 +483,14 @@ def test_partial_removal_menu_explains_account_removal_requirements(monkeypatch,
 
 
 
-def test_partial_reinstall_menu_item_is_implemented_and_full_remains_separate():
+def test_full_and_partial_reinstall_menu_items_are_implemented_separately():
     reinstall_menu = next(item for item in core.MAIN_MENU if item.label == "Reinstall")
     full = next(item for item in reinstall_menu.children if item.action == "reinstall_full")
     partial = next(item for item in reinstall_menu.children if item.action == "reinstall_partial")
 
-    assert not full.implemented
+    assert full.implemented
     assert partial.implemented
+    assert "preserve data" in full.label.lower()
     assert "preserve data" in partial.label.lower()
 
 
@@ -545,3 +546,70 @@ def test_unified_menu_returns_partial_reinstall_action(monkeypatch):
     monkeypatch.setattr(core, "ask", lambda _prompt: next(answers))
 
     assert core._run_menu("Main menu", core.MAIN_MENU) == "reinstall_partial"
+
+
+
+
+def test_full_reinstall_requires_exact_confirmation_before_execution(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    validated = SimpleNamespace(
+        application=SimpleNamespace(state=SimpleNamespace(internal_port=38127)),
+        install_python_venv=False,
+        managed_nginx_config=None,
+        certbot_renewal_configured=False,
+    )
+    monkeypatch.setattr(core, "resolve_full_reinstall_preflight", lambda _source: validated)
+    monkeypatch.setattr(core, "ask", lambda _prompt: "REINSTALL")
+    monkeypatch.setattr(
+        core, "execute_full_reinstall",
+        lambda _value: pytest.fail("full reinstall must require exact confirmation"),
+    )
+
+    core._run_full_reinstall(tmp_path)
+
+    output = capsys.readouterr().out
+    assert "FULL REINSTALL" in output
+    assert "SQLite database" in output
+    assert "app.env" in output
+    assert "no changes were made" in output
+
+
+def test_full_reinstall_executes_after_exact_confirmation(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    validated = SimpleNamespace(
+        application=SimpleNamespace(state=SimpleNamespace(internal_port=38127)),
+        install_python_venv=True,
+        managed_nginx_config=None,
+        certbot_renewal_configured=True,
+    )
+    monkeypatch.setattr(core, "resolve_full_reinstall_preflight", lambda _source: validated)
+    monkeypatch.setattr(core, "ask", lambda _prompt: "FULL REINSTALL")
+    result = SimpleNamespace(
+        preserved=("SQLite database", "app.env secrets"),
+        repaired=("python3-venv installed",),
+        warnings=(),
+    )
+    calls = []
+    monkeypatch.setattr(
+        core, "execute_full_reinstall",
+        lambda value: calls.append(value) or result,
+    )
+
+    core._run_full_reinstall(tmp_path)
+
+    assert calls == [validated]
+    output = capsys.readouterr().out
+    assert "Full Reinstall completed" in output
+    assert "python3-venv installed" in output
+    assert "Certbot renewal service, timer" in output
+
+
+def test_unified_menu_returns_full_reinstall_action(monkeypatch):
+    answers = iter(["2", "1"])
+    monkeypatch.setattr(core, "ask", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "reinstall_full"
