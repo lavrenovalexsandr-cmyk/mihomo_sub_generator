@@ -88,7 +88,7 @@ def format_removal_preview(validated: ValidatedRemoval) -> str:
         lines.extend(("", "  REMOVE LAST: Installer metadata (install.json)"))
 
     runtime_dependent = any(
-        component.value in {"application_data", "application_config"}
+        component.value == "application_data"
         for component in plan.effective
     )
     service_removed = any(
@@ -97,8 +97,8 @@ def format_removal_preview(validated: ValidatedRemoval) -> str:
     if runtime_dependent and not service_removed:
         lines.extend((
             "",
-            "  SERVICE: temporarily stopped while data/configuration is removed",
-            "  SERVICE: restarted if it was active, unless app.env is removed",
+            "  SERVICE: temporarily stopped while application data is removed",
+            "  SERVICE: restarted afterward if it was active",
         ))
 
     if validated.account_ownership is not None:
