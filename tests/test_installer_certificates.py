@@ -141,3 +141,37 @@ def test_resolve_certificate_rejects_missing_preselected_paths(tmp_path):
             "domain", "panel.example.com", cert, key,
             runner=_certificate_runner(san="DNS:panel.example.com"),
         )
+
+
+def test_validate_certificate_accepts_exact_ip_san_and_matching_key(tmp_path):
+    cert = tmp_path / "fullchain.pem"
+    key = tmp_path / "privkey.pem"
+    cert.touch()
+    key.touch()
+
+    certificates.validate_certificate(
+        "ip", "203.0.113.10", cert, key,
+        runner=_certificate_runner(san="IP Address:203.0.113.10"),
+    )
+
+
+def test_choose_certificate_without_matches_supports_custom_pair(monkeypatch, tmp_path):
+    cert = tmp_path / "fullchain.pem"
+    key = tmp_path / "privkey.pem"
+    cert.touch()
+    key.touch()
+    monkeypatch.setattr(certificate_selection, "find_matching_certificates", lambda mode, host: [])
+    monkeypatch.setattr(certificate_selection, "validate_certificate", lambda mode, host, certificate, private_key: None)
+    answers = iter(["2", str(cert), str(key)])
+    monkeypatch.setattr(certificate_selection, "ask", lambda prompt: next(answers))
+
+    selected = certificate_selection.choose_certificate("ip", "203.0.113.10")
+
+    assert selected == certificates.Certificate(cert, key, "custom certificate")
+
+
+def test_choose_certificate_without_matches_defaults_to_letsencrypt(monkeypatch):
+    monkeypatch.setattr(certificate_selection, "find_matching_certificates", lambda mode, host: [])
+    monkeypatch.setattr(certificate_selection, "ask", lambda prompt: "")
+    assert certificate_selection.choose_certificate("domain", "panel.example.com") is None
+
