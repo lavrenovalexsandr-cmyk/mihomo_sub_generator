@@ -109,7 +109,10 @@ def test_full_preflight_refuses_invalid_nginx_configuration(monkeypatch, tmp_pat
     with pytest.raises(RuntimeError, match="Existing Nginx configuration is invalid"):
         full_reinstall.resolve_full_reinstall_preflight(
             tmp_path,
-            runner=lambda command, **kwargs: _completed(command, 1, stderr="syntax error"),
+            runner=lambda command, **kwargs: (
+                _completed(command) if command[1:3] == ["-m", "ensurepip"]
+                else _completed(command, 1, stderr="syntax error")
+            ),
             application_preflight=lambda _source: _app(
                 SimpleNamespace(nginx_config_file=str(config), internal_port=38127)
             ),
@@ -244,3 +247,67 @@ def test_full_execution_stops_before_reinstall_when_apt_repair_fails(monkeypatch
             ),
         )
     assert calls == [["/usr/bin/apt-get", "update"]]
+
+
+
+def test_full_preflight_rejects_unrelated_python_probe_failure(tmp_path):
+    with pytest.raises(RuntimeError, match="Could not verify Python virtualenv support"):
+        full_reinstall.resolve_full_reinstall_preflight(
+            tmp_path,
+            runner=lambda command, **kwargs: _completed(
+                command, 1, stderr="permission denied"
+            ),
+            application_preflight=lambda _source: _app(),
+            python_executable="/usr/bin/python3",
+        )
+
+
+def test_full_preflight_accepts_intact_certbot_renewal_integration(
+    monkeypatch, tmp_path
+):
+    service = tmp_path / "renew.service"
+    timer = tmp_path / "renew.timer"
+    certbot_root = tmp_path / "certbot"
+    certbot = certbot_root / "bin" / "certbot"
+    certbot.parent.mkdir(parents=True)
+    certbot.write_text("#!/bin/sh\\necho certbot 5.4\\n")
+    service.write_text(f"[Service]\\nExecStart={certbot} renew --quiet\\n")
+    timer.write_text("[Timer]\\nOnCalendar=daily\\n")
+    monkeypatch.setattr(full_reinstall, "RENEW_SERVICE", service)
+    monkeypatch.setattr(full_reinstall, "RENEW_TIMER", timer)
+    monkeypatch.setattr(full_reinstall, "CERTBOT_VENV", certbot_root)
+
+    validated = full_reinstall.resolve_full_reinstall_preflight(
+        tmp_path,
+        runner=lambda command, **kwargs: _completed(command),
+        application_preflight=lambda _source: _app(),
+        python_executable="/usr/bin/python3",
+    )
+
+    assert validated.certbot_renewal_configured
+    assert service.read_text().startswith("[Service]")
+    assert timer.read_text().startswith("[Timer]")
+
+
+def test_full_execution_reports_additive_package_if_application_refresh_fails(
+    monkeypatch
+):
+    monkeypatch.setattr(full_reinstall, "APT_GET", "/usr/bin/apt-get")
+    validated = full_reinstall.FullReinstallPreflight(
+        application="application",
+        install_python_venv=True,
+        managed_nginx_config=None,
+        certbot_renewal_configured=False,
+    )
+
+    def runner(command, **kwargs):
+        return _completed(command)
+
+    with pytest.raises(RuntimeError, match="remains installed"):
+        full_reinstall.execute_full_reinstall(
+            validated,
+            runner=runner,
+            partial_executor=lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                RuntimeError("application transaction failed")
+            ),
+        )
