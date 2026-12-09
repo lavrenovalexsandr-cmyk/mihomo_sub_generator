@@ -1,4 +1,4 @@
-"""Shared certificate discovery, validation and interactive selection."""
+"""Certificate discovery, validation and explicit path resolution."""
 from __future__ import annotations
 
 import re
@@ -89,7 +89,6 @@ def validate_certificate(
         raise ValueError("The private key does not match the selected certificate")
 
 
-
 def resolve_certificate(
     mode: str,
     host: str,
@@ -105,6 +104,7 @@ def resolve_certificate(
         mode, host, certificate_path, private_key_path, runner=runner,
     )
     return Certificate(certificate_path, private_key_path, "preselected certificate")
+
 
 def find_matching_certificates(
     mode: str,
