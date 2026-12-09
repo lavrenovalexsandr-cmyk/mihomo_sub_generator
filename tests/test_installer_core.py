@@ -346,3 +346,115 @@ def test_unified_menu_handles_invalid_and_unimplemented_choices(monkeypatch, cap
     assert "Invalid choice" in output
     assert "[not implemented]" in output
     assert "Full reinstall is not implemented yet." in output
+
+
+def test_partial_removal_menu_item_is_implemented():
+    remove_menu = next(item for item in core.MAIN_MENU if item.label == "Remove")
+    partial = next(item for item in remove_menu.children if item.action == "remove_partial")
+    assert partial.implemented
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("1,3", {core.RemovalComponent.APPLICATION_FILES, core.RemovalComponent.APPLICATION_DATA}),
+        ("2, 5", {core.RemovalComponent.APPLICATION_SERVICE, core.RemovalComponent.NGINX_CONFIG}),
+        ("6,5,6", {core.RemovalComponent.LETS_ENCRYPT, core.RemovalComponent.NGINX_CONFIG}),
+    ],
+)
+def test_partial_removal_selection_parses_component_numbers(monkeypatch, answer, expected):
+    monkeypatch.setattr(core, "ask", lambda _prompt: answer)
+    selection = core._ask_partial_removal_selection()
+    assert selection.components == frozenset(expected)
+
+
+def test_partial_removal_selection_can_be_cancelled(monkeypatch, capsys):
+    monkeypatch.setattr(core, "ask", lambda _prompt: "q")
+    assert core._ask_partial_removal_selection() is None
+    assert "cancelled" in capsys.readouterr().out.lower()
+
+
+def test_partial_removal_selection_reprompts_after_invalid_input(monkeypatch, capsys):
+    answers = iter(["1,,3", "0", "1,3"])
+    monkeypatch.setattr(core, "ask", lambda _prompt: next(answers))
+    selection = core._ask_partial_removal_selection()
+    assert selection.components == frozenset({
+        core.RemovalComponent.APPLICATION_FILES,
+        core.RemovalComponent.APPLICATION_DATA,
+    })
+    assert "Invalid selection" in capsys.readouterr().err
+
+
+def test_partial_removal_requires_exact_confirmation_before_execution(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    monkeypatch.setattr(
+        core, "_ask_partial_removal_selection",
+        lambda: core.RemovalSelection(frozenset({core.RemovalComponent.APPLICATION_DATA})),
+    )
+    validated = SimpleNamespace(plan=SimpleNamespace())
+    monkeypatch.setattr(core, "validate_removal_selection", lambda selection: validated)
+    monkeypatch.setattr(core, "format_removal_preview", lambda value: "PREVIEW")
+    monkeypatch.setattr(core, "ask", lambda _prompt: "REMOVE")
+    monkeypatch.setattr(
+        core, "execute_application_removal",
+        lambda value: pytest.fail("executor must not run without exact confirmation"),
+    )
+
+    core._run_partial_removal()
+
+    output = capsys.readouterr().out
+    assert "PREVIEW" in output
+    assert "no changes were made" in output
+
+
+def test_partial_removal_executes_only_after_exact_confirmation(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    selection = core.RemovalSelection(frozenset({core.RemovalComponent.APPLICATION_DATA}))
+    monkeypatch.setattr(core, "_ask_partial_removal_selection", lambda: selection)
+    validated = SimpleNamespace(plan=SimpleNamespace())
+    monkeypatch.setattr(core, "validate_removal_selection", lambda value: validated)
+    monkeypatch.setattr(core, "format_removal_preview", lambda value: "PREVIEW")
+    monkeypatch.setattr(core, "ask", lambda _prompt: "REMOVE SELECTED")
+    report = SimpleNamespace(
+        removed_resources=("sqlite_database", "generated_files"),
+        preserved_resources=("application_files",),
+        warnings=(),
+        errors=(),
+        completed=True,
+    )
+    calls = []
+    monkeypatch.setattr(
+        core, "execute_application_removal",
+        lambda value: calls.append(value) or report,
+    )
+
+    core._run_partial_removal()
+
+    assert calls == [validated]
+    output = capsys.readouterr().out
+    assert "sqlite_database" in output
+    assert "Partial removal completed." in output
+
+
+def test_partial_removal_validation_failure_never_executes(monkeypatch, capsys):
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    monkeypatch.setattr(
+        core, "_ask_partial_removal_selection",
+        lambda: core.RemovalSelection(frozenset({core.RemovalComponent.LETS_ENCRYPT})),
+    )
+    monkeypatch.setattr(
+        core, "validate_removal_selection",
+        lambda selection: (_ for _ in ()).throw(ValueError("select both components")),
+    )
+    monkeypatch.setattr(
+        core, "execute_application_removal",
+        lambda value: pytest.fail("executor must not run after validation failure"),
+    )
+
+    core._run_partial_removal()
+
+    assert "select both components" in capsys.readouterr().err
