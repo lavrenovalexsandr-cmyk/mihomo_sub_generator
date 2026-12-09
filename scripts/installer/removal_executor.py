@@ -92,12 +92,12 @@ def execute_application_removal(
             resolved_paths[action.resource] = paths
 
         if needs_temporary_stop:
-            runtime_paths = validated.preflight.paths_for("application_service_runtime")
-            if len(runtime_paths) != 1:
+            runtime_path = validated.preflight.runtime_service_path
+            if runtime_path is None:
                 raise RuntimeError(
                     "Application service path is missing from the data/config preflight"
                 )
-            validate_removal_path(runtime_paths[0])
+            validate_removal_path(runtime_path)
     except Exception as exc:
         return RemovalReport(
             preserved_resources=_preserved_components(validated),
