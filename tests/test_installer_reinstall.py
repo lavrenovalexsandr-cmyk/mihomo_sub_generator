@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.installer import deployment, reinstall
+from scripts.installer import core, deployment, reinstall
 from scripts.installer.state import InstallState, save_state
 
 
@@ -28,7 +28,10 @@ def _patch_paths(monkeypatch, root):
         "SERVICE_GROUP": "mihomo-sub-generator",
     }
     for name, value in paths.items():
-        monkeypatch.setattr(reinstall, name, value)
+        if hasattr(reinstall, name):
+            monkeypatch.setattr(reinstall, name, value)
+        if hasattr(core, name):
+            monkeypatch.setattr(core, name, value)
     monkeypatch.setattr(deployment.os, "chown", lambda *args: None)
     monkeypatch.setattr(deployment.os, "chmod", lambda *args: None)
     return paths
@@ -198,7 +201,11 @@ def test_partial_reinstall_rolls_back_old_code_venv_and_unit_on_health_failure(
     assert (paths["INSTALL_DIR"] / "templates" / "by_Lavrenov.yaml").read_text() == "old template"
     assert (paths["INSTALL_DIR"] / "requirements.txt").read_text() == "old dependency"
     assert (paths["INSTALL_DIR"] / ".venv" / "old-marker").read_text() == "old venv"
-    assert "old dependency" not in paths["UNIT_FILE"].read_text()
+    assert paths["UNIT_FILE"].read_text() == (
+        "[Service]\\nUser=mihomo-sub-generator\\nGroup=mihomo-sub-generator\\n"
+        f"WorkingDirectory={paths['INSTALL_DIR']}\\n"
+        f"EnvironmentFile={paths['ENV_FILE']}\\n"
+    )
     assert paths["ENV_FILE"].read_text().startswith("APP_ADMIN_USERNAME=admin")
     assert (paths["STATE_DIR"] / "app.sqlite3").read_text() == "sqlite bytes"
     assert not list(paths["INSTALL_DIR"].glob(".reinstall-*"))
