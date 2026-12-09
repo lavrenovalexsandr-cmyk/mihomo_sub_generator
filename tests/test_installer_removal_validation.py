@@ -135,3 +135,18 @@ def test_preview_shows_successful_account_check():
     assert "UID: 4242" in preview
     assert "GID: 4343" in preview
     assert "/opt/app" in preview
+
+
+
+def test_preview_explains_temporary_service_stop_for_data_removal():
+    validated = removal_validation.ValidatedRemoval(
+        plan=removal_validation.build_removal_plan(
+            _selection(RemovalComponent.APPLICATION_DATA)
+        ),
+        preflight=SimpleNamespace(paths=()),
+    )
+
+    preview = removal_validation.format_removal_preview(validated)
+
+    assert "temporarily stopped while data/configuration is removed" in preview
+    assert "restarted if it was active, unless app.env is removed" in preview
