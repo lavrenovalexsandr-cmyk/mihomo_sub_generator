@@ -202,9 +202,9 @@ def test_partial_reinstall_rolls_back_old_code_venv_and_unit_on_health_failure(
     assert (paths["INSTALL_DIR"] / "requirements.txt").read_text() == "old dependency"
     assert (paths["INSTALL_DIR"] / ".venv" / "old-marker").read_text() == "old venv"
     assert paths["UNIT_FILE"].read_text() == (
-        "[Service]\\nUser=mihomo-sub-generator\\nGroup=mihomo-sub-generator\\n"
-        f"WorkingDirectory={paths['INSTALL_DIR']}\\n"
-        f"EnvironmentFile={paths['ENV_FILE']}\\n"
+        "[Service]\nUser=mihomo-sub-generator\nGroup=mihomo-sub-generator\n"
+        f"WorkingDirectory={paths['INSTALL_DIR']}\n"
+        f"EnvironmentFile={paths['ENV_FILE']}\n"
     )
     assert paths["ENV_FILE"].read_text().startswith("APP_ADMIN_USERNAME=admin")
     assert (paths["STATE_DIR"] / "app.sqlite3").read_text() == "sqlite bytes"
