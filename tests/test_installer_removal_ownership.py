@@ -226,3 +226,24 @@ def test_account_check_rejects_group_with_other_members(monkeypatch, tmp_path):
         ownership.check_account_ownership(
             result, user_lookup=user_lookup, group_lookup=group_lookup
         )
+
+
+
+def test_account_check_rejects_group_used_as_another_accounts_primary_group(
+    monkeypatch, tmp_path
+):
+    paths = _configure(monkeypatch, tmp_path)
+    result = _preflight(paths)
+    user_lookup, group_lookup = _account_lookups()
+    passwd_lookup = lambda: [
+        SimpleNamespace(pw_name="mihomo-sub-generator", pw_gid=4343),
+        SimpleNamespace(pw_name="other-service", pw_gid=4343),
+    ]
+
+    with pytest.raises(RuntimeError, match="primary group of other accounts"):
+        ownership.check_account_ownership(
+            result,
+            user_lookup=user_lookup,
+            group_lookup=group_lookup,
+            passwd_lookup=passwd_lookup,
+        )
