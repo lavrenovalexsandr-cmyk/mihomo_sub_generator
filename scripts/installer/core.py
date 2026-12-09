@@ -730,8 +730,9 @@ def main() -> int:
 
             print()
             warning("WARNING: this permanently removes the generator, its database and generated files,")
-            warning("its local Let's Encrypt certificates, Certbot data and managed Nginx configuration.")
-            print("The Nginx package, unrelated Nginx sites and firewall rules will be preserved.")
+            warning("app.env secrets, local Let's Encrypt certificates, Certbot data, managed Nginx configuration,")
+            warning("and the dedicated application system user/private group (if ownership checks pass).")
+            print("The Nginx package, unrelated Nginx sites, firewall rules and system packages will be preserved.")
             if ask('Type "REMOVE" to confirm complete removal: ').strip() != "REMOVE":
                 warning("Removal cancelled.")
                 continue
