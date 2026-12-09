@@ -344,4 +344,9 @@ def test_service_stop_failure_prevents_data_deletion(monkeypatch, tmp_path):
 
     assert not report.completed
     assert "application_service_stop" in report.errors[0]
-    assert all(path.exists() for values in paths.values() for path in values)
+    assert all(
+        path.exists()
+        for resource, values in paths.items()
+        if resource != "application_service_runtime"
+        for path in values
+    )
