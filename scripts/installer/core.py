@@ -41,6 +41,7 @@ from .state import InstallState, save_state
 from .nginx_config import NginxConfigManager
 from .remove import remove_installation
 from .reinstall import execute_partial_reinstall, resolve_reinstall_preflight
+from .full_reinstall import execute_full_reinstall, resolve_full_reinstall_preflight
 from .removal_executor import execute_application_removal
 from .removal_plan import RemovalComponent, RemovalSelection
 from .removal_validation import (
@@ -495,8 +496,7 @@ MAIN_MENU: tuple[MenuItem, ...] = (
     MenuItem(
         "Reinstall",
         children=(
-            MenuItem("Full reinstall", action="reinstall_full", implemented=False,
-                     unavailable_message="Full reinstall is not implemented yet."),
+            MenuItem("Full reinstall (refresh complete managed stack; preserve data and TLS)", action="reinstall_full"),
             MenuItem("Partial reinstall (preserve data, config and certificates)", action="reinstall_partial"),
         ),
     ),
@@ -615,6 +615,66 @@ def _ask_partial_removal_selection() -> RemovalSelection | None:
             return RemovalSelection(frozenset(selected))
         except ValueError:
             error("Invalid selection. Enter comma-separated component numbers, or q to cancel.")
+
+
+def _run_full_reinstall(source_dir: Path) -> None:
+    """Refresh the full managed application stack while preserving persistent resources."""
+    if not _installation_present():
+        warning("No installation was detected; Full Reinstall requires an existing installation.")
+        return
+
+    try:
+        validated = resolve_full_reinstall_preflight(source_dir)
+    except Exception as exc:
+        error(f"Full Reinstall preflight failed: {exc.__class__.__name__}: {exc}")
+        return
+
+    print()
+    print("Full Reinstall plan:")
+    print(f"  REPLACE: application code, templates, requirements and Python virtualenv in {INSTALL_DIR}")
+    print(f"  RECREATE: application systemd unit; keep the existing listener port {validated.application.state.internal_port}")
+    if validated.install_python_venv:
+        print("  REPAIR: install python3-venv because the active system Python lacks ensurepip support")
+    else:
+        print("  KEEP: existing system Python/venv support; no APT package changes")
+    if validated.managed_nginx_config:
+        print(f"  VERIFY ONLY: managed Nginx config ({validated.managed_nginx_config}) with nginx -t")
+    else:
+        print("  KEEP: existing external/manual web access configuration; no Nginx changes")
+    if validated.certbot_renewal_configured:
+        print("  VERIFY/PRESERVE: existing Certbot renewal service, timer and local certificates")
+    else:
+        print("  PRESERVE: existing certificate paths and external certificate management; no Certbot setup")
+    print("  PRESERVE: SQLite database and generated files")
+    print("  PRESERVE: app.env, administrator credentials and all application secrets")
+    print("  PRESERVE: install.json, access host, listener port and private UI path")
+    print("  PRESERVE: system account/group, Certbot data, certificates, ACME paths and deploy hook")
+    print("  PRESERVE: all Nginx configuration, firewall rules and unrelated system packages")
+    print("Rollback copies of the old application, virtualenv and service unit remain until /health succeeds.")
+    warning("The application service will be stopped during the operation.")
+    warning("No credentials, secrets, certificates, domains, ports or UI paths will be regenerated.")
+    if ask('Type "FULL REINSTALL" to confirm: ').strip() != "FULL REINSTALL":
+        warning("Full Reinstall cancelled; no changes were made.")
+        return
+
+    try:
+        result = execute_full_reinstall(validated)
+    except Exception as exc:
+        error(f"Full Reinstall failed: {exc.__class__.__name__}: {exc}")
+        return
+
+    success("Full Reinstall completed; the application health check passed.")
+    if result.repaired:
+        print("Repaired prerequisites:")
+        for item in result.repaired:
+            print(f"  - {item}")
+    else:
+        print("No system package repairs were necessary.")
+    print("Preserved resources:")
+    for item in result.preserved:
+        print(f"  - {item}")
+    for message in result.warnings:
+        warning(message)
 
 
 def _run_partial_reinstall(source_dir: Path) -> None:
@@ -760,6 +820,10 @@ def main() -> int:
                 install(args.source_dir, username, password, access_mode, access_host)
             except Exception as exc:
                 error(f"Installation failed: {exc.__class__.__name__}: {exc}")
+            continue
+
+        if action == "reinstall_full":
+            _run_full_reinstall(args.source_dir)
             continue
 
         if action == "reinstall_partial":
