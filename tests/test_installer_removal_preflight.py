@@ -153,3 +153,23 @@ def test_preflight_accepts_missing_selected_files_for_safe_retry(monkeypatch, tm
 
     assert result.paths_for("sqlite_database")
     assert result.paths_for("generated_files")
+
+
+
+def test_preflight_validates_service_for_data_removal_without_removing_unit(
+    monkeypatch, tmp_path
+):
+    paths = _configure_paths(monkeypatch, tmp_path)
+    paths["UNIT_FILE"].parent.mkdir(parents=True, exist_ok=True)
+    paths["UNIT_FILE"].write_text(
+        f"[Service]\nUser={preflight.APP_NAME}\n"
+        f"WorkingDirectory={paths['INSTALL_DIR']}\n"
+    )
+
+    result = preflight.resolve_removal_preflight(
+        _plan(RemovalComponent.APPLICATION_DATA)
+    )
+
+    assert result.paths_for("application_service_runtime") == (paths["UNIT_FILE"],)
+    assert result.paths_for("application_systemd_unit") == ()
+    assert paths["UNIT_FILE"].exists()
