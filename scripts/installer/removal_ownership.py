@@ -1,0 +1,206 @@
+"""Read-only ownership checks for the application's private account.
+
+Only the installer's private data roots are traversed. Symlinks are inspected
+with lstat semantics and are never followed. This module never changes owners
+or removes filesystem entries.
+"""
+from __future__ import annotations
+
+import grp
+import os
+import pwd
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+from .removal_preflight import RemovalPreflight
+from .settings import (
+    APP_NAME,
+    CERTBOT_VENV,
+    CONFIG_DIR,
+    ENV_FILE,
+    INSTALL_DIR,
+    LE_CONFIG_DIR,
+    LE_LOGS_DIR,
+    LE_WORK_DIR,
+    STATE_DIR,
+    STATE_FILE,
+    WEBROOT,
+)
+
+
+@dataclass(frozen=True)
+class AccountOwnershipCheck:
+    """Verified account IDs and shared roots that can become empty after removal."""
+
+    uid: int
+    gid: int
+    empty_parent_directories: tuple[Path, ...]
+
+
+def _resource_roots() -> tuple[tuple[Path, str], ...]:
+    """Return all known resources beneath private roots, including preserved ones."""
+    return (
+        (INSTALL_DIR / "app", "application_code"),
+        (INSTALL_DIR / "templates", "application_templates"),
+        (INSTALL_DIR / "requirements.txt", "application_requirements"),
+        (INSTALL_DIR / ".venv", "application_virtualenv"),
+        (CERTBOT_VENV, "certbot_virtualenv"),
+        (STATE_DIR / "app.sqlite3", "sqlite_database"),
+        (STATE_DIR / "generated", "generated_files"),
+        (LE_WORK_DIR, "letsencrypt_work_directory"),
+        (LE_LOGS_DIR, "letsencrypt_logs_directory"),
+        (ENV_FILE, "application_env"),
+        (STATE_FILE, "installer_state_metadata"),
+        (LE_CONFIG_DIR, "letsencrypt_config_and_certificates"),
+        (WEBROOT, "acme_webroot"),
+    )
+
+
+def _is_selected(path: Path, selected_paths: tuple[Path, ...]) -> bool:
+    return any(path == selected or path.is_relative_to(selected) for selected in selected_paths)
+
+
+def _known_resource_for(path: Path, resources: tuple[tuple[Path, str], ...]) -> bool:
+    return any(path == resource or path.is_relative_to(resource) for resource, _ in resources)
+
+
+def _has_known_descendant(path: Path, resources: tuple[tuple[Path, str], ...]) -> bool:
+    return any(resource.is_relative_to(path) and resource != path for resource, _ in resources)
+
+
+def _check_node_ownership(path: Path, uid: int, gid: int) -> os.stat_result:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise RuntimeError(f"Cannot safely inspect ownership of {path}: {exc}") from exc
+    if info.st_uid == uid or info.st_gid == gid:
+        raise RuntimeError(
+            f"Cannot remove system account {APP_NAME}: retained resource "
+            f"is owned by its UID/GID: {path}"
+        )
+    return info
+
+
+def _scan_preserved_tree(
+    path: Path,
+    *,
+    uid: int,
+    gid: int,
+    resources: tuple[tuple[Path, str], ...],
+    selected_paths: tuple[Path, ...],
+) -> None:
+    if _is_selected(path, selected_paths):
+        return
+    info = _check_node_ownership(path, uid, gid)
+    if not stat.S_ISDIR(info.st_mode):
+        return
+
+    try:
+        entries = list(os.scandir(path))
+    except OSError as exc:
+        raise RuntimeError(f"Cannot safely inspect directory {path}: {exc}") from exc
+
+    for entry in entries:
+        child = Path(entry.path)
+        if _is_selected(child, selected_paths):
+            continue
+        if not _known_resource_for(child, resources) and not _has_known_descendant(child, resources):
+            raise RuntimeError(
+                f"Cannot remove system account {APP_NAME}: unknown retained path "
+                f"inside a managed directory: {child}"
+            )
+        _scan_preserved_tree(
+            child,
+            uid=uid,
+            gid=gid,
+            resources=resources,
+            selected_paths=selected_paths,
+        )
+
+
+def check_account_ownership(
+    preflight: RemovalPreflight,
+    *,
+    user_lookup=None,
+    group_lookup=None,
+) -> AccountOwnershipCheck:
+    """Fail closed if any retained managed resource uses the app UID or GID.
+
+    The selected resource paths are treated as scheduled for removal. Common
+    parent directories are returned only when no retained entries will remain
+    after those selected paths are removed; the caller may later attempt rmdir
+    after resource deletion. No filesystem mutation occurs here.
+    """
+    get_user = user_lookup or pwd.getpwnam
+    get_group = group_lookup or grp.getgrnam
+    try:
+        account = get_user(APP_NAME)
+    except KeyError:
+        return AccountOwnershipCheck(uid=-1, gid=-1, empty_parent_directories=())
+    try:
+        group = get_group(APP_NAME)
+    except KeyError as exc:
+        raise RuntimeError(
+            f"Cannot safely verify the primary group for system account {APP_NAME}"
+        ) from exc
+
+    uid = account.pw_uid
+    gid = group.gr_gid
+    selected_paths = tuple(
+        path
+        for _resource, paths in preflight.paths
+        for path in paths
+    )
+    resources = _resource_roots()
+
+    shared_roots = (INSTALL_DIR, STATE_DIR, CONFIG_DIR)
+    empty_roots: list[Path] = []
+    for root in shared_roots:
+        if root.is_symlink():
+            raise RuntimeError(f"Cannot safely inspect managed directory symlink: {root}")
+        if not root.exists():
+            continue
+        _check_node_ownership(root, uid, gid)
+        try:
+            entries = list(os.scandir(root))
+        except OSError as exc:
+            raise RuntimeError(f"Cannot safely inspect directory {root}: {exc}") from exc
+
+        retained_entries = [
+            Path(entry.path)
+            for entry in entries
+            if not _is_selected(Path(entry.path), selected_paths)
+        ]
+        for child in retained_entries:
+            if not _known_resource_for(child, resources) and not _has_known_descendant(child, resources):
+                raise RuntimeError(
+                    f"Cannot remove system account {APP_NAME}: unknown retained path "
+                    f"inside a managed directory: {child}"
+                )
+            _scan_preserved_tree(
+                child,
+                uid=uid,
+                gid=gid,
+                resources=resources,
+                selected_paths=selected_paths,
+            )
+        if not retained_entries:
+            empty_roots.append(root)
+
+    # ACME webroot is a standalone managed directory rather than a child of a
+    # shared root. It is checked separately unless selected for removal.
+    if WEBROOT.exists() and not _is_selected(WEBROOT, selected_paths):
+        _scan_preserved_tree(
+            WEBROOT,
+            uid=uid,
+            gid=gid,
+            resources=resources,
+            selected_paths=selected_paths,
+        )
+
+    return AccountOwnershipCheck(
+        uid=uid,
+        gid=gid,
+        empty_parent_directories=tuple(empty_roots),
+    )
