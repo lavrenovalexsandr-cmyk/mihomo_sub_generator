@@ -86,6 +86,9 @@ def test_account_check_allows_shared_root_that_will_be_empty(monkeypatch, tmp_pa
     (paths["STATE_DIR"] / "app.sqlite3").write_text("db")
     (paths["STATE_DIR"] / "generated").mkdir()
     result = _preflight(paths)
+    # Model the installer metadata having already been selected and removed.
+    paths["STATE_FILE"].unlink()
+    paths["CONFIG_DIR"].rmdir()
     user_lookup, group_lookup = _account_lookups()
 
     checked = ownership.check_account_ownership(
