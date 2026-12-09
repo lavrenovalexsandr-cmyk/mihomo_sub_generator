@@ -100,7 +100,13 @@ def test_account_check_allows_shared_root_that_will_be_empty(monkeypatch, tmp_pa
     assert paths["STATE_DIR"] in checked.empty_parent_directories
 
 
-def test_account_check_rejects_retained_file_owned_by_app_uid(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("owned_uid", "owned_gid"),
+    [(4242, 0), (0, 4343)],
+)
+def test_account_check_rejects_retained_file_owned_by_app_uid_or_gid(
+    monkeypatch, tmp_path, owned_uid, owned_gid
+):
     paths = _configure(monkeypatch, tmp_path)
     retained = paths["CONFIG_DIR"] / "app.env"
     retained.write_text("secret")
@@ -111,7 +117,7 @@ def test_account_check_rejects_retained_file_owned_by_app_uid(monkeypatch, tmp_p
         info = original_lstat(path)
         if path == retained:
             return SimpleNamespace(
-                st_uid=4242, st_gid=0, st_mode=stat.S_IFREG | 0o600
+                st_uid=owned_uid, st_gid=owned_gid, st_mode=stat.S_IFREG | 0o600
             )
         return info
 
@@ -119,6 +125,17 @@ def test_account_check_rejects_retained_file_owned_by_app_uid(monkeypatch, tmp_p
     user_lookup, group_lookup = _account_lookups()
 
     with pytest.raises(RuntimeError, match="retained resource is owned"):
+        ownership.check_account_ownership(
+            result, user_lookup=user_lookup, group_lookup=group_lookup
+        )
+
+
+def test_account_check_rejects_non_empty_shared_root(monkeypatch, tmp_path):
+    paths = _configure(monkeypatch, tmp_path)
+    result = _preflight(paths)
+    user_lookup, group_lookup = _account_lookups()
+
+    with pytest.raises(RuntimeError, match="will remain non-empty"):
         ownership.check_account_ownership(
             result, user_lookup=user_lookup, group_lookup=group_lookup
         )
