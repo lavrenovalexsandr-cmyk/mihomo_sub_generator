@@ -139,3 +139,45 @@ def test_remove_system_account_ignores_missing_user_and_group(monkeypatch):
     )
 
     assert warnings == []
+
+
+
+def test_remove_path_refuses_nested_mount_before_removing_anything(monkeypatch, tmp_path):
+    directory = tmp_path / "tree"
+    nested = directory / "nested-mount"
+    nested.mkdir(parents=True)
+    (directory / "ordinary.txt").write_text("keep")
+    (nested / "mounted.txt").write_text("mounted")
+
+    real_ismount = removal_ops.os.path.ismount
+    monkeypatch.setattr(
+        removal_ops.os.path, "ismount",
+        lambda path: path == nested or real_ismount(path),
+    )
+
+    with pytest.raises(RuntimeError, match="mount point"):
+        removal_ops.remove_path(directory)
+
+    assert (directory / "ordinary.txt").read_text() == "keep"
+    assert (nested / "mounted.txt").read_text() == "mounted"
+
+
+def test_stop_and_disable_units_fails_closed_on_unexpected_status_query(tmp_path):
+    unit_file = tmp_path / "app.service"
+    calls = []
+
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["is-active", "--quiet"]:
+            return _result(command, 1, stderr="system bus unavailable")
+        return _result(command, 0)
+
+    with pytest.raises(RuntimeError, match="Cannot determine whether"):
+        removal_ops.stop_and_disable_units(
+            [("app.service", unit_file, True)],
+            runner=runner,
+            systemctl="/usr/bin/systemctl",
+        )
+
+    assert len(calls) == 1
+    assert calls[0][1:3] == ["is-active", "--quiet"]
