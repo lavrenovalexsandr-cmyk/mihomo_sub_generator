@@ -537,3 +537,11 @@ def test_partial_reinstall_executes_after_exact_confirmation(monkeypatch, capsys
     output = captured.out + captured.err
     assert "Partial Reinstall completed" in output
     assert "SQLite database" in output
+
+
+
+def test_unified_menu_returns_partial_reinstall_action(monkeypatch):
+    answers = iter(["2", "2"])
+    monkeypatch.setattr(core, "ask", lambda _prompt: next(answers))
+
+    assert core._run_menu("Main menu", core.MAIN_MENU) == "reinstall_partial"
