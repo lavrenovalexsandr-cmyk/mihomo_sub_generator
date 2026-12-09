@@ -102,7 +102,7 @@ def test_full_preflight_refuses_invalid_nginx_configuration(monkeypatch, tmp_pat
     nginx_dir = tmp_path / "nginx" / "conf.d"
     nginx_dir.mkdir(parents=True)
     config = nginx_dir / "mihomo-sub-generator-ip.conf"
-    config.write_text("# Managed by mihomo-sub-generator. Do not edit.\n")
+    config.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver_name example.com;\nlocation /AbCdEf0123456789AbCdEf0123456789/ { proxy_pass http://127.0.0.1:38127; }\n")
     nginx = tmp_path / "nginx-bin"
     nginx.write_text("nginx")
     nginx.chmod(0o755)
