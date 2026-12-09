@@ -11,6 +11,33 @@ from pathlib import Path
 from typing import Callable
 
 from .console import success, warning
+from .settings import (
+    APP_NAME,
+    CERTBOT_VENV,
+    CONFIG_DIR,
+    DEPLOY_HOOK,
+    ENV_FILE,
+    INSTALL_DIR,
+    LE_CONFIG_DIR,
+    LE_LOGS_DIR,
+    LE_WORK_DIR,
+    NGINX,
+    NGINX_MANAGED_CONFIGS,
+    RENEW_SERVICE,
+    RENEW_TIMER,
+    SERVICE_GROUP,
+    SERVICE_NAME,
+    SERVICE_USER,
+    STATE_DIR,
+    STATE_FILE,
+    SYSTEMCTL,
+    UNIT_FILE,
+    WEBROOT,
+)
+
+# Compatibility aliases: callers and tests historically imported these from
+# this module; canonical values remain defined only in settings.py.
+NGINX_CONFIGS = NGINX_MANAGED_CONFIGS
 from .removal_ops import remove_path as _remove_path
 from .removal_plan import RemovalComponent, RemovalSelection
 from .removal_validation import validate_removal_selection
