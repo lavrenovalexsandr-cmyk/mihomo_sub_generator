@@ -254,8 +254,7 @@ def test_preflight_mapping_error_prevents_all_mutations(tmp_path):
     assert "application_templates" in report.errors[0]
     assert all(
         path.exists()
-        for resource, values in paths.items()
-        if resource != "application_service_runtime"
+        for values in paths.values()
         for path in values
     )
 
@@ -346,7 +345,6 @@ def test_service_stop_failure_prevents_data_deletion(monkeypatch, tmp_path):
     assert "application_service_stop" in report.errors[0]
     assert all(
         path.exists()
-        for resource, values in paths.items()
-        if resource != "application_service_runtime"
+        for values in paths.values()
         for path in values
     )
