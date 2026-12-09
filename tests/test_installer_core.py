@@ -561,7 +561,8 @@ def test_full_reinstall_requires_exact_confirmation_before_execution(monkeypatch
         certbot_renewal_configured=False,
     )
     monkeypatch.setattr(core, "resolve_full_reinstall_preflight", lambda _source: validated)
-    monkeypatch.setattr(core, "ask", lambda _prompt: "REINSTALL")
+    prompts = []
+    monkeypatch.setattr(core, "ask", lambda prompt: prompts.append(prompt) or "REINSTALL")
     monkeypatch.setattr(
         core, "execute_full_reinstall",
         lambda _value: pytest.fail("full reinstall must require exact confirmation"),
@@ -570,7 +571,7 @@ def test_full_reinstall_requires_exact_confirmation_before_execution(monkeypatch
     core._run_full_reinstall(tmp_path)
 
     output = capsys.readouterr().out
-    assert "FULL REINSTALL" in output
+    assert prompts and "FULL REINSTALL" in prompts[0]
     assert "SQLite database" in output
     assert "app.env" in output
     assert "no changes were made" in output
