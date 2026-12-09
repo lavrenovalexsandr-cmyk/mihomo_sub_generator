@@ -138,6 +138,16 @@ def execute_application_removal(
     service_was_active = False
     renewal_units_stopped = False
 
+    # Account deletion must never be reached after infrastructure changes have
+    # already started. The ownership check is a mandatory read-only precondition.
+    if "application_system_account" in resources and validated.account_ownership is None:
+        return RemovalReport(
+            preserved_resources=_preserved_components(validated),
+            errors=(
+                "application_system_account: no successful account ownership check",
+            ),
+        )
+
     # Stop the application first when it must remain installed during data work.
     if needs_temporary_stop:
         try:
