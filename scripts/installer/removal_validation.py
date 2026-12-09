@@ -87,6 +87,23 @@ def format_removal_preview(validated: ValidatedRemoval) -> str:
     if plan.remove_install_metadata:
         lines.extend(("", "  REMOVE LAST: Installer metadata (install.json)"))
 
+    if (
+        plan.effective
+        & {
+            next(component for component in plan.effective if component.value == "application_data")
+            if any(component.value == "application_data" for component in plan.effective)
+            else None,
+            next(component for component in plan.effective if component.value == "application_config")
+            if any(component.value == "application_config" for component in plan.effective)
+            else None,
+        }
+    ) and not any(component.value == "application_service" for component in plan.effective):
+        lines.extend((
+            "",
+            "  SERVICE: temporarily stopped while data/configuration is removed",
+            "  SERVICE: restarted if it was active, unless app.env is removed",
+        ))
+
     if validated.account_ownership is not None:
         check = validated.account_ownership
         lines.extend(("", "System-account ownership check: PASSED"))
