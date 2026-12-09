@@ -480,3 +480,59 @@ def test_partial_removal_menu_explains_account_removal_requirements(monkeypatch,
     output = capsys.readouterr().out
     assert "system user and private group" in output
     assert "all managed components" in output
+
+
+
+def test_partial_reinstall_menu_item_is_implemented_and_full_remains_separate():
+    reinstall_menu = next(item for item in core.MAIN_MENU if item.label == "Reinstall")
+    full = next(item for item in reinstall_menu.children if item.action == "reinstall_full")
+    partial = next(item for item in reinstall_menu.children if item.action == "reinstall_partial")
+
+    assert not full.implemented
+    assert partial.implemented
+    assert "preserve data" in partial.label.lower()
+
+
+def test_partial_reinstall_requires_exact_confirmation_before_execution(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    validated = SimpleNamespace(state=SimpleNamespace(internal_port=38127))
+    monkeypatch.setattr(core, "resolve_reinstall_preflight", lambda _source: validated)
+    monkeypatch.setattr(core, "ask", lambda _prompt: "yes")
+    monkeypatch.setattr(
+        core, "execute_partial_reinstall",
+        lambda _value: pytest.fail("reinstall must not run without exact confirmation"),
+    )
+
+    core._run_partial_reinstall(tmp_path)
+
+    output = capsys.readouterr().out
+    assert "SQLite database" in output
+    assert "app.env" in output
+    assert "no changes were made" in output
+
+
+def test_partial_reinstall_executes_after_exact_confirmation(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(core, "_installation_present", lambda: True)
+    validated = SimpleNamespace(state=SimpleNamespace(internal_port=38127))
+    monkeypatch.setattr(core, "resolve_reinstall_preflight", lambda _source: validated)
+    monkeypatch.setattr(core, "ask", lambda _prompt: "REINSTALL")
+    result = SimpleNamespace(
+        preserved=("SQLite database", "app.env secrets"),
+        warnings=("rollback copy cleanup warning",),
+    )
+    calls = []
+    monkeypatch.setattr(
+        core, "execute_partial_reinstall",
+        lambda value: calls.append(value) or result,
+    )
+
+    core._run_partial_reinstall(tmp_path)
+
+    assert calls == [validated]
+    output = capsys.readouterr().out + capsys.readouterr().err
+    assert "Partial Reinstall completed" in output
+    assert "SQLite database" in output
