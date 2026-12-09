@@ -12,7 +12,9 @@ from typing import Callable
 from .removal_ops import (
     reload_systemd,
     remove_path,
+    start_unit,
     stop_and_disable_units,
+    stop_unit_temporarily,
     validate_removal_path,
 )
 from .removal_plan import RemovalReport
@@ -26,6 +28,11 @@ _APPLICATION_RESOURCES = frozenset({
     "application_templates",
     "application_requirements",
     "application_virtualenv",
+    "sqlite_database",
+    "generated_files",
+    "application_env",
+})
+_RUNTIME_DEPENDENT_RESOURCES = frozenset({
     "sqlite_database",
     "generated_files",
     "application_env",
@@ -47,8 +54,8 @@ def execute_application_removal(
     """Execute selected application resources after read-only validation.
 
     The entire plan and every selected path are checked again before the first
-    mutation. Each resource is then removed in planner order. A critical error
-    stops subsequent work and is returned alongside the completed actions.
+    mutation. Data/config changes temporarily stop an otherwise preserved
+    service; it is restarted if it was active and app.env was retained.
     """
     plan = validated.plan
     unsupported = [
@@ -64,6 +71,11 @@ def execute_application_removal(
             ),
         )
 
+    resources = {action.resource for action in plan.actions}
+    needs_temporary_stop = bool(resources & _RUNTIME_DEPENDENT_RESOURCES) and (
+        "application_systemd_unit" not in resources
+    )
+
     # Do not stop a service or remove an earlier resource if a later selected
     # path is missing from the validated map, became a symlink, or contains a
     # nested mount point since preflight.
@@ -78,6 +90,14 @@ def execute_application_removal(
             for path in paths:
                 validate_removal_path(path)
             resolved_paths[action.resource] = paths
+
+        if needs_temporary_stop:
+            runtime_paths = validated.preflight.paths_for("application_service_runtime")
+            if len(runtime_paths) != 1:
+                raise RuntimeError(
+                    "Application service path is missing from the data/config preflight"
+                )
+            validate_removal_path(runtime_paths[0])
     except Exception as exc:
         return RemovalReport(
             preserved_resources=_preserved_components(validated),
@@ -88,6 +108,20 @@ def execute_application_removal(
     warnings: list[str] = []
     errors: list[str] = []
     unit_file_removed = False
+    service_was_active = False
+
+    if needs_temporary_stop:
+        try:
+            service_was_active = stop_unit_temporarily(
+                f"{APP_NAME}.service",
+                runner=runner,
+                systemctl=SYSTEMCTL,
+            )
+        except Exception as exc:
+            return RemovalReport(
+                preserved_resources=_preserved_components(validated),
+                errors=(f"application_service_stop: {exc}",),
+            )
 
     for action in plan.actions:
         resource = action.resource
@@ -115,9 +149,27 @@ def execute_application_removal(
             break
 
     if unit_file_removed:
-        warning_message = reload_systemd(runner=runner, systemctl=SYSTEMCTL)
-        if warning_message:
-            warnings.append(warning_message)
+        try:
+            warning_message = reload_systemd(runner=runner, systemctl=SYSTEMCTL)
+            if warning_message:
+                warnings.append(warning_message)
+        except Exception as exc:
+            warnings.append(f"Could not reload systemd unit definitions: {exc}")
+
+    if service_was_active:
+        if "application_env" in removed:
+            warnings.append(
+                "Application service was left stopped because app.env was removed."
+            )
+        else:
+            try:
+                start_unit(
+                    f"{APP_NAME}.service",
+                    runner=runner,
+                    systemctl=SYSTEMCTL,
+                )
+            except Exception as exc:
+                errors.append(f"application_service_restart: {exc}")
 
     return RemovalReport(
         removed_resources=tuple(removed),
