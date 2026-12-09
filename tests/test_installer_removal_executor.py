@@ -133,7 +133,8 @@ def test_data_and_config_are_deleted_only_when_explicitly_selected(tmp_path):
 
     assert report.completed
     assert set(report.removed_resources) == {
-        "sqlite_database", "generated_files", "application_env"
+        "application_systemd_unit", "sqlite_database",
+        "generated_files", "application_env",
     }
     assert all(not path.exists() for values in paths.values() for path in values)
     assert (tmp_path / "var" / "lib" / "mihomo-sub-generator").is_dir()
@@ -217,7 +218,9 @@ def test_missing_selected_resources_are_idempotently_accepted(tmp_path):
     )
 
     assert report.completed
-    assert report.removed_resources == ("application_env",)
+    assert report.removed_resources == (
+        "application_systemd_unit", "application_env"
+    )
 
 
 
