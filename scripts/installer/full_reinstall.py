@@ -118,10 +118,12 @@ def resolve_full_reinstall_preflight(
             or nginx_config.suffix != ".conf"
         ):
             raise RuntimeError("Installer state points outside the dedicated Nginx conf.d location")
+        if NGINX_CONFIG_DIR.is_symlink() or not NGINX_CONFIG_DIR.is_dir():
+            raise RuntimeError("Managed Nginx configuration directory is missing or unsafe")
         nginx_text = _regular_file(nginx_config, "Managed Nginx configuration")
         if MANAGED_MARKER not in nginx_text:
             raise RuntimeError("Managed Nginx configuration ownership marker is missing")
-        if not Path(NGINX).is_file():
+        if not Path(NGINX).is_file() or not os.access(NGINX, os.X_OK):
             raise RuntimeError(
                 "Installer-managed Nginx configuration exists, but the Nginx executable is missing"
             )
