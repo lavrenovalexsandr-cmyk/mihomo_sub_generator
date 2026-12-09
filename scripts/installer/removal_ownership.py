@@ -33,8 +33,8 @@ from .settings import (
 class AccountOwnershipCheck:
     """Verified account IDs and shared roots that can become empty after removal."""
 
-    uid: int
-    gid: int
+    uid: int | None
+    gid: int | None
     empty_parent_directories: tuple[Path, ...]
 
 
@@ -74,7 +74,7 @@ def _check_node_ownership(path: Path, uid: int, gid: int) -> os.stat_result:
         info = path.lstat()
     except OSError as exc:
         raise RuntimeError(f"Cannot safely inspect ownership of {path}: {exc}") from exc
-    if info.st_uid == uid or info.st_gid == gid:
+    if (uid is not None and info.st_uid == uid) or (gid is not None and info.st_gid == gid):
         raise RuntimeError(
             f"Cannot remove system account {APP_NAME}: retained resource "
             f"is owned by its UID/GID: {path}"
@@ -137,16 +137,16 @@ def check_account_ownership(
     try:
         account = get_user(APP_NAME)
     except KeyError:
-        return AccountOwnershipCheck(uid=-1, gid=-1, empty_parent_directories=())
+        account = None
     try:
         group = get_group(APP_NAME)
-    except KeyError as exc:
-        raise RuntimeError(
-            f"Cannot safely verify the primary group for system account {APP_NAME}"
-        ) from exc
+    except KeyError:
+        group = None
 
-    uid = account.pw_uid
-    gid = group.gr_gid
+    if account is None and group is None:
+        return AccountOwnershipCheck(uid=None, gid=None, empty_parent_directories=())
+    uid = account.pw_uid if account is not None else None
+    gid = group.gr_gid if group is not None else None
     selected_paths = tuple(
         path
         for _resource, paths in preflight.paths
@@ -161,7 +161,10 @@ def check_account_ownership(
             raise RuntimeError(f"Cannot safely inspect managed directory symlink: {root}")
         if not root.exists():
             continue
-        _check_node_ownership(root, uid, gid)
+        try:
+            root_info = root.lstat()
+        except OSError as exc:
+            raise RuntimeError(f"Cannot safely inspect ownership of {root}: {exc}") from exc
         try:
             entries = list(os.scandir(root))
         except OSError as exc:
@@ -172,6 +175,14 @@ def check_account_ownership(
             for entry in entries
             if not _is_selected(Path(entry.path), selected_paths)
         ]
+        if retained_entries and (
+            (uid is not None and root_info.st_uid == uid)
+            or (gid is not None and root_info.st_gid == gid)
+        ):
+            raise RuntimeError(
+                f"Cannot remove system account {APP_NAME}: retained managed directory "
+                f"is owned by its UID/GID: {root}"
+            )
         for child in retained_entries:
             if not _known_resource_for(child, resources) and not _has_known_descendant(child, resources):
                 raise RuntimeError(
