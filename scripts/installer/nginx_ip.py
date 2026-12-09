@@ -213,7 +213,14 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str, *, certificate_path: Path | str | None = None, private_key_path: Path | str | None = None) -> Path:
+def configure_ip_tls(
+    ip: str,
+    port: int,
+    ui_path: str,
+    *,
+    certificate_path: Path | str | None = None,
+    private_key_path: Path | str | None = None,
+) -> Path:
     """Configure IP HTTPS using the shared TLS lifecycle."""
     ip = validate_ipv4(ip)
     if (certificate_path is not None or private_key_path is not None):
