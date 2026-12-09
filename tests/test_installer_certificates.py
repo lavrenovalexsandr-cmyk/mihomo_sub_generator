@@ -110,8 +110,8 @@ def test_choose_certificate_offers_reuse_letsencrypt_and_custom(monkeypatch, tmp
     assert certificate_selection.choose_certificate("domain", "panel.example.com") == existing
 
     answers = iter(["L"])
-    monkeypatch.setattr(certificates, "ask", lambda prompt: next(answers))
-    assert certificates.choose_certificate("domain", "panel.example.com") is None
+    monkeypatch.setattr(certificate_selection, "ask", lambda prompt: next(answers))
+    assert certificate_selection.choose_certificate("domain", "panel.example.com") is None
 
 
 
