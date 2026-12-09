@@ -123,6 +123,14 @@ def resolve_full_reinstall_preflight(
         nginx_text = _regular_file(nginx_config, "Managed Nginx configuration")
         if MANAGED_MARKER not in nginx_text:
             raise RuntimeError("Managed Nginx configuration ownership marker is missing")
+        if (
+            application.state.access_host not in nginx_text
+            or application.state.ui_path not in nginx_text
+            or f"proxy_pass http://127.0.0.1:{application.state.internal_port};" not in nginx_text
+        ):
+            raise RuntimeError(
+                "Managed Nginx configuration does not match the saved access host, UI path and listener port"
+            )
         if not Path(NGINX).is_file() or not os.access(NGINX, os.X_OK):
             raise RuntimeError(
                 "Installer-managed Nginx configuration exists, but the Nginx executable is missing"
@@ -151,7 +159,15 @@ def resolve_full_reinstall_preflight(
         if "[Timer]" not in timer_text or "OnCalendar=" not in timer_text:
             raise RuntimeError("Certbot renewal timer is missing its expected Timer/OnCalendar directives")
         certbot = CERTBOT_VENV / "bin" / "certbot"
-        if certbot.is_symlink() or not certbot.is_file() or not os.access(certbot, os.X_OK):
+        if (
+            CERTBOT_VENV.is_symlink()
+            or not CERTBOT_VENV.is_dir()
+            or certbot.parent.is_symlink()
+            or not certbot.parent.is_dir()
+            or certbot.is_symlink()
+            or not certbot.is_file()
+            or not os.access(certbot, os.X_OK)
+        ):
             raise RuntimeError(
                 "Certbot renewal units exist but the managed Certbot executable is missing; "
                 "refusing to leave a broken renewal timer"
