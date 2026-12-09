@@ -59,7 +59,7 @@ def test_copy_application_copies_only_application_files_and_sets_permissions(tmp
     ownership = []
     modes = []
     monkeypatch.setattr(deployment.os, "chown", lambda path, uid, gid: ownership.append((Path(path), uid, gid)))
-    monkeypatch.setattr(deployment.os, "chmod", lambda path, mode: modes.append((Path(path), mode)))
+    monkeypatch.setattr(deployment.os, "chmod", lambda path, mode, **kwargs: modes.append((Path(path), mode)))
 
     deployment.copy_application(source, install_dir)
 
