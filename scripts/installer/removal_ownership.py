@@ -164,6 +164,11 @@ def check_account_ownership(
             f"Cannot remove system account {APP_NAME}: the named group is not "
             "the account's private primary group"
         )
+    if group is not None and getattr(group, "gr_mem", ()):
+        raise RuntimeError(
+            f"Cannot remove system account {APP_NAME}: the named group has "
+            "other supplementary members"
+        )
     selected_paths = tuple(
         path
         for _resource, paths in preflight.paths
