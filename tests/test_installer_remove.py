@@ -1,24 +1,132 @@
 from __future__ import annotations
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
-from scripts.installer import remove
+from scripts.installer import (
+    remove,
+    removal_executor,
+    removal_ops,
+    removal_ownership,
+    removal_preflight,
+)
+from scripts.installer.nginx_config import MANAGED_MARKER
 from scripts.installer.state import InstallState, save_state
 
 
-def _state(access_mode: str = "ip") -> InstallState:
+def _state() -> InstallState:
     return InstallState(
         schema_version=1,
-        access_mode=access_mode,
-        access_host="89.125.129.24" if access_mode == "ip" else "panel.example.com",
+        access_mode="ip",
+        access_host="89.125.129.24",
         internal_port=38127,
         ui_path="/abcdefghijklmnopqrstuvwxyz123456/",
         created_at="2026-12-05T10:00:00+00:00",
-        nginx_default_site_disabled=(access_mode == "ip"),
     )
+
+
+def _patch_paths(monkeypatch, tmp_path):
+    install_dir = tmp_path / "opt" / "mihomo-sub-generator"
+    state_dir = tmp_path / "var" / "lib" / "mihomo-sub-generator"
+    config_dir = tmp_path / "etc" / "mihomo-sub-generator"
+    systemd_dir = tmp_path / "systemd"
+    nginx_dir = tmp_path / "nginx" / "conf.d"
+    webroot = tmp_path / "var" / "lib" / "mihomo-sub-generator-acme"
+    hook = tmp_path / "usr" / "local" / "sbin" / "mihomo-sub-generator-cert-deploy"
+    paths = {
+        "INSTALL_DIR": install_dir,
+        "STATE_DIR": state_dir,
+        "CONFIG_DIR": config_dir,
+        "STATE_FILE": config_dir / "install.json",
+        "ENV_FILE": config_dir / "app.env",
+        "UNIT_FILE": systemd_dir / "mihomo-sub-generator.service",
+        "RENEW_SERVICE": systemd_dir / "mihomo-sub-generator-certbot-renew.service",
+        "RENEW_TIMER": systemd_dir / "mihomo-sub-generator-certbot-renew.timer",
+        "NGINX_CONFIG_DIR": nginx_dir,
+        "NGINX_MANAGED_CONFIGS": (
+            nginx_dir / "mihomo-sub-generator-ip.conf",
+            nginx_dir / "mihomo-sub-generator-domain.conf",
+        ),
+        "CERTBOT_VENV": install_dir / "certbot",
+        "LE_CONFIG_DIR": config_dir / "letsencrypt",
+        "LE_WORK_DIR": state_dir / "letsencrypt-work",
+        "LE_LOGS_DIR": state_dir / "letsencrypt-logs",
+        "WEBROOT": webroot,
+        "DEPLOY_HOOK": hook,
+    }
+
+    for module in (removal_preflight, removal_ownership):
+        for name, value in paths.items():
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, value)
+    for name in (
+        "APP_NAME", "NGINX", "NGINX_CONFIG_DIR", "RENEW_SERVICE",
+        "RENEW_TIMER", "SYSTEMCTL", "USERDEL", "GROUPDEL", "INSTALL_DIR",
+        "STATE_DIR", "CONFIG_DIR",
+    ):
+        if hasattr(removal_executor, name):
+            value = paths.get(name, getattr(removal_executor, name))
+            if name == "NGINX":
+                value = str(tmp_path / "nginx-not-installed")
+            monkeypatch.setattr(removal_executor, name, value)
+
+    return paths
+
+
+def _make_installation(paths):
+    for directory in (
+        paths["INSTALL_DIR"] / "app",
+        paths["INSTALL_DIR"] / "templates",
+        paths["INSTALL_DIR"] / ".venv",
+        paths["CERTBOT_VENV"],
+        paths["STATE_DIR"] / "generated",
+        paths["LE_WORK_DIR"],
+        paths["LE_LOGS_DIR"],
+        paths["LE_CONFIG_DIR"],
+        paths["WEBROOT"],
+    ):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "payload").write_text("application data")
+
+    for file_path in (
+        paths["INSTALL_DIR"] / "requirements.txt",
+        paths["STATE_DIR"] / "app.sqlite3",
+        paths["ENV_FILE"],
+        paths["UNIT_FILE"],
+        paths["RENEW_SERVICE"],
+        paths["RENEW_TIMER"],
+        paths["DEPLOY_HOOK"],
+    ):
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        if file_path == paths["UNIT_FILE"]:
+            file_path.write_text(
+                f"[Service]\nUser=mihomo-sub-generator\n"
+                f"WorkingDirectory={paths['INSTALL_DIR']}\n"
+            )
+        else:
+            file_path.write_text("managed")
+
+    paths["STATE_FILE"].parent.mkdir(parents=True, exist_ok=True)
+    save_state(paths["STATE_FILE"], _state())
+    for nginx_file in paths["NGINX_MANAGED_CONFIGS"]:
+        nginx_file.parent.mkdir(parents=True, exist_ok=True)
+        nginx_file.write_text(f"{MANAGED_MARKER}\nserver {{}}\n")
+
+    unrelated = paths["NGINX_CONFIG_DIR"] / "administrator.conf"
+    unrelated.write_text("administrator-owned")
+    return unrelated
+
+
+def _inactive_systemd_runner(calls):
+    def run(command, **kwargs):
+        calls.append(command)
+        if command[1:3] == ["is-active", "--quiet"]:
+            return subprocess.CompletedProcess(command, 3, "", "")
+        if command[1:3] == ["is-enabled", "--quiet"]:
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+    return run
 
 
 def test_remove_path_unlinks_symlink_without_following_target(tmp_path):
@@ -34,106 +142,56 @@ def test_remove_path_unlinks_symlink_without_following_target(tmp_path):
     assert (target / "keep").read_text() == "preserve"
 
 
-def test_removal_refuses_to_run_without_valid_install_state(monkeypatch, tmp_path):
-    monkeypatch.setattr(remove, "STATE_FILE", tmp_path / "missing.json")
-    with pytest.raises(RuntimeError, match="Installer state was not found"):
-        remove.remove_installation(runner=lambda *args, **kwargs: pytest.fail("must not run commands"))
-
-
-@pytest.mark.parametrize("nginx_configs_present", [True, False])
-def test_full_removal_deletes_only_application_resources_and_preserves_nginx(
-    monkeypatch, tmp_path, nginx_configs_present
-):
-    install_dir = tmp_path / "opt" / remove.APP_NAME
-    state_dir = tmp_path / "var" / "lib" / remove.APP_NAME
-    config_dir = tmp_path / "etc" / remove.APP_NAME
-    state_file = config_dir / "install.json"
-    unit_file = tmp_path / "systemd" / f"{remove.APP_NAME}.service"
-    renew_service = tmp_path / "systemd" / f"{remove.APP_NAME}-certbot-renew.service"
-    renew_timer = tmp_path / "systemd" / f"{remove.APP_NAME}-certbot-renew.timer"
-    deploy_hook = tmp_path / "usr" / "local" / "sbin" / f"{remove.APP_NAME}-cert-deploy"
-    le_config = config_dir / "letsencrypt"
-    le_work = state_dir / "letsencrypt-work"
-    le_logs = state_dir / "letsencrypt-logs"
-    webroot = tmp_path / "var" / "lib" / f"{remove.APP_NAME}-acme"
-    nginx_dir = tmp_path / "nginx" / "conf.d"
-    nginx_configs = (
-        nginx_dir / "mihomo-sub-generator-ip.conf",
-        nginx_dir / "mihomo-sub-generator-domain.conf",
-    )
-    default_link = tmp_path / "nginx" / "sites-enabled" / "default"
-    default_target = tmp_path / "nginx" / "sites-available" / "default"
-
-    for name, value in {
-        "INSTALL_DIR": install_dir,
-        "STATE_DIR": state_dir,
-        "CONFIG_DIR": config_dir,
-        "STATE_FILE": state_file,
-        "UNIT_FILE": unit_file,
-        "RENEW_SERVICE": renew_service,
-        "RENEW_TIMER": renew_timer,
-        "DEPLOY_HOOK": deploy_hook,
-        "LE_CONFIG_DIR": le_config,
-        "LE_WORK_DIR": le_work,
-        "LE_LOGS_DIR": le_logs,
-        "WEBROOT": webroot,
-        "NGINX_CONFIGS": nginx_configs,
-        "NGINX_CONFIG_DIR": nginx_dir,
-        "NGINX": str(tmp_path / "nginx-binary-not-installed"),
-    }.items():
-        monkeypatch.setattr(remove, name, value)
-
-    for path in (install_dir, state_dir, config_dir, le_config, le_work, le_logs, webroot):
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "payload").write_text("application data")
-
-    save_state(state_file, _state("ip"))
-    unit_file.parent.mkdir(parents=True, exist_ok=True)
-    unit_file.write_text(
-        f"[Service]\nUser={remove.APP_NAME}\nWorkingDirectory={install_dir}\n"
-    )
-    if nginx_configs_present:
-        for path in nginx_configs:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("# Managed by mihomo-sub-generator. Do not edit.\nserver {}\n")
-    for path in (renew_service, renew_timer, deploy_hook):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("managed")
-    default_target.parent.mkdir(parents=True, exist_ok=True)
-    default_target.write_text("stock nginx default")
-    default_link.parent.mkdir(parents=True, exist_ok=True)
-    default_link.write_text("administrator-owned default-site file")
-
-    monkeypatch.setattr(remove.pwd, "getpwnam", lambda _name: (_ for _ in ()).throw(KeyError()))
-    monkeypatch.setattr(remove.grp, "getgrnam", lambda _name: (_ for _ in ()).throw(KeyError()))
+def test_full_removal_refuses_to_run_without_valid_install_state(monkeypatch, tmp_path):
+    paths = _patch_paths(monkeypatch, tmp_path)
+    paths["CONFIG_DIR"].mkdir(parents=True)
     calls = []
+    with pytest.raises(RuntimeError, match="Installer state"):
+        remove.remove_installation(
+            runner=lambda *args, **kwargs: calls.append(args) or pytest.fail("must not run")
+        )
+    assert calls == []
 
-    def fake_run(command, **kwargs):
-        calls.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    warnings = remove.remove_installation(runner=fake_run)
+def test_full_removal_uses_shared_plan_and_preserves_unrelated_nginx(
+    monkeypatch, tmp_path
+):
+    paths = _patch_paths(monkeypatch, tmp_path)
+    unrelated = _make_installation(paths)
+
+    # This fixture represents an installation whose dedicated account has
+    # already been removed; account preflight and strict execution are idempotent.
+    monkeypatch.setattr(
+        removal_ownership.pwd, "getpwnam",
+        lambda _name: (_ for _ in ()).throw(KeyError()),
+    )
+    monkeypatch.setattr(
+        removal_ownership.grp, "getgrnam",
+        lambda _name: (_ for _ in ()).throw(KeyError()),
+    )
+    monkeypatch.setattr(removal_ops.pwd, "getpwnam", removal_ownership.pwd.getpwnam)
+    monkeypatch.setattr(removal_ops.grp, "getgrnam", removal_ownership.grp.getgrnam)
+
+    calls = []
+    warnings = remove.remove_installation(runner=_inactive_systemd_runner(calls))
 
     assert warnings == []
+    assert not paths["INSTALL_DIR"].exists()
+    assert not paths["STATE_DIR"].exists()
+    assert not paths["CONFIG_DIR"].exists()
+    assert not paths["WEBROOT"].exists()
+    assert not paths["UNIT_FILE"].exists()
+    assert not paths["RENEW_SERVICE"].exists()
+    assert not paths["RENEW_TIMER"].exists()
+    assert not paths["DEPLOY_HOOK"].exists()
+    assert all(not path.exists() for path in paths["NGINX_MANAGED_CONFIGS"])
+    assert unrelated.read_text() == "administrator-owned"
+
+    assert [removal_executor.SYSTEMCTL, "disable", "--now", "mihomo-sub-generator.service"] in calls
+    assert [removal_executor.SYSTEMCTL, "disable", "--now", "mihomo-sub-generator-certbot-renew.timer"] in calls
+    assert [removal_executor.SYSTEMCTL, "stop", "mihomo-sub-generator-certbot-renew.service"] in calls
+    assert [removal_executor.SYSTEMCTL, "daemon-reload"] in calls
     assert not any(
         "apt-get" in command[0] and any(arg in {"remove", "purge"} for arg in command)
         for command in calls
     )
-    assert not install_dir.exists()
-    assert not state_dir.exists()
-    assert not config_dir.exists()
-    assert not webroot.exists()
-    assert not unit_file.exists()
-    assert not renew_service.exists()
-    assert not renew_timer.exists()
-    assert not deploy_hook.exists()
-    assert all(not path.exists() for path in nginx_configs)
-    assert default_link.is_file()
-    assert default_link.read_text() == "administrator-owned default-site file"
-    assert default_target.read_text() == "stock nginx default"
-    assert [remove.SYSTEMCTL, "disable", "--now", f"{remove.APP_NAME}.service"] in calls
-    assert [remove.SYSTEMCTL, "disable", "--now", renew_timer.name] in calls
-    assert [remove.SYSTEMCTL, "stop", renew_service.name] in calls
-    assert [remove.SYSTEMCTL, "daemon-reload"] in calls
-
-
