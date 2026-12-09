@@ -117,7 +117,7 @@ def test_full_preflight_refuses_invalid_nginx_configuration(monkeypatch, tmp_pat
                 else _completed(command, 1, stderr="syntax error")
             ),
             application_preflight=lambda _source: _app(
-                SimpleNamespace(nginx_config_file=str(config), internal_port=38127)
+                SimpleNamespace(nginx_config_file=str(config), internal_port=38127, access_host="example.com", ui_path="/AbCdEf0123456789AbCdEf0123456789/")
             ),
             python_executable="/usr/bin/python3",
         )
