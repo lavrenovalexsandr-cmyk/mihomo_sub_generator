@@ -15,7 +15,8 @@ from .commands import run_command
 from . import nginx_common, settings
 from .validation import validate_public_ipv4
 from .nginx_config import NginxConfigManager
-from .certificates import choose_certificate
+from .certificate_selection import choose_certificate
+from .certificates import resolve_certificate
 from .tls_manager import configure_tls as _configure_tls
 from .nginx_common import LE_ARGS
 from .settings import (
@@ -37,6 +38,15 @@ def render_deploy_hook() -> str:
 
 def render_http_config(ip: str) -> str:
     ip = validate_ipv4(ip)
+    if (certificate_path is not None or private_key_path is not None):
+        if certificate_path is None or private_key_path is None:
+            raise ValueError("Both certificate_path and private_key_path must be provided")
+        selected_certificate = resolve_certificate(
+            "ip", ip,
+            certificate_path, private_key_path,
+        )
+    else:
+        selected_certificate = None
     return f"""{MANAGED_MARKER}
 server {{
     listen 80;
@@ -212,7 +222,7 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
     )
 
 
-def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
+def configure_ip_tls(ip: str, port: int, ui_path: str, *, certificate_path: Path | str | None = None, private_key_path: Path | str | None = None) -> Path:
     """Configure IP HTTPS using the shared TLS lifecycle."""
     ip = validate_ipv4(ip)
 
@@ -254,6 +264,7 @@ def configure_ip_tls(ip: str, port: int, ui_path: str) -> Path:
         deploy_hook=DEPLOY_HOOK, renew_service=RENEW_SERVICE,
         renew_timer=RENEW_TIMER, le_args=LE_ARGS, runner=_run,
         select_certificate=choose_certificate,
+        selected_certificate=selected_certificate,
         check_topology=lambda: _check_fresh_nginx_topology(_nginx_dump(), ip=ip),
         render_http=lambda: render_http_config(ip),
         render_https=lambda **kwargs: render_https_config(
