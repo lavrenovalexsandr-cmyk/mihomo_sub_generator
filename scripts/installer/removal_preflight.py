@@ -158,7 +158,7 @@ def resolve_removal_preflight(plan: RemovalPlan) -> RemovalPreflight:
     selected_resources = {action.resource for action in plan.actions}
     needs_temporary_stop = bool(
         selected_resources
-        & {"sqlite_database", "generated_files", "application_env"}
+        & {"sqlite_database", "generated_files"}
     ) and "application_systemd_unit" not in selected_resources
     runtime_service_path = None
     if needs_temporary_stop:
