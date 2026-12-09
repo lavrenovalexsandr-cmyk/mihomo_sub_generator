@@ -26,6 +26,7 @@ class RemovalPreflight:
 
     state: InstallState
     paths: tuple[tuple[str, tuple[Path, ...]], ...]
+    runtime_service_path: Path | None = None
 
     def paths_for(self, resource: str) -> tuple[Path, ...]:
         for name, paths in self.paths:
@@ -159,8 +160,13 @@ def resolve_removal_preflight(plan: RemovalPlan) -> RemovalPreflight:
         selected_resources
         & {"sqlite_database", "generated_files", "application_env"}
     ) and "application_systemd_unit" not in selected_resources
+    runtime_service_path = None
     if needs_temporary_stop:
         _validate_service_unit()
-        paths.append(("application_service_runtime", (UNIT_FILE,)))
+        runtime_service_path = UNIT_FILE
 
-    return RemovalPreflight(state=state, paths=tuple(paths))
+    return RemovalPreflight(
+        state=state,
+        paths=tuple(paths),
+        runtime_service_path=runtime_service_path,
+    )
