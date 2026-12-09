@@ -30,7 +30,6 @@ _APPLICATION_RESOURCES = frozenset({
     "application_virtualenv",
     "sqlite_database",
     "generated_files",
-    "application_env",
 })
 _RUNTIME_DEPENDENT_RESOURCES = frozenset({
     "sqlite_database",
