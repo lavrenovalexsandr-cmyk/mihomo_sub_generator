@@ -533,6 +533,7 @@ def test_partial_reinstall_executes_after_exact_confirmation(monkeypatch, capsys
     core._run_partial_reinstall(tmp_path)
 
     assert calls == [validated]
-    output = capsys.readouterr().out + capsys.readouterr().err
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
     assert "Partial Reinstall completed" in output
     assert "SQLite database" in output
