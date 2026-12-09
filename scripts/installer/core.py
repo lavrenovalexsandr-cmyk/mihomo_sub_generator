@@ -580,6 +580,7 @@ _PARTIAL_REMOVAL_OPTIONS = (
     (RemovalComponent.APPLICATION_CONFIG, "Application configuration and secrets (app.env)"),
     (RemovalComponent.NGINX_CONFIG, "Managed Nginx configuration only"),
     (RemovalComponent.LETS_ENCRYPT, "Let's Encrypt / Certbot infrastructure and local certificates"),
+    (RemovalComponent.SYSTEM_ACCOUNT, "Application system user and private group (only when all managed resources are removed)"),
 )
 
 
@@ -591,6 +592,7 @@ def _ask_partial_removal_selection() -> RemovalSelection | None:
         print(f"  {index}) {label}")
     print("Dependencies are resolved and shown in a preview before any changes.")
     print("Let's Encrypt removal requires selecting the managed Nginx configuration too.")
+    print("System account removal requires all managed components and a clean ownership check.")
 
     while True:
         answer = ask("Components [e.g. 1,3] (q = cancel): ").strip().casefold()
