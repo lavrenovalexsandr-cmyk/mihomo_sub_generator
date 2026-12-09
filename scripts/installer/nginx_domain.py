@@ -43,15 +43,6 @@ def ipv6_available() -> bool:
 
 def render_http_config(domain: str, *, ipv6: bool = False) -> str:
     domain = validate_domain(domain)
-    if (certificate_path is not None or private_key_path is not None):
-        if certificate_path is None or private_key_path is None:
-            raise ValueError("Both certificate_path and private_key_path must be provided")
-        selected_certificate = resolve_certificate(
-            "domain", domain,
-            certificate_path, private_key_path,
-        )
-    else:
-        selected_certificate = None
     ipv6_listen = "    listen [::]:80;\n" if ipv6 else ""
     return f"""{MANAGED_MARKER}
 server {{
@@ -224,6 +215,15 @@ def _install_renewal_units(certbot: Path, created_files: list[Path]) -> None:
 def configure_domain_tls(domain: str, port: int, ui_path: str, *, certificate_path: Path | str | None = None, private_key_path: Path | str | None = None) -> Path:
     """Configure domain HTTPS using the shared TLS lifecycle."""
     domain = validate_domain(domain)
+    if (certificate_path is not None or private_key_path is not None):
+        if certificate_path is None or private_key_path is None:
+            raise ValueError("Both certificate_path and private_key_path must be provided")
+        selected_certificate = resolve_certificate(
+            "domain", domain,
+            certificate_path, private_key_path,
+        )
+    else:
+        selected_certificate = None
     _validate_app(port, ui_path)
     ipv6: bool | None = None
 
