@@ -195,3 +195,22 @@ def test_missing_selected_resources_are_idempotently_accepted(tmp_path):
 
     assert report.completed
     assert report.removed_resources == ("application_env",)
+
+
+
+def test_executor_rejects_resource_replaced_by_symlink_after_preflight(tmp_path):
+    validated, paths = _validated(tmp_path, RemovalComponent.APPLICATION_CONFIG)
+    env = paths["application_env"][0]
+    outside = tmp_path / "outside-secret"
+    outside.write_text("must remain")
+    env.unlink()
+    env.symlink_to(outside)
+
+    report = removal_executor.execute_application_removal(
+        validated, runner=lambda *args, **kwargs: pytest.fail("no service selected")
+    )
+
+    assert not report.completed
+    assert "symlink" in report.errors[0]
+    assert env.is_symlink()
+    assert outside.read_text() == "must remain"
