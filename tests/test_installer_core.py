@@ -458,3 +458,25 @@ def test_partial_removal_validation_failure_never_executes(monkeypatch, capsys):
     core._run_partial_removal()
 
     assert "select both components" in capsys.readouterr().err
+
+
+
+def test_partial_removal_selection_includes_optional_system_account(monkeypatch):
+    monkeypatch.setattr(core, "ask", lambda _prompt: "1,3,4,5,6,7")
+    selection = core._ask_partial_removal_selection()
+    assert selection.components == frozenset({
+        core.RemovalComponent.APPLICATION_FILES,
+        core.RemovalComponent.APPLICATION_DATA,
+        core.RemovalComponent.APPLICATION_CONFIG,
+        core.RemovalComponent.NGINX_CONFIG,
+        core.RemovalComponent.LETS_ENCRYPT,
+        core.RemovalComponent.SYSTEM_ACCOUNT,
+    })
+
+
+def test_partial_removal_menu_explains_account_removal_requirements(monkeypatch, capsys):
+    monkeypatch.setattr(core, "ask", lambda _prompt: "q")
+    core._ask_partial_removal_selection()
+    output = capsys.readouterr().out
+    assert "system user and private group" in output
+    assert "all managed components" in output
