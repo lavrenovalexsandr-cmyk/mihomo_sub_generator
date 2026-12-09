@@ -170,6 +170,6 @@ def test_preflight_validates_service_for_data_removal_without_removing_unit(
         _plan(RemovalComponent.APPLICATION_DATA)
     )
 
-    assert result.paths_for("application_service_runtime") == (paths["UNIT_FILE"],)
+    assert result.runtime_service_path == paths["UNIT_FILE"]
     assert result.paths_for("application_systemd_unit") == ()
     assert paths["UNIT_FILE"].exists()
