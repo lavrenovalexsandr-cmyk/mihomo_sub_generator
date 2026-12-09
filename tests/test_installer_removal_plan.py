@@ -145,3 +145,18 @@ def test_actions_have_stable_safe_order():
 def test_removal_report_completion_reflects_critical_errors():
     assert RemovalReport(removed_resources=("application_systemd_unit",)).completed
     assert not RemovalReport(errors=("systemctl stop failed",)).completed
+
+
+def test_install_metadata_is_an_explicit_final_plan_action():
+    plan = build_removal_plan(selection(
+        RemovalComponent.APPLICATION_FILES,
+        RemovalComponent.APPLICATION_SERVICE,
+        RemovalComponent.APPLICATION_DATA,
+        RemovalComponent.APPLICATION_CONFIG,
+        RemovalComponent.NGINX_CONFIG,
+        RemovalComponent.LETS_ENCRYPT,
+    ))
+
+    assert plan.actions[-1].component is None
+    assert plan.actions[-1].resource == "installer_state_metadata"
+    assert plan.actions[-1].automatic is True
