@@ -176,7 +176,6 @@ def execute_partial_reinstall(
     installed: list[str] = []
     unit_backed_up = False
     unit_written = False
-    committed = False
 
     def _remove_target(name: str) -> None:
         target = INSTALL_DIR / name
@@ -208,10 +207,24 @@ def execute_partial_reinstall(
             os.replace(staged_code / name, INSTALL_DIR / name)
             installed.append(name)
 
-        deployment.create_virtual_environment(
-            INSTALL_DIR, runner, env_builder=env_builder,
-        )
+        # Register before creation: a failed pip/venv operation may leave a
+        # partially-created directory that must be removed before rollback.
         installed.append(".venv")
+
+        def checked_runner(command, **kwargs):
+            timeout = kwargs.get("timeout", 300)
+            result = runner(
+                command, check=False, capture_output=False, text=True, timeout=timeout
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"Command failed with exit status {result.returncode}: {' '.join(command)}"
+                )
+            return result
+
+        deployment.create_virtual_environment(
+            INSTALL_DIR, checked_runner, env_builder=env_builder,
+        )
 
         from .core import render_service  # deferred to avoid the core/reinstall import cycle
         deployment.write_new_file(
@@ -228,11 +241,10 @@ def execute_partial_reinstall(
         if reload_warning:
             raise RuntimeError(reload_warning)
         starter = start_service or deployment.start_service
-        starter(SYSTEMCTL, SERVICE_NAME, runner, log)
+        starter(SYSTEMCTL, SERVICE_NAME, checked_runner, log)
         waiter = health_waiter or deployment.wait_for_health
         waiter(validated.state.internal_port, log)
 
-        committed = True
         log("Stage 5/5: remove rollback copies")
         shutil.rmtree(stage_dir)
         return ReinstallResult(
