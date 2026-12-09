@@ -59,12 +59,13 @@ def _validated(tmp_path, *components):
     ) and "application_systemd_unit" not in {
         action.resource for action in plan.actions
     }:
-        paths["application_service_runtime"] = (
-            systemd / "mihomo-sub-generator.service",
-        )
+        runtime_service_path = systemd / "mihomo-sub-generator.service"
+    else:
+        runtime_service_path = None
 
     preflight = SimpleNamespace(
-        paths_for=lambda resource: paths.get(resource, ())
+        paths_for=lambda resource: paths.get(resource, ()),
+        runtime_service_path=runtime_service_path,
     )
     return ValidatedRemoval(plan=plan, preflight=preflight), paths
 
@@ -195,8 +196,7 @@ def test_unsupported_infrastructure_plan_is_rejected_before_any_mutation(tmp_pat
     assert "managed_nginx_config" in report.errors[0]
     assert all(
         path.exists()
-        for resource, values in paths.items()
-        if resource != "application_service_runtime"
+        for values in paths.values()
         for path in values
     )
 
