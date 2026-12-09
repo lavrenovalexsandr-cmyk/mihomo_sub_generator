@@ -238,3 +238,43 @@ def remove_system_account(
                 + (f": {detail.splitlines()[-1]}" if detail else "")
             )
     return warnings
+
+
+
+def remove_system_account_strict(
+    app_name: str,
+    *,
+    userdel: str,
+    groupdel: str,
+    runner: CommandRunner = subprocess.run,
+) -> None:
+    """Remove the dedicated app user/group or fail without hiding partial errors.
+
+    The group is checked after userdel because userdel may already remove the
+    private user group. A failed userdel aborts before group deletion.
+    """
+    try:
+        pwd.getpwnam(app_name)
+    except KeyError:
+        pass
+    else:
+        result = run_command([userdel, app_name], timeout=30, runner=runner)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "userdel failed").strip()
+            raise RuntimeError(
+                "Could not remove the application system account: "
+                + detail.splitlines()[-1]
+            )
+
+    try:
+        grp.getgrnam(app_name)
+    except KeyError:
+        return
+
+    result = run_command([groupdel, app_name], timeout=30, runner=runner)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "groupdel failed").strip()
+        raise RuntimeError(
+            "Could not remove the application system group: "
+            + detail.splitlines()[-1]
+        )
