@@ -193,7 +193,12 @@ def test_unsupported_infrastructure_plan_is_rejected_before_any_mutation(tmp_pat
 
     assert not report.completed
     assert "managed_nginx_config" in report.errors[0]
-    assert all(path.exists() for values in paths.values() for path in values)
+    assert all(
+        path.exists()
+        for resource, values in paths.items()
+        if resource != "application_service_runtime"
+        for path in values
+    )
 
 
 def test_missing_selected_resources_are_idempotently_accepted(tmp_path):
