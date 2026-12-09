@@ -40,6 +40,12 @@ from .nginx_domain import configure_domain_tls, validate_domain
 from .state import InstallState, save_state
 from .nginx_config import NginxConfigManager
 from .remove import remove_installation
+from .removal_executor import execute_application_removal
+from .removal_plan import RemovalComponent, RemovalSelection
+from .removal_validation import (
+    format_removal_preview,
+    validate_removal_selection,
+)
 
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,64}$")
@@ -498,8 +504,7 @@ MAIN_MENU: tuple[MenuItem, ...] = (
         "Remove",
         children=(
             MenuItem("Full removal", action="remove_full"),
-            MenuItem("Partial removal", action="remove_partial", implemented=False,
-                     unavailable_message="Partial removal is not implemented yet."),
+            MenuItem("Partial removal", action="remove_partial"),
         ),
     ),
 )
@@ -568,6 +573,92 @@ def _installation_present() -> bool:
     )
 
 
+_PARTIAL_REMOVAL_OPTIONS = (
+    (RemovalComponent.APPLICATION_FILES, "Application files and Python virtualenv"),
+    (RemovalComponent.APPLICATION_SERVICE, "Application systemd service only"),
+    (RemovalComponent.APPLICATION_DATA, "SQLite database and generated files"),
+    (RemovalComponent.APPLICATION_CONFIG, "Application configuration and secrets (app.env)"),
+    (RemovalComponent.NGINX_CONFIG, "Managed Nginx configuration only"),
+    (RemovalComponent.LETS_ENCRYPT, "Let's Encrypt / Certbot infrastructure and local certificates"),
+)
+
+
+def _ask_partial_removal_selection() -> RemovalSelection | None:
+    """Collect explicit Partial Remove choices; q cancels without changes."""
+    print()
+    print("Partial removal — select one or more components (comma-separated numbers):")
+    for index, (_component, label) in enumerate(_PARTIAL_REMOVAL_OPTIONS, start=1):
+        print(f"  {index}) {label}")
+    print("Dependencies are resolved and shown in a preview before any changes.")
+    print("Let's Encrypt removal requires selecting the managed Nginx configuration too.")
+
+    while True:
+        answer = ask("Components [e.g. 1,3] (q = cancel): ").strip().casefold()
+        if answer in {"q", "quit", "cancel"}:
+            warning("Partial removal cancelled.")
+            return None
+        try:
+            tokens = [token.strip() for token in answer.split(",")]
+            if not tokens or any(not token for token in tokens):
+                raise ValueError
+            indexes = [int(token) for token in tokens]
+            if any(index < 1 or index > len(_PARTIAL_REMOVAL_OPTIONS) for index in indexes):
+                raise ValueError
+            selected = {
+                _PARTIAL_REMOVAL_OPTIONS[index - 1][0]
+                for index in indexes
+            }
+            if not selected:
+                raise ValueError
+            return RemovalSelection(frozenset(selected))
+        except ValueError:
+            error("Invalid selection. Enter comma-separated component numbers, or q to cancel.")
+
+
+def _run_partial_removal() -> None:
+    """Validate, preview and execute a user-confirmed Partial Remove plan."""
+    if not _installation_present():
+        warning("No installation was detected.")
+        return
+
+    selection = _ask_partial_removal_selection()
+    if selection is None:
+        return
+
+    try:
+        validated = validate_removal_selection(selection)
+    except Exception as exc:
+        error(f"Partial removal validation failed: {exc.__class__.__name__}: {exc}")
+        return
+
+    print()
+    print(format_removal_preview(validated))
+    warning("WARNING: selected resources will be permanently deleted.")
+    if ask('Type "REMOVE SELECTED" to confirm: ').strip() != "REMOVE SELECTED":
+        warning("Partial removal cancelled; no changes were made.")
+        return
+
+    report = execute_application_removal(validated)
+    if report.removed_resources:
+        success("Removed resources:")
+        for resource in report.removed_resources:
+            print(f"  - {resource}")
+    if report.preserved_resources:
+        print("Preserved components:")
+        for component in report.preserved_resources:
+            print(f"  - {component}")
+    if report.warnings:
+        warning("Partial removal completed with warnings:")
+        for message in report.warnings:
+            warning(f"  - {message}")
+    if report.errors:
+        error("Partial removal stopped after an error:")
+        for message in report.errors:
+            error(f"  - {message}")
+    elif report.completed:
+        success("Partial removal completed.")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mihomo Subscription Generator installer")
     parser.add_argument(
@@ -624,6 +715,10 @@ def main() -> int:
                 install(args.source_dir, username, password, access_mode, access_host)
             except Exception as exc:
                 error(f"Installation failed: {exc.__class__.__name__}: {exc}")
+            continue
+
+        if action == "remove_partial":
+            _run_partial_removal()
             continue
 
         if action == "remove_full":
