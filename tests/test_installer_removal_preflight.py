@@ -56,6 +56,8 @@ def _configure_paths(monkeypatch, tmp_path):
     for name, value in values.items():
         monkeypatch.setattr(preflight, name, value)
 
+    install.parent.mkdir(parents=True)
+    state.parent.mkdir(parents=True)
     config.mkdir(parents=True)
     save_state(values["STATE_FILE"], _state())
     return values
@@ -116,7 +118,7 @@ def test_preflight_rejects_selected_resource_root_symlink(monkeypatch, tmp_path)
 
 def test_preflight_rejects_mount_point_before_any_mutation(monkeypatch, tmp_path):
     paths = _configure_paths(monkeypatch, tmp_path)
-    paths["STATE_DIR"].mkdir()
+    paths["STATE_DIR"].mkdir(parents=True)
     monkeypatch.setattr(
         preflight.os.path, "ismount",
         lambda path: Path(path) == paths["STATE_DIR"],
