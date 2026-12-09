@@ -196,8 +196,12 @@ def check_account_ownership(
                 resources=resources,
                 selected_paths=selected_paths,
             )
-        if not retained_entries:
-            empty_roots.append(root)
+        if retained_entries:
+            raise RuntimeError(
+                f"Cannot remove system account {APP_NAME}: managed directory "
+                f"will remain non-empty after the selected removal: {root}"
+            )
+        empty_roots.append(root)
 
     # ACME webroot is a standalone managed directory rather than a child of a
     # shared root. It is checked separately unless selected for removal.
