@@ -46,48 +46,28 @@ Run it from the repository root:
 python3 -m scripts.installer.core
 ```
 
-The default invocation is a read-only plan. To perform the initial deployment, run:
+The default invocation prints a read-only plan. To open the interactive installation manager, run:
 
 ```bash
 sudo python3 -m scripts.installer.core --apply
 ```
 
-The apply mode first displays an interactive menu with **Install** and **Remove**. Install asks for explicit confirmation, refreshes APT indexes and installs `python3-venv`, then prompts for the administrative username, password (without terminal echo), and public access target: public IPv4 address or DNS domain. Remove requires the operator to type `REMOVE` before proceeding. Domain names are normalized to ASCII IDNA form and must resolve in DNS before deployment continues. The password is never accepted as a command-line argument.
+The menu contains:
+- **Install** — initial deployment on a host without an existing installation.
+- **Reinstall → Full reinstall** — refresh the managed application stack while preserving data and TLS.
+- **Reinstall → Partial reinstall** — refresh application code and runtime while preserving persistent data and infrastructure.
+- **Remove → Full removal** — remove all managed application resources after exact confirmation.
+- **Remove → Partial removal** — select individual managed components, inspect dependencies and preview, then confirm.
 
-The core stage:
-- refuses unsupported OS releases/architectures and refuses to overwrite any existing application paths, system account, or systemd unit;
-- creates the dedicated `mihomo-sub-generator` system user/group;
-- deploys application code under `/opt/mihomo-sub-generator`;
-- refreshes the configured APT package indexes, installs the distro `python3-venv` package if needed, then creates a Python virtual environment and installs the pinned application requirements there, without changing system Python;
-- creates mutable data under `/var/lib/mihomo-sub-generator`;
-- creates root-managed configuration under `/etc/mihomo-sub-generator`;
-- generates independent session, CSRF, Fernet encryption, and internal subscription-proxy secrets;
-- writes the admin credentials and secrets to a root-owned, group-readable-only-by-the-service environment file (`0640`), and keeps non-secret installation metadata in a separate `0600` state file;
-- chooses an available high loopback port and generates a random UI path;
-- creates a hardened systemd service bound only to `127.0.0.1`, enables it, verifies that systemd reports it active, and checks the local `/health` endpoint over loopback.
+Initial installation asks for explicit confirmation, administrative username/password (password input is not echoed), and a public access target: global IPv4 or DNS domain. It installs `python3-venv` if required, creates the dedicated service account, deploys the app and isolated virtualenv, creates protected configuration/state, generates independent secrets and a random loopback port/UI path, then creates and health-checks the systemd service. Nginx/HTTPS setup can be configured automatically or skipped. The installer does not change firewall rules or mutate 3x-ui settings.
 
-If deployment fails after changes begin, the stage attempts to stop/disable the service, remove only the paths it created, and remove the dedicated account/group. Existing unrelated paths are never used as rollback targets.
+The installer refuses to treat a second initial installation as an update. Use the dedicated Reinstall operations described in [LIFECYCLE.md](LIFECYCLE.md).
 
-After the local health check, the installer asks whether to configure a dedicated Nginx HTTPS virtual host automatically, skip web-server configuration, or cancel the installation. Skipping leaves the application service running on loopback only; the installer prints ready-to-paste Nginx locations for an existing HTTPS server block. If automatic HTTPS/Nginx setup fails, the operator can keep the application installed without public access or cancel the installation. The failure path rolls back the generator-owned Nginx setup and stops/disables Nginx only when its package was newly installed by this attempt.
+### Removal and reinstall operations
 
-When automatic setup is selected, the core stage invokes `scripts/installer/nginx_ip.py` for IP mode or `scripts/installer/nginx_domain.py` for domain mode. Both paths use the shared certificate selector in `scripts/installer/certificates.py`: it searches system Certbot lineages for valid certificates matching the requested IP/domain, and offers Let's Encrypt or a user-supplied full-chain certificate and unencrypted private key. Every reused or supplied pair is checked for expiry, the requested SAN (including a matching single-label wildcard for domains), and certificate/private-key correspondence. Only certificates issued by this installer receive its dedicated daily renewal timer; reused certificates remain with their existing renewal owner, and custom certificates must be renewed by the operator. Re-running the initial apply is refused rather than treated as an update; an explicit update workflow will be implemented separately and must preserve state.
+The interactive manager offers Full/Partial Remove and Full/Partial Reinstall. All removal modes use the shared dependency planner, read-only validation and executor. Reinstall modes refresh application code/runtime while preserving persistent data, credentials and TLS resources.
 
-### Complete removal
-
-The **Remove** operation is deliberately all-or-nothing; it does not offer selective cleanup options. After the explicit `REMOVE` confirmation, it:
-
-- stops and disables the application service and the dedicated Certbot renewal timer/service;
-- removes the application code and its virtual environment from `/opt/mihomo-sub-generator`;
-- deletes the SQLite database, generated output and other mutable application data under `/var/lib/mihomo-sub-generator`;
-- deletes protected application configuration, credentials, secrets and the dedicated Certbot account/certificate store under `/etc/mihomo-sub-generator`;
-- deletes the dedicated ACME webroot, Certbot work/log directories, renewal units, deploy hook and only the Nginx vhost files owned by this application;
-- removes the dedicated system account and group when possible.
-
-The installer never disables, replaces, restores, or otherwise touches the stock Nginx default-site symlink. Removal deletes only the dedicated Nginx config path recorded in installer state and positively verified as generator-owned.
-
-The removal does **not** uninstall the Nginx package, Python/system packages, alter firewall rules, touch unrelated Nginx sites, or revoke certificates at Let's Encrypt. Only the generator-owned Certbot store and its locally issued certificates/private keys are deleted. Reused certificates in the host-wide Certbot store and user-supplied certificate/key files are never deleted or modified; their renewal and revocation remain the operator's responsibility.
-
-The generated service environment contains credentials and secrets. Do not copy it into tickets, chat, shell output, or backups without the separate backup encryption design.
+The detailed component matrix, automatic dependencies, confirmation phrases, rollback behavior and preservation guarantees are maintained in [Removal and Reinstall](LIFECYCLE.md). Full Remove is destructive by design; Partial Remove requires an explicit component selection and a preview. Both require exact typed confirmation.
 
 ## Public access
 
@@ -239,34 +219,24 @@ All non-matching requests continue to the original 3x-ui subscription handler un
 - Do not alter Happ routing, replace the user's Happ YAML, or enable RoscomVPN automatically.
 - The public Mihomo endpoint is separate from the random administrative UI path and from the panel's own Clash path.
 
-## Persistent configuration and updates
+## Persistent configuration and reinstall behavior
 
-Updates must preserve:
-- admin username/password;
-- session, CSRF, encryption, and internal proxy secrets;
+The Reinstall operations preserve the existing installation identity and persistent resources:
+- administrative credentials and all secrets in `app.env`;
 - encrypted 3x-ui API token and SQLite database;
-- selected templates and local template files;
-- internal port and random UI path;
-- access mode, domain/IP, and Nginx integration metadata;
-- ACME account and certificate material.
+- generated files and local templates;
+- internal listener port, public host and random UI path;
+- installer metadata and dedicated service account/group;
+- managed Nginx configuration, Certbot state, local certificates, ACME paths, deploy hook and renewal units;
+- firewall rules and unrelated system packages/configuration.
 
-An update must not re-run first-install prompts, rotate secrets, choose a new port/path, overwrite user templates, or reset the database.
+Partial Reinstall replaces application code, templates, requirements, virtualenv and systemd unit. Full Reinstall additionally verifies the managed Nginx and Certbot/ACME integration and repairs only the missing `python3-venv` prerequisite when needed. It does not silently regenerate credentials, domains, ports, UI paths or certificates.
 
-Use atomic file replacement, restrictive permissions, and a rollback path. Back up state before schema migrations or destructive operations.
+See [LIFECYCLE.md](LIFECYCLE.md) for operation-specific plans, dependencies and rollback details.
 
-## Management CLI
+## Interactive installation manager
 
-Install a command named `mihomo-sub-generator`. It must be runnable at any time and provide an interactive menu similar in usability to 3x-ui:
-
-1. Installation information: version, service state, internal port, public URL/path, access mode, certificate expiry/renewal status.
-2. Application management: start, stop, restart, status, recent logs, update.
-3. Access settings: change web credentials, internal port, UI path, domain/IP mode, check/renew certificate.
-4. 3x-ui integration: connection check, subscription setting inspection, Auto-detect state, guided opt-in to enable it.
-5. Backup and restore: configuration, database, templates, and required encryption material; warn that losing the encryption key makes the stored API token unreadable.
-14. Uninstall: offer the same complete, all-or-nothing removal as the installer; list the exact targets and require explicit typed confirmation.
-14. Exit.
-
-The CLI must not expose secrets in normal status output. Logs must be redacted. Updates preserve persistent data. Uninstall uses the explicitly confirmed, complete removal described above and does not offer selective cleanup.
+The management interface currently provided by the project is the installer menu launched with `sudo python3 -m scripts.installer.core --apply`. It includes initial installation, Full/Partial Reinstall and Full/Partial Remove. A separate always-on `mihomo-sub-generator` management CLI for status, logs, backups and access-setting changes is not part of the current implementation.
 
 ## Supported operating systems and package handling
 
@@ -320,13 +290,9 @@ sudo apt-get install -y python3-venv
 
 Then rerun the test helper. The production installer separately installs `python3-venv` for the application runtime; it does not install pytest or development dependencies on the VPS.
 
-## Development milestones
+## Implementation status
 
-1. **Specification and safe bootstrap** — this document, repository layout, Ubuntu/Debian preflight checks, installation state model, and tests.
-2. **Core installation** — dedicated user, Python venv, persistent directories, environment/secrets, systemd service, random loopback port and UI path.
-3. **Nginx and TLS** — configuration discovery, managed integration, domain/IP certificate flows, validation, rollback, renewal hooks.
-4. **Public Mihomo delivery** — Sub ID resolver, unauthenticated YAML endpoint, UA routing, strict non-interception of all other formats.
-5. **Management CLI** — status, lifecycle, logs, update, access, panel checks, backup/restore, uninstall.
-14. **Integration testing and deployment guide** — clean Ubuntu 24.04 and Debian 12 VM tests, pre-existing Nginx/3x-ui tests on both distributions, IPv4/IPv6 cases, renewal tests, rollback tests, manual production approval. The current IP TLS code still requires clean-host runtime testing before it should be used beyond the disposable test VPS.
+The repository includes the application, the interactive VPS installer, Nginx/TLS integration, the public Mihomo subscription delivery flow, and all four installer lifecycle operations (Full/Partial Remove and Full/Partial Reinstall). The test suite is maintained separately from production deployment.
 
-No production VPS changes are part of repository development.
+Runtime validation on a disposable VPS is still recommended before applying installer lifecycle operations to a production host. Repository development and automated tests do not make changes to a production VPS.
+
