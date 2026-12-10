@@ -1,6 +1,6 @@
 # VPS installer and operational management
 
-This document is the source of truth for the installer, deployment, reverse-proxy integration, public Mihomo subscription endpoint, and post-install management CLI.
+This document describes the installer, deployment architecture, reverse-proxy integration, public Mihomo subscription endpoint, and operational constraints.
 
 ## Goals
 
@@ -173,13 +173,13 @@ For IP mode, the expected `conf.d` include is verified explicitly; any unexpecte
 - For a certificate newly issued by this installer, install a daily renewal timer and deploy hook that runs `nginx -t` before reload. Reused certificates retain their existing renewal owner; custom certificates must be renewed by the operator.
 - If port 80 / HTTP-01 is unavailable and no supported challenge method is configured, stop instead of weakening TLS or opening unexpected ports.
 
-Certificate renewal must be monitored and visible from the management CLI.
+Certificates issued by the installer are renewed by its dedicated daily systemd timer. Check the timer and service with systemctl; a separate post-install management CLI is not currently provided.
 
 ## 3x-ui and subscription integration
 
 ### Read-only panel discovery
 
-Use the configured 3x-ui API URL/path and Bearer API token. Read clients and `setting/all`; do not log the token or raw response. The uploaded sanitized API sample only contains `clients` and `inbounds`; it does not establish current subscription paths or Auto-detect state. The live `setting/all` response is authoritative.
+Use the configured 3x-ui API URL/path and Bearer API token. Read clients and `setting/all`; do not log the token or raw response. The live `setting/all` response is authoritative for the panel's current subscription paths and Auto-detect state.
 
 Inspect at least:
 - `subEnable`
